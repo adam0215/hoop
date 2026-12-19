@@ -12,6 +12,15 @@ fn either_panel_uses_a_single_rail_at_every_width() {
     }
 }
 
+#[test]
+fn narrow_rail_leaves_room_to_switch_panels_without_hitting_back() {
+    for panel in [Panel::Comments, Panel::History] {
+        let switch_left = 400. - panel_inset(400., Some(panel)) - super::BAR_HEIGHT;
+        let back_right = 16. + super::BAR_HEIGHT;
+        assert!(switch_left >= back_right + 10.);
+    }
+}
+
 struct State {
     expanded: bool,
     solved: bool,
