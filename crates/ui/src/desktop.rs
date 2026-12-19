@@ -1,0 +1,216 @@
+use crate::Previews;
+use alloc::{boxed::Box, format, string::String};
+use hoop_core::library::{Change, Details, Library, Sort};
+use hoop_core::{Camera, Command, ProjectId, ThreadId};
+use hoop_design::{
+    Cx, Theme, Tile,
+    board::{Board, Gesture, Motion, Navigation, PAD},
+    chrome::{Action, Chrome, Controls, Home, Page, ProjectRow, TextEdit},
+};
+
+pub trait Host {
+    fn save(&mut self, change: Change);
+    fn local_details(&self, name: String) -> Details;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Route {
+    Home,
+    Settings,
+    New,
+    Canvas(ProjectId),
+}
+
+pub struct Desktop {
+    pub library: Library,
+    host: Box<dyn Host>,
+    route: Route,
+    search: TextEdit,
+    name: TextEdit,
+    sort: Sort,
+    menu: bool,
+    comments: bool,
+    base: Camera,
+    drag: Camera,
+    motion: Motion,
+    previews: Previews,
+    themes: [Theme; 2],
+}
+
+impl Desktop {
+    pub fn new(library: Library, host: Box<dyn Host>) -> Self {
+        Self {
+            library,
+            host,
+            route: Route::Home,
+            search: TextEdit::new(""),
+            name: TextEdit::new(""),
+            sort: Sort::Newest,
+            menu: false,
+            comments: false,
+            base: Camera::default(),
+            drag: Camera::default(),
+            motion: Motion::default(),
+            previews: Previews::default(),
+            themes: [Theme::new(false), Theme::new(true)],
+        }
+    }
+
+    pub fn route(&self) -> Route {
+        self.route
+    }
+
+    pub fn view(&self, cx: &mut Cx<Self>) -> Page {
+        let size = cx.window_size();
+        let dark = self.library.appearance.dark(cx.system_dark());
+        let chrome = Chrome::new(dark);
+        match self.route {
+            Route::Settings => chrome.settings::<Self>(size, self.library.appearance),
+            Route::New => chrome.new_project::<Self>(size, &self.name),
+            Route::Canvas(id) => {
+                if let Some(entry) = self.library.entry(id) {
+                    let theme = &self.themes[usize::from(dark)];
+                    let mut surface = theme.surface();
+                    let padded = self.base.pan(PAD.into(), PAD.into());
+                    if let Ok(viewport) =
+                        padded.viewport((size.0 + 2. * PAD).into(), (size.1 + 2. * PAD).into())
+                    {
+                        for (frame, rect) in entry.project.scene().visible(viewport) {
+                            let tile = Tile {
+                                key: format!("frame-{}-{}", id.0, frame.number),
+                                label: format!("Frame {}", frame.number + 1),
+                                rect,
+                                selected: entry.project.selected() == Some(frame),
+                                preview: self.previews.get(frame),
+                            };
+                            surface = surface.tile(tile, move |s: &mut Self| {
+                                if let Some(e) =
+                                    s.library.projects.iter_mut().find(|e| e.project.id() == id)
+                                {
+                                    let _ = e.project.execute(Command::Select(frame));
+                                }
+                            });
+                        }
+                    }
+                    return chrome.board::<Self>(
+                        Board {
+                            name: &entry.details.name,
+                            size,
+                            camera: self.base,
+                            motion: &self.motion,
+                            sidebar: self.comments,
+                        },
+                        surface,
+                        entry
+                            .comments
+                            .iter()
+                            .map(|c| (c.frame.number, c.text.as_str())),
+                    );
+                }
+                self.home(chrome, size)
+            }
+            Route::Home => self.home(chrome, size),
+        }
+    }
+
+    fn home(&self, chrome: Chrome, size: (f32, f32)) -> Page {
+        let rows = self.library.search(&self.search.text, self.sort);
+        chrome.home::<Self>(
+            size,
+            Home {
+                search: &self.search,
+                sort: self.sort,
+                menu: self.menu,
+                empty: self.library.projects.is_empty(),
+            },
+            rows.into_iter().map(|e| ProjectRow {
+                id: e.project.id(),
+                name: &e.details.name,
+                date: &e.details.date,
+                provider: e.details.provider,
+            }),
+        )
+    }
+}
+
+impl Controls for Desktop {
+    fn search(&mut self) -> &mut TextEdit {
+        &mut self.search
+    }
+    fn name(&mut self) -> &mut TextEdit {
+        &mut self.name
+    }
+    fn act(&mut self, action: Action) {
+        let menu = self.menu;
+        self.menu = false;
+        match action {
+            Action::Open(id) => {
+                if let Some(e) = self.library.entry(id) {
+                    self.route = Route::Canvas(id);
+                    self.base = e.camera;
+                    self.motion.reset();
+                    self.comments = false;
+                }
+            }
+            Action::Back => self.route = Route::Home,
+            Action::Settings => self.route = Route::Settings,
+            Action::Appearance(a) => {
+                self.library.appearance = a;
+                self.host.save(Change::Appearance(a));
+            }
+            Action::Sort(sort) => self.sort = sort,
+            Action::ToggleSort => self.menu = !menu,
+            Action::CloseMenu => {}
+            Action::ClearSearch => self.search = TextEdit::new(""),
+            Action::New => {
+                self.name = TextEdit::new("");
+                self.route = Route::New;
+            }
+            Action::Create => {
+                let name = self.name.text.trim();
+                if name.is_empty() {
+                    return;
+                }
+                let details = self.host.local_details(name.into());
+                // Zero denotes a project with no external harness attached.
+                let event = self.library.add(details, ThreadId(0));
+                if let Change::Create(id, _, _) = event {
+                    self.host.save(event);
+                    self.search = TextEdit::new("");
+                    self.act(Action::Open(id));
+                }
+            }
+            Action::Comments => self.comments = !self.comments,
+        }
+    }
+}
+
+impl Navigation for Desktop {
+    fn navigate(&mut self, gesture: Gesture, size: (f32, f32)) -> bool {
+        let Route::Canvas(id) = self.route else {
+            return false;
+        };
+        let Some(e) = self.library.entry(id) else {
+            return false;
+        };
+        let next = match gesture {
+            Gesture::Start => {
+                self.drag = e.camera;
+                return true;
+            }
+            Gesture::Drag(x, y) => self.drag.pan(x, y),
+            Gesture::Pan(x, y) => e.camera.pan(x, y),
+            Gesture::Zoom(p, factor) => e.camera.zoom_at(p, factor),
+        };
+        if e.camera != next
+            && let Some(change) = self.library.move_camera(id, next)
+        {
+            self.host.save(change);
+        }
+        if self.motion.update(self.base, next, size) {
+            return true;
+        }
+        self.base = next;
+        false
+    }
+}
