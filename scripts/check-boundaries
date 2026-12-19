@@ -8,6 +8,7 @@ import sys
 import tomllib
 
 allowed = {
+    "hoop-runtime": {"rquickjs", "resvg", "oxc_allocator", "oxc_parser", "oxc_span", "oxc_transformer", "oxc_semantic", "oxc_codegen"},
     "hoop": {"rune", "hoop-core", "hoop-ui", "hoop-design", "hoop-storage"},
     "hoop-domain": {"hoop-canvas"},
     "hoop-core": {"hoop-domain", "hoop-canvas"},
