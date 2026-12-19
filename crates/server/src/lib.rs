@@ -6,7 +6,7 @@ mod tools;
 
 use hoop_core::{
     FrameId,
-    library::{Change, Details, Library},
+    library::{Change, Details, Library, Revision},
 };
 use hoop_runtime::Renderer;
 use serde_json::{Value, json};
@@ -24,11 +24,13 @@ const VERSION: &str = "2025-11-25";
 
 pub struct Request {
     params: Value,
+    validate: bool,
     response: Sender<Result<Output, String>>,
     expires: Instant,
 }
 struct Output {
     data: Value,
+    staged: Vec<Revision>,
     image: Option<annotate::FrameImage>,
     focus: Option<FrameId>,
 }
@@ -36,6 +38,7 @@ impl From<Value> for Output {
     fn from(data: Value) -> Self {
         Self {
             data,
+            staged: Vec::new(),
             image: None,
             focus: None,
         }
@@ -53,7 +56,14 @@ impl Request {
         if Instant::now() >= self.expires {
             return None;
         }
-        let result = tools::run(self.params, library, save, details);
+        let result = if self.validate {
+            tools::stage(&self.params["arguments"], library).map(|staged| Output {
+                staged,
+                ..Value::Null.into()
+            })
+        } else {
+            tools::run(self.params, library, save, details)
+        };
         let focus = result.as_ref().ok().and_then(|o| o.focus);
         let _ = self.response.send(result);
         focus
@@ -180,10 +190,11 @@ fn rpc(mut value: Value, send: &impl Fn(Request), renderer: &Renderer) -> Option
     Some(json!({"jsonrpc":"2.0","id":id,"result":result}))
 }
 
-fn dispatch(params: Value, send: &impl Fn(Request)) -> Result<Output, String> {
+fn dispatch(params: Value, validate: bool, send: &impl Fn(Request)) -> Result<Output, String> {
     let (response, rx) = channel();
     send(Request {
         params,
+        validate,
         response,
         expires: Instant::now() + WAIT,
     });
@@ -193,9 +204,15 @@ fn dispatch(params: Value, send: &impl Fn(Request)) -> Result<Output, String> {
 fn call(params: Value, send: &impl Fn(Request), renderer: &Renderer) -> Result<Value, String> {
     tools::check_arguments(&params)?;
     if params["name"] == "commit_frames" {
-        tools::validate_previews(&params["arguments"], send, renderer)?;
+        // Only this serial worker can change a design's source or dimensions.
+        // Re-stage at commit so concurrent UI moves and stars are preserved.
+        let staged = dispatch(params.clone(), true, send)?.staged;
+        for revision in staged {
+            let (_, w, h) = revision.frame.bounds.geometry();
+            renderer.render(&revision.meta.content, w.round() as u32, h.round() as u32)?;
+        }
     }
-    let Output { data, image, .. } = dispatch(params, send)?;
+    let Output { data, image, .. } = dispatch(params, false, send)?;
     let mut content = vec![json!({"type":"text","text":data.to_string()})];
     if let Some(image) = image {
         content.push(json!({"type":"image","mimeType":"image/png","data":image.draw(renderer)?}));

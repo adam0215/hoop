@@ -308,6 +308,9 @@ fn query(tool: &str, v: &Value, lib: &Library, p: ProjectId) -> Result<Output, S
             let mut out = Output::from(describe(e, f));
             let source = e.meta(id).map(|m| m.content.as_str()).unwrap_or_default();
             if tool == "focus_frame" {
+                if !lib.users.contains_key(&LOCAL_USER) {
+                    return Err("Register a local user before focusing a frame".into());
+                }
                 out.focus = Some(id);
             } else if tool == "get_frame" {
                 out.data["content"] = json!(source);
@@ -329,69 +332,14 @@ fn edits(v: &Value, p: ProjectId) -> Result<Vec<Edit>, String> {
     edits.iter().map(|e| parse_edit(p, e)).collect()
 }
 
-// The single HTTP worker serializes all source edits. UI moves and comments
-// cannot change the render dimensions or content between validation and commit.
-pub(super) fn validate_previews(
-    v: &Value,
-    send: &impl Fn(super::Request),
-    renderer: &hoop_runtime::Renderer,
-) -> Result<(), String> {
+pub(super) fn stage(v: &Value, lib: &Library) -> Result<Vec<hoop_core::library::Revision>, String> {
     let p = ProjectId(int(v, "project")?);
-    let mut updates = std::collections::BTreeMap::new();
-    let size = |b: Bounds| {
-        let (_, w, h) = b.geometry();
-        (w.round() as u32, h.round() as u32)
-    };
-    for edit in edits(v, p)? {
-        match edit {
-            Edit::Create {
-                content, bounds, ..
-            } => {
-                let (w, h) = size(bounds);
-                renderer.render(&content, w, h)?;
-            }
-            Edit::Update {
-                id,
-                content,
-                bounds,
-                ..
-            } => {
-                if content.is_none() && bounds.is_none() {
-                    continue;
-                }
-                let entry = updates.entry(id).or_insert((None, None));
-                if let Some(b) = bounds {
-                    entry.0 = Some(size(b));
-                }
-                if content.is_some() {
-                    entry.1 = content;
-                }
-            }
-        }
+    let message = string(v, "message")?;
+    if message.len() > 4096 {
+        return Err("Commit message exceeds 4096 bytes".into());
     }
-    for (id, (size, content)) in updates {
-        let existing = if size.is_none() || content.is_none() {
-            super::dispatch(
-                json!({"name":"get_frame","arguments":{"project":p.0,"frame":id.number}}),
-                send,
-            )?
-            .data
-        } else {
-            Value::Null
-        };
-        let (w, h) = size.unwrap_or_else(|| {
-            (
-                existing["width"].as_f64().unwrap_or_default().round() as u32,
-                existing["height"].as_f64().unwrap_or_default().round() as u32,
-            )
-        });
-        let source = content
-            .as_deref()
-            .or_else(|| existing["content"].as_str())
-            .ok_or("Missing source")?;
-        renderer.render(source, w, h)?;
-    }
-    Ok(())
+    lib.stage(p, edits(v, p)?, message, 0)
+        .ok_or_else(|| "Invalid frame batch or project".into())
 }
 
 pub(super) fn run(

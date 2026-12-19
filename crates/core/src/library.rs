@@ -282,17 +282,17 @@ impl Library {
     /// Stage only affected frames. Repeated edits to the same frame are folded
     /// into a single revision. No edit reaches the live scene until the whole
     /// batch has passed validation.
-    pub fn commit(
-        &mut self,
+    pub fn stage(
+        &self,
         project: ProjectId,
         edits: Vec<Edit>,
         message: &str,
         created: i64,
-    ) -> Option<Change> {
+    ) -> Option<Vec<Revision>> {
         if edits.is_empty() {
             return None;
         }
-        let entry = self.entry_mut(project)?;
+        let entry = self.entry(project)?;
         let commit = entry
             .log
             .last()
@@ -391,7 +391,18 @@ impl Library {
             }
         }
         // Sorted IDs ensure new frames are appended in allocation order.
-        let revisions: Vec<_> = staged.into_values().collect();
+        Some(staged.into_values().collect())
+    }
+
+    pub fn commit(
+        &mut self,
+        project: ProjectId,
+        edits: Vec<Edit>,
+        message: &str,
+        created: i64,
+    ) -> Option<Change> {
+        let revisions = self.stage(project, edits, message, created)?;
+        let entry = self.entry_mut(project)?;
         for rev in &revisions {
             let id = rev.frame.id;
             let index = id.number as usize;

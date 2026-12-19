@@ -36,7 +36,8 @@ fn review_from_creation_to_resolution() -> Result<(), String> {
         "commit_frames",
         json!({
             "project":1,"message":"First", "edits":[
-                {"x":-30,"y":0,"width":100,"height":90,"content":source},
+                {"x":-30,"y":0,"width":100,"height":90,"content":"return bogus()"},
+                {"frame":0,"content":source},
                 {"x":130,"y":0,"width":100,"height":90}
             ]
         }),
