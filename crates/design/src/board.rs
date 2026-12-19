@@ -71,8 +71,15 @@ pub struct Board<'a> {
 
 const PANEL_PAD: f32 = 18.;
 const BUBBLE_X: f32 = 14.;
+const MIN_BUBBLE_WIDTH: f32 = 176.;
 const AVATAR_OVERLAP: f32 = 4.;
 const CUTOUT_RADIUS: f32 = corners::AVATAR + 6.;
+
+fn single_line_width(text_width: f32, available: f32) -> f32 {
+    (text_width.ceil() + 2. * BUBBLE_X)
+        .max(MIN_BUBBLE_WIDTH)
+        .min(available)
+}
 
 pub struct CommentRow<'a> {
     pub frame_name: &'a str,
@@ -124,7 +131,7 @@ impl Chrome {
             .w(if wrapped {
                 width
             } else {
-                (natural.ceil().max(2. * corners::AVATAR) + 2. * BUBBLE_X).min(width)
+                single_line_width(natural, width)
             })
             .child(background)
             .child(
@@ -281,5 +288,18 @@ impl Chrome {
             bar
         };
         Page(root.child(bar))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::single_line_width;
+
+    #[test]
+    fn short_comments_respect_the_minimum_and_the_panel_edges() {
+        assert_eq!(single_line_width(12., 280.), 176.);
+        assert_eq!(single_line_width(141., 280.), 176.);
+        assert_eq!(single_line_width(12., 152.), 152.);
+        assert_eq!(single_line_width(180., 280.), 208.);
     }
 }
