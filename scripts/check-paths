@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""Check the index, or every outgoing commit including intermediate trees."""
+import subprocess
+import sys
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args])
+
+
+def check(label, paths):
+    for path in paths.split(b"\0"):
+        if b"docs" in path.lower().split(b"/")[:-1]:
+            sys.exit(f"{label}: forbidden docs directory in {path!r}. "
+                     "Keep guidance in AGENTS.md or beside the code.")
+
+
+def commits(old, new):
+    if not new.strip("0"):
+        return
+    revisions = [new]
+    if old.strip("0") and subprocess.run(
+        ["git", "cat-file", "-e", old], stderr=subprocess.DEVNULL
+    ).returncode == 0:
+        revisions.append("^" + old)
+    for sha in git("rev-list", *revisions).decode().splitlines():
+        check(sha, git("ls-tree", "-rz", "--name-only", sha))
+
+
+if sys.argv[1:] == ["--push"]:
+    for line in sys.stdin:
+        _, new, _, old = line.split()
+        commits(old, new)
+elif len(sys.argv) == 3:
+    commits(*sys.argv[1:])
+else:
+    check("index", git("ls-files", "-z"))

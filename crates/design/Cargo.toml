@@ -1,0 +1,13 @@
+[package]
+name = "hoop-design"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rune.workspace = true
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "d58f7ea879c0fd0757fbf0556172a854e539e528", default-features = false }
+hoop-canvas = { path = "../canvas" }

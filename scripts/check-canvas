@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+# Compile independently so Cargo cannot implicitly supply any dependencies.
+rustc --edition=2024 -Funsafe-code -Cpanic=abort --crate-type=rlib --crate-name hoop_canvas \
+    crates/canvas/src/lib.rs --out-dir "$tmp"
+rustc --edition=2024 -Funsafe-code -Cpanic=abort --crate-type=rlib --crate-name hoop_domain \
+    crates/domain/src/lib.rs --extern hoop_canvas="$tmp/libhoop_canvas.rlib" --out-dir "$tmp"
+rustc --edition=2024 -Cpanic=abort -L "dependency=$tmp" --extern hoop_domain="$tmp/libhoop_domain.rlib" --crate-type=staticlib scripts/no-heap.rs \
+    --extern hoop_canvas="$tmp/libhoop_canvas.rlib" --out-dir "$tmp" || {
+    echo 'hoop-canvas and hoop-domain must link without std or a heap allocator. Prepare data outside the hot path.' >&2
+    exit 1
+}

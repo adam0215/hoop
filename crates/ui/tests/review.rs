@@ -1,0 +1,66 @@
+use hoop_core::{Camera, CanvasPoint, Error, Project, ProjectId, ThreadId};
+use hoop_design::Preview;
+use hoop_mcp::{Tool, dispatch};
+use hoop_ui::Review;
+use rune::{Env, Runtime};
+
+#[test]
+fn headless_review_shares_selection_and_moves_with_tools() -> Result<(), Error> {
+    for dark in [false, true] {
+        let mut project = Project::new(ProjectId(7), ThreadId(8));
+        let create = |x| Tool::CreateFrame {
+            x,
+            y: 10.,
+            width: 100.,
+            height: 120.,
+        };
+        let first = dispatch(&mut project, create(10.))?;
+        let second = dispatch(&mut project, create(320.))?;
+        for i in 1..9999 {
+            dispatch(&mut project, create(320. + i as f64 * 120.))?;
+        }
+        let camera = Camera::new(CanvasPoint { x: 0., y: 0. }, 1.)?;
+        let mut review = Review::new(project, camera, dark);
+        let preview = Preview::from_rgba(2, 2, vec![255; 16]).ok_or(Error::InvalidGeometry)?;
+        assert!(review.cache_preview(first, preview));
+        let mut rt = Runtime::new(
+            review,
+            |s, cx| s.view(cx).into(),
+            (320., 200.),
+            Env::new(dark, 1.),
+        );
+        rt.frame(0.);
+        assert!(rt.find("frame-7-0").is_some());
+        assert!(rt.find("frame-7-1").is_none());
+        assert!(rt.elements().len() < 10);
+        rt.click("frame-7-0");
+        rt.frame(0.016);
+        assert_eq!(rt.state.project().selected(), Some(first));
+        assert_eq!(rt.state.last_error(), None);
+        rt.update(|s, _| {
+            assert_eq!(
+                dispatch(s.project_mut(), Tool::SelectFrame { id: second }),
+                Ok(second)
+            );
+            assert_eq!(
+                dispatch(
+                    s.project_mut(),
+                    Tool::MoveFrame {
+                        id: first,
+                        x: -200.,
+                        y: 0.
+                    }
+                ),
+                Ok(first)
+            );
+        });
+        rt.frame(0.016);
+        assert!(rt.find("frame-7-0").is_none());
+        let next = Camera::new(CanvasPoint { x: 320., y: 0. }, 2.)?;
+        rt.update(|s, _| s.set_camera(next));
+        rt.frame(0.016);
+        assert!(rt.find("frame-7-1").is_some());
+        assert_eq!(rt.state.project().selected(), Some(second));
+    }
+    Ok(())
+}

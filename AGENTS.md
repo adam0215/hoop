@@ -17,9 +17,19 @@ Hoop is a visual review workspace where people and AI agents together explore, c
 - **Local and performance first.** Store project data locally and cache frequently used content so everyday interactions feel instant and work offline. Design for large projects without requiring loading states for routine actions.
 - **Lightweight.** Keep the work visible and surface controls where they are needed. Favor features that help people review and refine designs.
 
+## Architecture
+
+- Keep typed coordinates in `hoop-canvas` and IDs and scene queries in `hoop-domain`. Both must link without `std` or a heap allocator.
+- Route changes from `hoop-ui` and `hoop-mcp` through `hoop-core` commands. Test both entry points in `crates/ui/tests`.
+- Cull via `Scene::visible` before building elements. Reuse cached previews. Keep decoding off the UI thread.
+- Define Hoop tokens and Rune Kit components in `hoop-design`. Use Rune live transforms for pan and zoom.
+- Keep SQLite in `hoop-storage`. Run database and file operations off the UI thread.
+- Never commit a `docs/` directory, at any depth.
+
 ## Verification
 
-- Run the relevant checks available in the repository. Add or update tests when behavior changes.
+- Enable local hooks once per clone with `git config core.hooksPath .githooks`. Run `scripts/check` locally (Python 3.11+ and stable Rust). Add or update tests when behavior changes.
+- The local check includes headless Rune tests and the release culling budget in `crates/core/tests/pan_budget.rs`.
 - For visual or interaction changes, try the affected workflow in the running app. Check responsiveness with several frames on the canvas.
 - When changing a shared operation, verify that the UI and MCP produce consistent results. Check that saved changes survive reopening the project.
 - Report what you verified, what failed, and what you could not check.

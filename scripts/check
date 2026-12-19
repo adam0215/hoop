@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+scripts/check-paths
+scripts/check-boundaries
+scripts/check-canvas
+cargo fmt --all --check
+rustfmt --edition 2024 --check scripts/no-heap.rs
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+cargo test --locked --release -p hoop-core --test pan_budget -- --ignored --nocapture

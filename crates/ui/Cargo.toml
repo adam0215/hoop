@@ -1,0 +1,16 @@
+[package]
+name = "hoop-ui"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+hoop-core = { path = "../core" }
+hoop-design = { path = "../design" }
+
+[dev-dependencies]
+hoop-mcp = { path = "../mcp" }
+rune.workspace = true
