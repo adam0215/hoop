@@ -229,7 +229,9 @@ impl Chrome {
             let width = right.max(left_space).clamp(112., 286.);
             let inner = width - 2. * INSET;
             let (_, body) = rune::text::measure(pin.text, &[], ty::BODY, Some(inner));
-            let header = 2. * INSET + 36.;
+            const ACTION_HEIGHT: f32 = 26.;
+            const BODY_GAP: f32 = 6.;
+            let header = 2. * INSET + ACTION_HEIGHT + BODY_GAP;
             let below = (open.size.1 - y - EDGE) / scale;
             let top = (y - 74.) / scale;
             let above = below < header + body.ceil() && top > below;
@@ -240,11 +242,16 @@ impl Chrome {
             let dy = if above { radius - h } else { radius };
             let background =
                 crate::board::notch::corner(width, h, left, above, self.panel, self.line);
-            let details = col()
+            let author = label(name, ty::TOOLBAR, self.fg)
+                .key(format!("pin-author-{id}"))
                 .min_w(0.)
                 .grow(1.)
-                .child(label(name, ty::TOOLBAR, self.fg))
-                .child(label(&open.when, ty::METADATA, self.muted));
+                .help_when_truncated(name);
+            let timestamp = label(&open.when, ty::METADATA, self.muted)
+                .key(format!("pin-when-{id}"))
+                .min_w(0.)
+                .shrink()
+                .help_when_truncated(&open.when);
             let card = col()
                 .key(format!("pin-card-{id}"))
                 .absolute(dx, dy)
@@ -255,15 +262,18 @@ impl Chrome {
                 .child(
                     row()
                         .center_y()
-                        .h(32.)
+                        .w_full()
+                        .gap(6.)
+                        .h(ACTION_HEIGHT)
                         .pl(if !left && !above { 9. } else { 0. })
                         .pr(if left && !above { 9. } else { 0. })
-                        .child(details)
+                        .child(author)
+                        .child(timestamp)
                         .child(self.review_actions::<S>(id, pin.solved, true)),
                 )
                 .child(
                     col()
-                        .mt(4.)
+                        .mt(BODY_GAP)
                         .w_full()
                         .h(h - header)
                         .scroll(ScrollSpec::default())
@@ -426,19 +436,27 @@ mod editor_tests {
         fn remove_comment(&mut self, _: u64) {}
     }
     #[test]
-    fn pin_stays_open_for_actions_and_retracts_on_leave() {
+    fn pin_stays_open_for_actions_and_retracts_on_leave() -> Result<(), &'static str> {
+        for dark in [false, true] {
+            check_pin(dark)?;
+        }
+        Ok(())
+    }
+
+    fn check_pin(dark: bool) -> Result<(), &'static str> {
         let size = (680., 420.);
         let mut rt = Runtime::new(
             State::default(),
-            move |s, _| {
-                let theme = crate::Theme::new(true);
+            |s, cx| {
+                let dark = cx.system_dark();
+                let theme = crate::Theme::new(dark);
                 let size = (680., 420.);
                 let rect = ScreenRect {
                     origin: ScreenPoint { x: 250., y: 180. },
                     width: 0.,
                     height: 0.,
                 };
-                Chrome::new(true)
+                Chrome::new(dark)
                     .pin::<State>(
                         theme.surface(),
                         Pin {
@@ -458,7 +476,7 @@ mod editor_tests {
                     .into()
             },
             size,
-            Env::new(true, 1.),
+            Env::new(dark, 1.),
         );
         let settle = |rt: &mut Runtime<State>| {
             for _ in 0..30 {
@@ -470,6 +488,15 @@ mod editor_tests {
         settle(&mut rt);
         assert!(rt.state.hovered);
         assert!(rt.find("pin-card-1").is_some());
+        let (mut last_x, center_y) = rt.find("pin-author-1").ok_or("missing author")?;
+        for key in ["pin-when-1", "overlay-solve-1", "overlay-delete-1"] {
+            let (x, y) = rt.find(key).ok_or("missing header element")?;
+            assert!(
+                x > last_x && (y - center_y).abs() <= 0.5,
+                "{key}: {x}, {y} vs {last_x}, {center_y}"
+            );
+            last_x = x;
+        }
         rt.pointer_move(300., 194.);
         settle(&mut rt);
         assert!(rt.state.hovered);
@@ -480,5 +507,6 @@ mod editor_tests {
         settle(&mut rt);
         assert!(!rt.state.hovered);
         assert!(rt.find("pin-card-1").is_none());
+        Ok(())
     }
 }
