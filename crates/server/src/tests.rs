@@ -22,7 +22,8 @@ fn review_from_creation_to_resolution() -> Result<(), String> {
             &mut state.borrow_mut(),
             |change| saved.borrow_mut().push(change),
             details,
-        );
+        )
+        .finish(|_| Ok(()));
     };
     let renderer = Renderer::default();
     let invoke =
@@ -168,5 +169,6 @@ fn real_streamable_http_handshake_and_guards() -> io::Result<()> {
     );
     let tools = exchange(auth, json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}))?;
     assert!(tools.contains("get_annotated_frame"));
+    assert!(tools.contains("open_project"));
     Ok(())
 }

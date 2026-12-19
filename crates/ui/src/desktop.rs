@@ -10,7 +10,7 @@ mod sidebar;
 pub mod threads;
 pub type Update = Box<dyn FnOnce(&mut Desktop)>;
 use alloc::{boxed::Box, collections::BTreeMap, format, string::String};
-use hoop_core::library::{Change, Details, LOCAL_USER, Library, Sort};
+use hoop_core::library::{Change, Destination, Details, LOCAL_USER, Library, Sort};
 use hoop_core::{Camera, ProjectId, ThreadId};
 use hoop_design::{
     Cx, Theme, Tile,
@@ -109,15 +109,12 @@ impl Desktop {
         changed
     }
 
-    pub fn agent_update(
-        &mut self,
-        apply: impl FnOnce(&mut Library, &mut dyn Host) -> Option<FrameId>,
-    ) {
+    pub fn agent_update<T>(&mut self, apply: impl FnOnce(&mut Library, &mut dyn Host) -> T) -> T {
         let previous = match self.route {
             Route::Canvas(id) => self.library.entry(id).map(|e| e.camera),
             Route::Home | Route::New | Route::Settings | Route::Welcome => None,
         };
-        let focus = apply(&mut self.library, self.host.as_mut());
+        let result = apply(&mut self.library, self.host.as_mut());
         self.gestures.reconcile(&self.library);
         if self.route == Route::Welcome && self.library.users.contains_key(&LOCAL_USER) {
             self.route = Route::Home;
@@ -131,12 +128,33 @@ impl Desktop {
             self.motion.reset();
             self.base = e.camera;
         }
-        if let Some(frame) = focus {
-            if self.route != Route::Canvas(frame.project) {
-                self.act(Action::Open(frame.project));
+        result
+    }
+
+    pub fn show_destination(&mut self, destination: Destination) -> Result<(), &'static str> {
+        let project = match destination {
+            Destination::Project(id) => id,
+            Destination::Frame(frame) => frame.project,
+        };
+        let entry = self.library.entry(project).ok_or("Unknown project")?;
+        if let Destination::Frame(frame) = destination
+            && entry.project.frame(frame).is_none()
+        {
+            return Err("Unknown frame");
+        }
+        if self.route != Route::Canvas(project) {
+            if self.composing() || (self.route == Route::New && !self.name.text.is_empty()) {
+                return Err("Finish the current draft in Hoop before switching projects");
             }
+            self.act(Action::Open(project));
+            if self.route != Route::Canvas(project) {
+                return Err("Hoop could not open this project");
+            }
+        }
+        if let Destination::Frame(frame) = destination {
             self.focus_frame(frame, self.available(self.size.get()));
         }
+        Ok(())
     }
 
     pub fn route(&self) -> Route {

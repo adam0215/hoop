@@ -1,7 +1,7 @@
 use super::{Output, annotate::FrameImage};
 use hoop_core::{
     Bounds, Camera, CanvasPoint, Frame, FrameId, ProjectId, ThreadId,
-    library::{Appearance, Change, Details, Edit, Entry, LOCAL_USER, Library},
+    library::{Appearance, Change, Destination, Details, Edit, Entry, LOCAL_USER, Library},
 };
 use serde_json::{Value, json};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -44,6 +44,12 @@ pub(super) fn list() -> Vec<Value> {
         "Create a project in a new local thread or supply an existing thread ID.",
         json!({"name":text,"thread":id}),
         &["name"],
+    );
+    add(
+        "open_project",
+        "Open a project in the running Hoop window, including an empty project. Preserve its camera. Returns the project ID and name after navigation succeeds.",
+        project.clone(),
+        &["project"],
     );
     add(
         "set_appearance",
@@ -271,7 +277,14 @@ fn projects(lib: &Library) -> Value {
 
 fn query(tool: &str, v: &Value, lib: &Library, p: ProjectId) -> Result<Output, String> {
     let e = lib.entry(p).ok_or("Unknown project")?;
+    if matches!(tool, "open_project" | "focus_frame") && !lib.users.contains_key(&LOCAL_USER) {
+        return Err("Register a local user before opening a project".into());
+    }
     match tool {
+        "open_project" => Ok(Output {
+            focus: Some(Destination::Project(p)),
+            ..json!({"project":p.0,"name":e.details.name,"opened":true}).into()
+        }),
         "list_frames" => {
             let camera = e.camera;
             let frames = e
@@ -308,10 +321,7 @@ fn query(tool: &str, v: &Value, lib: &Library, p: ProjectId) -> Result<Output, S
             let mut out = Output::from(describe(e, f));
             let source = e.meta(id).map(|m| m.content.as_str()).unwrap_or_default();
             if tool == "focus_frame" {
-                if !lib.users.contains_key(&LOCAL_USER) {
-                    return Err("Register a local user before focusing a frame".into());
-                }
-                out.focus = Some(id);
+                out.focus = Some(Destination::Frame(id));
             } else if tool == "get_frame" {
                 out.data["content"] = json!(source);
             } else {

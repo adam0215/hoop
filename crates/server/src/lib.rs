@@ -4,10 +4,7 @@
 mod annotate;
 mod tools;
 
-use hoop_core::{
-    FrameId,
-    library::{Change, Details, Library, Revision},
-};
+use hoop_core::library::{Change, Destination, Details, Library, Revision};
 use hoop_runtime::Renderer;
 use serde_json::{Value, json};
 use std::{
@@ -32,7 +29,7 @@ struct Output {
     data: Value,
     staged: Vec<Revision>,
     image: Option<annotate::FrameImage>,
-    focus: Option<FrameId>,
+    focus: Option<Destination>,
 }
 impl From<Value> for Output {
     fn from(data: Value) -> Self {
@@ -44,19 +41,36 @@ impl From<Value> for Output {
         }
     }
 }
+/// Complete a tool response after the desktop has applied any requested navigation.
+#[must_use]
+pub struct PendingReply {
+    response: Sender<Result<Output, String>>,
+    result: Result<Output, String>,
+}
+
+impl PendingReply {
+    pub fn finish(self, navigate: impl FnOnce(Destination) -> Result<(), &'static str>) {
+        let result = self.result.and_then(|out| {
+            if let Some(destination) = out.focus {
+                navigate(destination)?;
+            }
+            Ok(out)
+        });
+        let _ = self.response.send(result);
+    }
+}
+
 impl Request {
     /// Apply exactly once from a Rune update, passing the desktop's save sink.
-    /// A returned frame requests that the host navigate to it.
     pub fn apply(
         self,
         library: &mut Library,
         save: impl FnMut(Change),
         details: impl FnOnce(String) -> Details,
-    ) -> Option<FrameId> {
-        if Instant::now() >= self.expires {
-            return None;
-        }
-        let result = if self.validate {
+    ) -> PendingReply {
+        let result = if Instant::now() >= self.expires {
+            Err("Hoop did not respond".into())
+        } else if self.validate {
             tools::stage(&self.params["arguments"], library).map(|staged| Output {
                 staged,
                 ..Value::Null.into()
@@ -64,9 +78,10 @@ impl Request {
         } else {
             tools::run(self.params, library, save, details)
         };
-        let focus = result.as_ref().ok().and_then(|o| o.focus);
-        let _ = self.response.send(result);
-        focus
+        PendingReply {
+            response: self.response,
+            result,
+        }
     }
 }
 

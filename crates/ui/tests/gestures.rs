@@ -200,7 +200,6 @@ fn feedback_moves_between_board_and_panel_without_changing_shortcuts_while_typin
             if let Some(change) = library.solve(2, true) {
                 host.save(change);
             }
-            None
         })
     });
     rt.frame(0.016);
@@ -259,7 +258,6 @@ fn three_large_visible_frames_settle_without_requesting_each_other_again()
     rt.update(|s, _| {
         s.agent_update(|library, _| {
             library.move_camera(project, Camera::default().pan(0., -1200.));
-            None
         });
     });
     rt.frame(0.016);
@@ -324,7 +322,6 @@ fn agent_geometry_commit_during_drag_survives_release() -> Result<(), &'static s
             if let Some(change) = library.commit(id.project, vec![edit], "Resize", 2) {
                 host.save(change);
             }
-            None
         })
     });
     rt.frame(0.016);
