@@ -145,7 +145,9 @@ impl Panel {
 }
 
 fn rail(w: f32) -> f32 {
-    (w - 92.).clamp(1., 316.)
+    // Keep Back and the alternate panel button accessible beside the rail.
+    let reserved = 2. * BAR_HEIGHT + 2. * 16. + 2. * 12.;
+    (w - reserved).clamp(1., 316.)
 }
 
 /// The same inset is used for camera fitting, comment anchors and panel layout.
