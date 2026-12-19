@@ -437,6 +437,41 @@ mod tests {
     }
 
     #[test]
+    fn history_and_comments_share_one_project_local_panel() {
+        let mut rt = runtime();
+        let panels = |rt: &Runtime<Desktop>| {
+            (
+                rt.find("comments-panel").is_some(),
+                rt.find("history-panel").is_some(),
+            )
+        };
+        click(&mut rt, "project-1");
+        assert_eq!(panels(&rt), (false, false));
+        click(&mut rt, "comments");
+        click(&mut rt, "history");
+        assert_eq!(panels(&rt), (false, true));
+        click(&mut rt, "back");
+        click(&mut rt, "project-2");
+        assert_eq!(panels(&rt), (false, false));
+        click(&mut rt, "back");
+        click(&mut rt, "project-1");
+        assert_eq!(panels(&rt), (false, true));
+        click(&mut rt, "comments");
+        assert_eq!(panels(&rt), (true, false));
+        click(&mut rt, "history");
+        for expected in [(true, false), (false, false)] {
+            rt.update(|s, _| {
+                assert!(s.shortcut("b", true));
+            });
+            rt.frame(0.016);
+            assert_eq!(panels(&rt), expected);
+        }
+        click(&mut rt, "history");
+        click(&mut rt, "close-history");
+        assert_eq!(panels(&rt), (false, false));
+    }
+
+    #[test]
     fn create_pan_and_reopen() {
         let mut rt = runtime();
         click(&mut rt, "new");

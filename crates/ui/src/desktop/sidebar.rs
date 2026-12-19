@@ -1,18 +1,36 @@
-use super::Desktop;
-use alloc::collections::BTreeSet;
-use hoop_core::{FrameId, library::Entry};
-use hoop_design::board::{ReviewKind, ReviewRow, Reviews, SidebarControls};
+use super::{Desktop, Route};
+use alloc::collections::{BTreeMap, BTreeSet};
+use hoop_core::{FrameId, ProjectId, library::Entry};
+use hoop_design::board::{Panel, ReviewKind, ReviewRow, Reviews, SidebarControls};
 
 #[derive(Default)]
 pub(super) struct Sidebar {
-    pub(super) history: bool,
+    panels: BTreeMap<ProjectId, Panel>,
     expanded: BTreeSet<u64>,
 }
 
 impl Desktop {
+    pub(super) fn panel(&self) -> Option<Panel> {
+        let Route::Canvas(id) = self.route else {
+            return None;
+        };
+        self.sidebar.panels.get(&id).copied()
+    }
+
+    pub(super) fn toggle_panel(&mut self, panel: Panel) {
+        let Route::Canvas(id) = self.route else {
+            return;
+        };
+        if self.panel() == Some(panel) {
+            self.sidebar.panels.remove(&id);
+        } else {
+            self.sidebar.panels.insert(id, panel);
+        }
+    }
+
     pub(super) fn reviews<'a>(&'a self, entry: &'a Entry) -> Reviews<'a> {
         let mut reviews = Reviews::default();
-        if self.comments {
+        if self.panel() == Some(Panel::Comments) {
             reviews.comments = entry
                 .comments
                 .iter()
@@ -37,7 +55,7 @@ impl Desktop {
                 })
                 .collect();
         }
-        if self.sidebar.history {
+        if self.panel() == Some(Panel::History) {
             reviews.log = entry
                 .log
                 .iter()
@@ -61,7 +79,7 @@ impl Desktop {
 
 impl SidebarControls for Desktop {
     fn toggle_history(&mut self) {
-        self.sidebar.history = !self.sidebar.history;
+        self.toggle_panel(Panel::History);
     }
 
     fn review_frame(&mut self, frame: FrameId, size: (f32, f32)) {

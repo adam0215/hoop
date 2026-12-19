@@ -68,8 +68,7 @@ pub struct Board<'a> {
     pub size: (f32, f32),
     pub thread: Option<ThreadView<'a>>,
     pub motion: &'a Motion,
-    pub sidebar: bool,
-    pub history: bool,
+    pub panel: Option<Panel>,
     pub space: bool,
 }
 
@@ -117,8 +116,8 @@ pub struct Reviews<'a> {
     pub log: Vec<ReviewRow<'a>>,
 }
 
-#[derive(Clone, Copy)]
-enum Panel {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Panel {
     Comments,
     History,
 }
@@ -148,20 +147,14 @@ impl Panel {
 fn rail(w: f32) -> f32 {
     (w - 92.).clamp(1., 316.)
 }
-fn stacked(w: f32) -> bool {
-    w < 1050.
-}
 
 /// The same inset is used for camera fitting, comment anchors and panel layout.
-pub fn panel_inset(w: f32, comments: bool, history: bool) -> f32 {
-    let count = if comments && history && !stacked(w) {
-        2.
-    } else if comments || history {
-        1.
+pub fn panel_inset(w: f32, panel: Option<Panel>) -> f32 {
+    if panel.is_some() {
+        rail(w) + 12. + 16.
     } else {
-        return 0.;
-    };
-    count * (rail(w) + 12.) + 16.
+        0.
+    }
 }
 
 impl Chrome {
@@ -443,10 +436,7 @@ impl Chrome {
         let mut root = el().w_full().h_full().fill(self.bg).clip_soft(0.);
         let field = crate::gestures::field::<S>(b.size, self.dark, b.space, stage);
         root = root.child(field);
-        let stack = b.sidebar && b.history && stacked(w);
-        let height = if stack { (h - 44.) * 0.5 } else { h - 32. };
         let mut right = w - 16.;
-        let mut y = 16.;
         let mut buttons = row()
             .key("panel-buttons")
             .gap(4.)
@@ -456,36 +446,27 @@ impl Chrome {
             .radius(corners::FLOATING)
             .fill(self.panel)
             .border(1., self.line);
-        for (panel, open, rows) in [
-            (Panel::Comments, b.sidebar, reviews.comments),
-            (Panel::History, b.history, reviews.log),
+        for (panel, rows) in [
+            (Panel::Comments, reviews.comments),
+            (Panel::History, reviews.log),
         ] {
-            if open {
+            if b.panel == Some(panel) {
                 root = root.child(
-                    self.panel::<S>(panel, rows, b.size, height)
-                        .absolute(right - rail(w), y),
+                    self.panel::<S>(panel, rows, b.size, h - 32.)
+                        .absolute(right - rail(w), 16.),
                 );
-                if stack {
-                    y += height + 12.;
-                } else {
-                    right -= rail(w) + 12.;
-                }
+                right = w - panel_inset(w, b.panel);
             } else {
                 buttons = buttons.child(self.panel_button::<S>(panel, false));
             }
         }
-        if stack {
-            right -= rail(w) + 12.;
-        }
-        if !b.sidebar || !b.history {
-            let button_width = if !b.sidebar && !b.history {
-                BAR_HEIGHT + BUTTON_SIZE + 4.
-            } else {
-                BAR_HEIGHT
-            };
-            root = root.child(buttons.absolute(right - button_width, 16.).w(button_width));
-            right -= button_width + 10.;
-        }
+        let button_width = if b.panel.is_none() {
+            BAR_HEIGHT + BUTTON_SIZE + 4.
+        } else {
+            BAR_HEIGHT
+        };
+        root = root.child(buttons.absolute(right - button_width, 16.).w(button_width));
+        right -= button_width + 10.;
         let width = (right - 16.).min(432.);
         let bar = row()
             .key("project-title")
