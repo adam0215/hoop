@@ -24,7 +24,7 @@ pub struct User {
 impl User {
     pub fn new(name: &str) -> Option<Self> {
         let name = name.trim();
-        if name.is_empty() {
+        if name.is_empty() || name.contains('\0') {
             return None;
         }
         let initials = name
