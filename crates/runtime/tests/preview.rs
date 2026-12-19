@@ -70,3 +70,20 @@ fn renders_text_with_default_family() -> Result<(), String> {
     assert!(preview.rgba.chunks_exact(4).any(|p| p[3] != 0));
     Ok(())
 }
+
+#[test]
+fn twenty_five_variants_share_the_worker_and_reuse_all_previews() -> Result<(), String> {
+    let worker = Renderer::default();
+    let mut batch = Vec::new();
+    for index in 0..25 {
+        let source = BODY.replace("red", &format!("rgb({index}, 0, 0)"));
+        let preview = worker.render(&source, 64, 64)?;
+        assert_eq!(&preview.rgba[0..4], &[index, 0, 0, 255]);
+        batch.push((source, preview));
+    }
+    for (source, preview) in batch {
+        let hit = Renderer::default().render(&source, 64, 64)?;
+        assert!(Arc::ptr_eq(&hit, &preview));
+    }
+    Ok(())
+}
