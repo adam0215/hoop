@@ -159,7 +159,7 @@ impl Store {
                 let mut project = Project::new(id, ThreadId(read_id(r, 1)?));
                 let mut metadata = BTreeMap::new();
                 let mut frames = db.prepare_cached(
-                    "SELECT f.number,x,y,width,height,name,m.favorite,m.created,m.updated,m.iteration,m.content
+                    "SELECT f.number,x,y,width,height,name,m.favorite,m.created,m.updated,COALESCE(m.iteration,0),m.content
                      FROM frames f LEFT JOIN frame_metadata m ON f.project=m.project AND f.number=m.frame
                      WHERE f.project=? ORDER BY f.number",
                 )?;
@@ -181,7 +181,7 @@ impl Store {
                         favorite: row.get::<_,Option<bool>>(6)?.unwrap_or_default(),
                         created: row.get::<_,Option<i64>>(7)?.unwrap_or(created),
                         updated: row.get::<_,Option<i64>>(8)?.unwrap_or(created),
-                        iteration: row.get::<_,Option<u64>>(9)?.unwrap_or_default(),
+                        iteration: read_id(row,9)?,
                         content: row.get::<_,Option<String>>(10)?.unwrap_or_default(),
                     });
                     if frame.number != read_id(row, 0)? {
