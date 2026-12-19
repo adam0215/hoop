@@ -163,6 +163,9 @@ impl Chrome {
             .on_press(move |s: &mut S| s.act(action))
             .child(label(name, style, self.fg).grow(1.));
         if active {
+            if matches!(action, Action::Appearance(_)) {
+                item = item.fill(self.hover);
+            }
             item = item.child(Symbol::Selected.draw(16., self.fg));
         }
         item
