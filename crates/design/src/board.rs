@@ -1,7 +1,8 @@
 use crate::typography as typeface;
 use crate::{
     Surface,
-    chrome::{Action, Chrome, Controls, Page, label},
+    chrome::{Action, BUTTON_SIZE, Chrome, Controls, Page, label},
+    corners,
     icons::Symbol,
 };
 use hoop_canvas::{Camera, ScreenPoint};
@@ -17,6 +18,8 @@ pub trait Navigation: Controls {
     /// True if the existing overscan still covers the screen.
     fn navigate(&mut self, gesture: Gesture, size: (f32, f32)) -> bool;
 }
+
+const BAR_HEIGHT: f32 = BUTTON_SIZE + 2. * corners::CONTROL_INSET;
 
 pub const PAD: f32 = 256.;
 pub struct Motion {
@@ -170,7 +173,7 @@ impl Chrome {
                 .size(rail, h - 32.)
                 .padding(18.)
                 .gap(24.)
-                .radius(15.)
+                .radius(corners::PANEL)
                 .fill(self.panel)
                 .border(1., self.line)
                 .child(
@@ -189,10 +192,10 @@ impl Chrome {
             right -= rail + 12.;
         } else {
             root = root.child(
-                el().absolute(right - 44., 16.)
-                    .size(44., 44.)
+                el().absolute(right - BAR_HEIGHT, 16.)
+                    .size(BAR_HEIGHT, BAR_HEIGHT)
                     .center()
-                    .radius(12.)
+                    .radius(corners::FLOATING)
                     .fill(self.panel)
                     .border(1., self.line)
                     .child(self.button::<S>(
@@ -202,18 +205,18 @@ impl Chrome {
                         Action::Comments,
                     )),
             );
-            right -= 54.;
+            right -= BAR_HEIGHT + 10.;
         }
         let width = (right - 16.).min(324.);
         let bar = row()
             .absolute(16., 16.)
-            .h(44.)
+            .h(BAR_HEIGHT)
             .center_y()
             .gap(4.)
-            .radius(12.)
+            .radius(corners::FLOATING)
             .fill(self.panel)
             .border(1., self.line)
-            .px(4.)
+            .px(corners::CONTROL_INSET)
             .child(self.button::<S>("back", "Back to projects", Symbol::Back, Action::Back));
         let bar = if width > 100. {
             bar.max_w(width)

@@ -25,6 +25,11 @@ Hoop is a visual review workspace where people and AI agents together explore, c
 - Define Hoop tokens and Rune Kit components in `hoop-design`. Use Rune live transforms for pan and zoom.
 - Keep SQLite in `hoop-storage`. Run database and file operations off the UI thread.
 - Never commit a `docs/` directory, at any depth.
+
+## Design guidelines
+
+- Choose a complete text style from `crates/design/src/typography.rs` by role. Keep size, weight, tracking and line height together.
+- Use the radii in `crates/design/src/corners.rs`. Keep nested rounded corners concentric. For equal insets on both axes, use `inner radius = max(0, outer radius − inset)`. Measure the inset between the two outer edges, including any border that takes up layout space. A 12 px menu with a 5 px inset needs a 7 px item radius.
 - Use semantic symbols from `crates/design/src/icons.rs` and give every icon button an accessible label.
 
 ## Running Hoop

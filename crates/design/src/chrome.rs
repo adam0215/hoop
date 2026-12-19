@@ -1,4 +1,5 @@
 //! Shared chrome. Keep Rune builders and typography inside hoop-design.
+use crate::corners;
 use crate::icons::Symbol;
 use crate::typography as typeface;
 use hoop_domain::{Appearance, ProjectId, Provider, Sort};
@@ -70,6 +71,8 @@ fn sort_label(sort: Sort) -> &'static str {
     }
 }
 
+pub(crate) const BUTTON_SIZE: f32 = 36.;
+
 impl Chrome {
     pub fn new(dark: bool) -> Self {
         let color = |d, l| Color::srgb(if dark { d } else { l });
@@ -102,8 +105,8 @@ impl Chrome {
             .role("button")
             .focusable(true)
             .cursor(Cursor::Pointer)
-            .size(36., 36.)
-            .radius(9.)
+            .size(BUTTON_SIZE, BUTTON_SIZE)
+            .radius(corners::CONTROL)
             .hover_fill(self.hover)
             .center()
             .child(symbol.draw(18., self.fg))
@@ -137,10 +140,10 @@ impl Chrome {
     }
 
     fn option<S: Controls>(&self, key: &str, name: &str, active: bool, action: Action) -> El {
-        let style = if matches!(action, Action::Sort(_)) {
-            typeface::MENU
+        let (style, radius) = if matches!(action, Action::Sort(_)) {
+            (typeface::MENU, corners::MENU_ITEM)
         } else {
-            typeface::CONTROL
+            (typeface::CONTROL, corners::CONTROL)
         };
         let mut item = row()
             .key(key.to_owned())
@@ -150,7 +153,7 @@ impl Chrome {
             .px(12.)
             .gap(8.)
             .hover_fill(self.hover)
-            .radius(7.)
+            .radius(radius)
             .role("button")
             .focusable(true)
             .label(name.to_owned())
@@ -270,7 +273,7 @@ impl Chrome {
                 .h(76.)
                 .gap(8.)
                 .px(12.)
-                .radius(10.)
+                .radius(corners::ROW)
                 .hover_fill(self.hover)
                 .center_y()
                 .on_press(move |s: &mut S| s.act(Action::Open(id)))
@@ -283,7 +286,7 @@ impl Chrome {
                 row()
                     .gap(8.)
                     .center_y()
-                    .radius(8.)
+                    .radius(corners::CONTROL)
                     .hover_fill(self.hover)
                     .px(12.)
                     .h(38.)
@@ -310,8 +313,8 @@ impl Chrome {
                 .focus_return("sort")
                 .absolute(left + width - 174., y + 128.)
                 .w(174.)
-                .padding(5.)
-                .radius(12.)
+                .padding(corners::MENU_INSET)
+                .radius(corners::FLOATING)
                 .border(1., self.line)
                 .fill(self.panel);
             for (key, sort) in [
@@ -357,7 +360,7 @@ impl Chrome {
             .px(12.)
             .align_y(Align::Center)
             .border(1., self.line)
-            .radius(9.)
+            .radius(corners::CONTROL)
             .color(self.fg)
             .placeholder("Project name", self.muted)
             .on_edit(S::name)
@@ -375,7 +378,7 @@ impl Chrome {
             } else {
                 self.fg
             })
-            .radius(9.)
+            .radius(corners::CONTROL)
             .on_press(|s: &mut S| s.act(Action::Create))
             .child(label("Create project", typeface::BODY, self.bg));
         self.detail::<S>(

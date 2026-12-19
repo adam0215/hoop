@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check all direct edges, including platform-specific and renamed dependencies."""
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -51,3 +52,13 @@ for path in Path("crates").rglob("*.svg"):
 for path in Path("crates").glob("*/src/**/*.rs"):
     if path != catalog and any(token in path.read_text() for token in (".svg\"", "Icon::svg(", "rune::icon(")):
         sys.exit(f"{path}: use a semantic Symbol from {catalog}")
+
+# Keep one-off typography and corner literals out of product views.
+for path in Path("crates/design/src").rglob("*.rs"):
+    source = path.read_text()
+    if path.name != "typography.rs" and re.search(
+        r"\bTextStyle\s*(?:::new\b|\{\s*\w+\s*:)|\.(?:tracking|lh)\s*\(", source
+    ):
+        sys.exit(f"{path}: choose a complete text style from typography.rs")
+    if re.search(r"\.radius\s*\(\s*\d", source):
+        sys.exit(f"{path}: choose a radius from corners.rs")
