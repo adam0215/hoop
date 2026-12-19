@@ -230,6 +230,12 @@ mod tests {
             Env::new(false, 1.),
         );
         rt.frame(0.);
+        assert_eq!(rt.state.route(), Route::Welcome);
+        click(&mut rt, "continue");
+        assert_eq!(rt.state.route(), Route::Welcome);
+        type_in(&mut rt, "profile-name", "  Adam  ");
+        click(&mut rt, "continue");
+        assert_eq!(rt.state.route(), Route::Home);
         click(&mut rt, "start");
         type_in(&mut rt, "title", "Field notes");
         click(&mut rt, "create");
@@ -243,6 +249,15 @@ mod tests {
         click(&mut rt, "dark");
         drop(rt);
         let reopened = open(path.clone())?;
+        assert_eq!(reopened.route(), Route::Home);
+        assert_eq!(
+            reopened
+                .library
+                .users
+                .get(&LOCAL_USER)
+                .map(|u| u.name.as_str()),
+            Some("Adam")
+        );
         assert_eq!(reopened.library.appearance, Appearance::Dark);
         assert_eq!(
             reopened.library.entry(id).map(|p| p.camera),

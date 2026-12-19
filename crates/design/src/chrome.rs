@@ -8,6 +8,7 @@ use rune::{Align, Color, Cursor, El, ScrollSpec, TextStyle, col, el, row, text, 
 
 #[derive(Clone, Copy)]
 pub enum Action {
+    Register,
     Open(ProjectId),
     Back,
     Settings,
@@ -352,6 +353,70 @@ impl Chrome {
                 group.child(self.option::<S>(key, title, mode == value, Action::Appearance(value)));
         }
         self.detail::<S>(size, "Settings", group)
+    }
+
+    pub fn welcome<S: Controls>(&self, (w, h): (f32, f32), name: &TextEdit) -> Page {
+        let width = (w - 48.).clamp(1., 500.);
+        let ready = !name.text.trim().is_empty();
+        let input = text_input(name, typeface::HEADING)
+            .key("profile-name")
+            .label("Your name")
+            .autofocus()
+            .single_line()
+            .placeholder("Your name", self.muted)
+            .color(self.fg)
+            .align(Align::Center)
+            .align_y(Align::Center)
+            .w_full()
+            .h(56.)
+            .on_edit(S::name)
+            .on_submit(|s: &mut S, _| s.act(Action::Register));
+        let next = el()
+            .key("continue")
+            .role("button")
+            .label("Continue")
+            .focusable(ready)
+            .cursor(if ready {
+                Cursor::Pointer
+            } else {
+                Cursor::Default
+            })
+            .radius(corners::CONTROL)
+            .px(24.)
+            .h(42.)
+            .center()
+            .fill(if ready { self.fg } else { self.hover })
+            .child(label(
+                "Continue",
+                typeface::BODY,
+                if ready { self.bg } else { self.muted },
+            ))
+            .on_press(|s: &mut S| s.act(Action::Register));
+        let form = col()
+            .w(width)
+            .gap(30.)
+            .child(
+                text("What's your name?")
+                    .font(typeface::DISPLAY)
+                    .color(self.fg)
+                    .align(Align::Center)
+                    .w_full()
+                    .wrap(),
+            )
+            .child(
+                col()
+                    .w_full()
+                    .child(input)
+                    .child(el().w_full().h(1.).fill(self.line)),
+            )
+            .child(row().w_full().center().child(next));
+        Page(
+            el().w_full()
+                .h_full()
+                .fill(self.bg)
+                .center()
+                .child(el().max_h(h).scroll(ScrollSpec::default()).child(form)),
+        )
     }
 
     pub fn new_project<S: Controls>(&self, size: (f32, f32), name: &TextEdit) -> Page {

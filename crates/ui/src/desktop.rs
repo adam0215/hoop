@@ -1,6 +1,6 @@
 use crate::Previews;
 use alloc::{boxed::Box, format, string::String};
-use hoop_core::library::{Change, Details, Library, Sort};
+use hoop_core::library::{Change, Details, LOCAL_USER, Library, Sort};
 use hoop_core::{Camera, Command, ProjectId, ThreadId};
 use hoop_design::{
     Cx, Theme, Tile,
@@ -15,6 +15,7 @@ pub trait Host {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Route {
+    Welcome,
     Home,
     Settings,
     New,
@@ -39,10 +40,15 @@ pub struct Desktop {
 
 impl Desktop {
     pub fn new(library: Library, host: Box<dyn Host>) -> Self {
+        let route = if library.users.contains_key(&LOCAL_USER) {
+            Route::Home
+        } else {
+            Route::Welcome
+        };
         Self {
             library,
             host,
-            route: Route::Home,
+            route,
             search: TextEdit::new(""),
             name: TextEdit::new(""),
             sort: Sort::Newest,
@@ -65,6 +71,7 @@ impl Desktop {
         let dark = self.library.appearance.dark(cx.system_dark());
         let chrome = Chrome::new(dark);
         match self.route {
+            Route::Welcome => chrome.welcome::<Self>(size, &self.name),
             Route::Settings => chrome.settings::<Self>(size, self.library.appearance),
             Route::New => chrome.new_project::<Self>(size, &self.name),
             Route::Canvas(id) => {
@@ -140,6 +147,16 @@ impl Controls for Desktop {
         &mut self.name
     }
     fn act(&mut self, action: Action) {
+        if self.route == Route::Welcome {
+            if matches!(action, Action::Register)
+                && let Some(change) = self.library.register(&self.name.text)
+            {
+                self.host.save(change);
+                self.name = TextEdit::new("");
+                self.route = Route::Home;
+            }
+            return;
+        }
         let menu = self.menu;
         self.menu = false;
         match action {
@@ -159,7 +176,7 @@ impl Controls for Desktop {
             }
             Action::Sort(sort) => self.sort = sort,
             Action::ToggleSort => self.menu = !menu,
-            Action::CloseMenu => {}
+            Action::Register | Action::CloseMenu => {}
             Action::ClearSearch => self.search = TextEdit::new(""),
             Action::New => {
                 self.name = TextEdit::new("");
