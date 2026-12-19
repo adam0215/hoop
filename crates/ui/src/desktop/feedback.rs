@@ -1,5 +1,5 @@
 //! Draft geometry is frozen in frame-local units; camera changes only affect projection.
-use super::{Desktop, Route};
+use super::{Desktop, Route, gestures::Gestures};
 use alloc::format;
 use hoop_core::{
     Bounds, Camera, CanvasPoint, FrameId, ScreenPoint, ScreenRect,
@@ -20,8 +20,8 @@ struct Anchor {
 }
 
 impl Anchor {
-    fn project(self, entry: &Entry, camera: Camera) -> Option<ScreenRect> {
-        let (origin, _, _) = entry.project.frame(self.frame)?.bounds.geometry();
+    fn project(self, entry: &Entry, camera: Camera, gestures: &Gestures) -> Option<ScreenRect> {
+        let (origin, _, _) = gestures.bounds(entry, self.frame)?.geometry();
         let (w, h) = self.area.unwrap_or_default();
         Some(ScreenRect {
             origin: camera.to_screen(CanvasPoint {
@@ -105,7 +105,7 @@ impl Desktop {
                 point: c.point,
                 area: c.area,
             };
-            let Some(stage) = anchor.project(entry, padded) else {
+            let Some(stage) = anchor.project(entry, padded, &self.gestures) else {
                 continue;
             };
             let x = stage.origin.x as f32;
@@ -128,7 +128,7 @@ impl Desktop {
                 expanded: None,
             };
             if self.feedback.hovered == Some(c.id)
-                && let Some(screen) = anchor.project(entry, entry.camera)
+                && let Some(screen) = anchor.project(entry, entry.camera, &self.gestures)
             {
                 let when = format!(
                     "{} · {}{}",
@@ -191,7 +191,7 @@ impl Desktop {
         let Some(rect) = self
             .feedback
             .draft
-            .and_then(|a| a.project(entry, entry.camera))
+            .and_then(|a| a.project(entry, entry.camera, &self.gestures))
         else {
             return page;
         };
