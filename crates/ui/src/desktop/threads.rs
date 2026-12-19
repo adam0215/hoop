@@ -4,6 +4,9 @@ use alloc::vec::Vec;
 use hoop_core::library::Provider;
 use hoop_design::board::{Choice, ThreadView};
 
+const INITIAL_THREADS: usize = 5;
+pub const RECENT_LIMIT: usize = 10;
+
 pub enum Request {
     Recent(u64),
     Watch(Option<String>),
@@ -37,9 +40,30 @@ pub(super) struct Connections {
     cache: BTreeMap<String, Cached>,
     generation: u64,
     menu: Option<Vec<Choice>>,
+    expanded: bool,
     notice: String,
     pending: BTreeMap<ProjectId, String>,
     delivery: BTreeMap<ProjectId, (i64, String)>,
+}
+
+impl Connections {
+    fn visible(&self) -> Option<&[Choice]> {
+        let choices = self.menu.as_deref()?;
+        let limit = if self.expanded {
+            RECENT_LIMIT
+        } else {
+            INITIAL_THREADS
+        };
+        Some(&choices[..choices.len().min(limit)])
+    }
+
+    fn has_more(&self) -> bool {
+        !self.expanded
+            && self
+                .menu
+                .as_ref()
+                .is_some_and(|choices| choices.len() > INITIAL_THREADS)
+    }
 }
 
 impl Desktop {
@@ -91,7 +115,8 @@ impl Desktop {
                 && !pending
                 && delivery.is_none())
             .then_some("Ask Codex to review"),
-            menu: c.menu.as_deref(),
+            menu: c.visible(),
+            more: c.has_more(),
         })
     }
 
@@ -162,6 +187,7 @@ impl Desktop {
                 let c = &mut self.connections;
                 c.generation += 1;
                 c.menu = Some(Vec::new());
+                c.expanded = false;
                 c.notice = if self.host.thread_request(Request::Recent(c.generation)) {
                     "Loading threads…"
                 } else {
@@ -169,8 +195,13 @@ impl Desktop {
                 }
                 .into();
             }
+            Action::MoreThreads => {
+                if self.connections.has_more() {
+                    self.connections.expanded = true;
+                }
+            }
             Action::Unlink | Action::Choose(_) => {
-                let Some(menu) = &self.connections.menu else {
+                let Some(menu) = self.connections.visible() else {
                     return;
                 };
                 if self.connections.pending.contains_key(&id) {
@@ -239,6 +270,7 @@ impl Desktop {
                         c.menu = Some(
                             threads
                                 .into_iter()
+                                .take(RECENT_LIMIT)
                                 .map(|t| {
                                     c.cache.entry(t.id.clone()).or_default().name = t.name.clone();
                                     let short =

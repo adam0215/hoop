@@ -1,6 +1,6 @@
 //! Single ordered queue per integration. Never retry a send, even after timeout.
 use hoop_integrations::{Integration, Status};
-use hoop_ui::desktop::threads::{Request, Response, Thread};
+use hoop_ui::desktop::threads::{RECENT_LIMIT, Request, Response, Thread};
 use std::{sync::mpsc, thread, time::Duration};
 
 pub struct Worker {
@@ -44,7 +44,7 @@ impl Worker {
                     Request::Recent(n) => Response::Recent(
                         n,
                         provider
-                            .recent(20)
+                            .recent(RECENT_LIMIT)
                             .map(|rows| rows.into_iter().map(describe).collect())
                             .map_err(|e| e.to_string()),
                     ),

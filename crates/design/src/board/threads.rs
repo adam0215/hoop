@@ -9,6 +9,7 @@ pub struct ThreadView<'a> {
     pub status: &'a str,
     pub action: Option<&'a str>,
     pub menu: Option<&'a [Choice]>,
+    pub more: bool,
 }
 
 pub struct Choice {
@@ -154,6 +155,14 @@ impl Chrome {
                     .child(label(&c.name, typeface::MENU, self.fg).w_full())
                     .child(label(&c.detail, typeface::METADATA, self.muted).w_full()),
             );
+        }
+        if view.more {
+            menu = menu.child(self.option::<S>(
+                "more-threads",
+                "View more",
+                false,
+                Action::MoreThreads,
+            ));
         }
         menu.child(el().h(8.))
     }

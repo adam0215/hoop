@@ -52,9 +52,7 @@ fn thread(id: &str, unavailable: Option<&'static str>) -> Thread {
         unavailable,
     }
 }
-#[test]
-fn feedback_requires_a_live_exact_link_and_one_explicit_click() {
-    let host = Harness::default();
+fn canvas(host: &Harness) -> Runtime<Desktop> {
     let mut lib = Library::default();
     lib.register("Alma");
     for name in ["Forma", "Other"] {
@@ -70,6 +68,59 @@ fn feedback_requires_a_live_exact_link_and_one_explicit_click() {
         Env::new(false, 1.),
     );
     rt.frame(0.);
+    rt
+}
+
+#[test]
+fn recent_threads_expand_once_per_opening_and_never_exceed_ten() -> Result<(), &'static str> {
+    let host = Harness::default();
+    let mut rt = canvas(&host);
+    for count in [5, 6, 10, 14] {
+        rt.click("threads");
+        rt.frame(0.016);
+        let generation = match host.0.borrow().last() {
+            Some(Request::Recent(n)) => *n,
+            _ => return Err("Expected a fresh request on opening"),
+        };
+        let rows = (1..=count)
+            .map(|i| thread(&format!("thread-{i}"), None))
+            .collect();
+        rt.update(|s, _| s.thread_response(Response::Recent(generation, Ok(rows))));
+        rt.frame(0.016);
+        assert!(rt.find("choose-4").is_some());
+        assert!(rt.find("choose-5").is_none());
+        assert_eq!(rt.find("more-threads").is_some(), count > 5);
+        if count > 5 {
+            let requests = host.0.borrow().len();
+            rt.click("more-threads");
+            rt.frame(0.016);
+            assert!(rt.find("more-threads").is_none());
+            assert!(rt.find("choose-5").is_some());
+            assert_eq!(rt.find("choose-6").is_some(), count > 6);
+            assert_eq!(rt.find("choose-9").is_some(), count >= 10);
+            assert!(rt.find("choose-10").is_none());
+            assert_eq!(host.0.borrow().len(), requests);
+        }
+        if count == 14 {
+            rt.click("choose-9");
+            rt.frame(0.016);
+            assert!(
+                matches!(host.0.borrow().last(),Some(Request::Watch(Some(key))) if key=="thread-10")
+            );
+        } else {
+            rt.update(|s, _| s.act(Action::CloseMenu));
+            rt.frame(0.016);
+        }
+        assert!(rt.find("thread-menu").is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn feedback_requires_a_live_exact_link_and_one_explicit_click() {
+    let host = Harness::default();
+    let id = ProjectId(1);
+    let mut rt = canvas(&host);
     rt.click("threads");
     rt.frame(0.016);
     assert!(matches!(host.0.borrow().last(), Some(Request::Recent(2))));
