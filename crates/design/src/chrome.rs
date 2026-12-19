@@ -57,6 +57,7 @@ pub struct Chrome {
     pub(crate) hover: Color,
     pub(crate) panel: Color,
     claude: Color,
+    openai: Color,
 }
 
 pub(crate) fn label(value: &str, style: TextStyle, color: Color) -> El {
@@ -78,8 +79,13 @@ impl Chrome {
         let color = |d, l| Color::srgb(if dark { d } else { l });
         let muted = color(0xaaa49c, 0x726b62);
         Self {
-            // The solid mark reads brighter than the thin date glyphs at equal luminance.
-            claude: color(0xb87e6b, 0x845341),
+            // Let the row background show through, including on hover.
+            claude: Color::srgb(0xd97757).alpha(0.75),
+            openai: if dark {
+                Color::WHITE.alpha(0.60)
+            } else {
+                Color::BLACK.alpha(0.56)
+            },
             bg: color(0x151412, 0xfaf8f4),
             fg: color(0xfaf7f1, 0x211e1a),
             muted,
@@ -246,7 +252,7 @@ impl Chrome {
             let id = project.id;
             let mut meta = row().gap(7.).h(18.).center_y();
             let mark = match project.provider {
-                Provider::Codex => Some((Symbol::ChatGpt, self.muted)),
+                Provider::Codex => Some((Symbol::ChatGpt, self.openai)),
                 Provider::Claude => Some((Symbol::Claude, self.claude)),
                 Provider::Local => None,
             };
@@ -413,11 +419,18 @@ mod tests {
     use super::Chrome;
 
     #[test]
-    fn claude_mark_is_dimmer_than_the_date_in_both_themes() {
+    fn provider_marks_keep_original_colors_under_partial_opacity() {
+        use rune::Color;
         for dark in [true, false] {
             let chrome = Chrome::new(dark);
-            let ratio = chrome.claude.luminance() / chrome.muted.luminance();
-            assert!((0.6..0.9).contains(&ratio));
+            let mono = if dark { Color::WHITE } else { Color::BLACK };
+            for (mark, original) in [
+                (chrome.claude, Color::srgb(0xd97757)),
+                (chrome.openai, mono),
+            ] {
+                assert_eq!(mark.alpha(1.), original);
+                assert!(mark.a > 0. && mark.a < 1.);
+            }
         }
     }
 }

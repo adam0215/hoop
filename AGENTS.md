@@ -30,6 +30,7 @@ Hoop is a visual review workspace where people and AI agents together explore, c
 
 - Choose a complete text style from `crates/design/src/typography.rs` by role. Keep size, weight, tracking and line height together.
 - Use the radii in `crates/design/src/corners.rs`. Keep nested rounded corners concentric. For equal insets on both axes, use `inner radius = max(0, outer radius − inset)`. Measure the inset between the two outer edges, including any border that takes up layout space. A 12 px menu with a 5 px inset needs a 7 px item radius.
+- Preserve original provider logo colors. Use the official black or white artwork for monochrome marks. Adjust only opacity to balance visual emphasis.
 - Use semantic symbols from `crates/design/src/icons.rs` and give every icon button an accessible label.
 
 ## Running Hoop
