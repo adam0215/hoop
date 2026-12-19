@@ -179,8 +179,13 @@ impl Codex {
                 "app-server",
                 "--stdio",
             ]);
-            cmd.env_remove("HOOP_SIM_SCENARIO")
-                .env_remove("HOOP_SIM_LOG");
+            // The simulator only needs its interpreter and explicit fixture files.
+            cmd.env_clear();
+            for key in ["PATH", "SystemRoot"] {
+                if let Some(value) = std::env::var_os(key) {
+                    cmd.env(key, value);
+                }
+            }
             if let Some(path) = &sim.scenario {
                 cmd.env("HOOP_SIM_SCENARIO", path);
             }
