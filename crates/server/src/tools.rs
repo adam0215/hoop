@@ -475,7 +475,14 @@ pub(super) fn run(
                 .collect::<Vec<_>>();
             json!({"revisions":revisions})
         }
-        _ => ok,
+        Change::Solve(..)
+        | Change::DeleteComment(_)
+        | Change::Favorite(..)
+        | Change::Move(..)
+        | Change::Register(_)
+        | Change::FrameCreated(..)
+        | Change::Appearance(_)
+        | Change::Camera(..) => ok,
     };
     save(change);
     Ok(result.into())
