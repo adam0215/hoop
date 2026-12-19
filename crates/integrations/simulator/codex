@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Standalone JSONL stdio transport for app_server.Simulator."""
+import json
+import os
+from pathlib import Path
+import queue
+import sys
+import threading
+import time
+
+sys.dont_write_bytecode = True
+from app_server import Simulator
+
+
+def absolute(key):
+    value = os.getenv(key)
+    if value and not Path(value).is_absolute():
+        raise ValueError(f"{key} must be absolute")
+    return Path(value) if value else None
+
+
+def read_lines(inbox):
+    # Avoid holding Python's stdin buffer lock when a simulated outage exits.
+    with open(0, "rb", buffering=0, closefd=False) as source:
+        for line in source:
+            inbox.put(line)
+    inbox.put(None)
+
+
+def serve(model, log):
+    def trace(direction, packet):
+        if log:
+            log.write(json.dumps({"direction": direction, "message": packet}) + "\n")
+            log.flush()
+
+    def emit(packets):
+        for packet in packets:
+            trace("out", packet)
+            print(json.dumps(packet), flush=True)
+
+    inbox = queue.Queue(32)
+    threading.Thread(target=read_lines, args=(inbox,), daemon=True).start()
+    start = time.monotonic_ns()
+    while not model.closed:
+        due = model.next_ms
+        try:
+            line = inbox.get(timeout=None if due is None else due / 1000)
+        except queue.Empty:
+            line = b""
+        emit(model.advance((time.monotonic_ns() - start) // 1_000_000 - model.now))
+        if line is None or model.closed:
+            break
+        if not line:
+            continue
+        packet = json.loads(line)
+        trace("in", packet)
+        emit(model.receive(packet))
+
+
+def main():
+    args = sys.argv[1:]
+    if args == ["app-server", "proxy"]:
+        return 1
+    if args != ["app-server", "--stdio"]:
+        print("Usage: codex app-server --stdio", file=sys.stderr)
+        return 2
+    source = absolute("HOOP_SIM_SCENARIO")
+    log = absolute("HOOP_SIM_LOG")
+    if source and log and log.resolve() == source.resolve():
+        raise ValueError("Log path cannot be the scenario")
+    scenario = json.loads(source.read_text(encoding="utf-8")) if source else {}
+    model = Simulator(scenario)
+    if log:
+        with log.open("a", encoding="utf-8") as stream:
+            serve(model, stream)
+    else:
+        serve(model, None)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

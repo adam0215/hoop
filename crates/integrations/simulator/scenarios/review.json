@@ -1,0 +1,9 @@
+{
+  "account": {"type": "chatgpt"},
+  "threads": [
+    {"id": "design-1", "name": "Design review", "updatedAt": 100},
+    {"id": "design-2", "name": "Prototype", "updatedAt": 90, "status": {"type": "notLoaded"}}
+  ],
+  "completeAfterMs": 1500,
+  "faults": {}
+}
