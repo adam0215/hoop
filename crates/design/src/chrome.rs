@@ -54,7 +54,7 @@ pub struct Chrome {
     pub(crate) line: Color,
     pub(crate) hover: Color,
     pub(crate) panel: Color,
-    pub(crate) dark: bool,
+    claude: Color,
 }
 
 pub(crate) fn font(size: f32) -> TextStyle {
@@ -67,6 +67,8 @@ pub(crate) fn label(value: &str, size: f32, color: Color) -> El {
         .truncate()
 }
 
+const SORT_SIZE: f32 = 14.;
+
 fn sort_label(sort: Sort) -> &'static str {
     match sort {
         Sort::Name => "Name",
@@ -78,14 +80,20 @@ fn sort_label(sort: Sort) -> &'static str {
 impl Chrome {
     pub fn new(dark: bool) -> Self {
         let color = |d, l| Color::srgb(if dark { d } else { l });
+        let muted = color(0xaaa49c, 0x726b62);
+        // Keep the orange hue while matching the date in linear light.
+        let orange = Color::srgb(0xd97757);
+        let neutral = color(0xfaf7f1, 0x211c18);
+        let mix =
+            (muted.luminance() - orange.luminance()) / (neutral.luminance() - orange.luminance());
         Self {
-            dark,
-            bg: color(0x121212, 0xfaf9f6),
-            fg: color(0xfaf9f6, 0x191918),
-            muted: color(0xaaa9a5, 0x696964),
-            line: color(0x2a2a29, 0xe5e3dd),
-            hover: color(0x222221, 0xefeee9),
-            panel: color(0x1b1b1a, 0xffffff),
+            claude: orange.mix(neutral, mix),
+            bg: color(0x151412, 0xfaf8f4),
+            fg: color(0xfaf7f1, 0x211e1a),
+            muted,
+            line: color(0x302d28, 0xe6e1d9),
+            hover: color(0x25231f, 0xf0ece5),
+            panel: color(0x201e1b, 0xfffdf9),
         }
     }
 
@@ -150,7 +158,18 @@ impl Chrome {
             .label(name.to_owned())
             .cursor(Cursor::Pointer)
             .on_press(move |s: &mut S| s.act(action))
-            .child(label(name, 15., self.fg).grow(1.));
+            .child(
+                label(
+                    name,
+                    if matches!(action, Action::Sort(_)) {
+                        SORT_SIZE
+                    } else {
+                        15.
+                    },
+                    self.fg,
+                )
+                .grow(1.),
+            );
         if active {
             item = item.child(Symbol::Selected.draw(16., self.fg));
         }
@@ -217,7 +236,7 @@ impl Chrome {
             .h(34.)
             .center_y()
             .on_press(|s: &mut S| s.act(Action::ToggleSort))
-            .child(label(sort_label(home.sort), 14., self.muted))
+            .child(label(sort_label(home.sort), SORT_SIZE, self.muted))
             .child(Symbol::Sort.draw(14., self.muted));
         root = root.child(search.child(sort));
         let mut list = col()
@@ -241,12 +260,12 @@ impl Chrome {
             let id = project.id;
             let mut meta = row().gap(7.).h(18.).center_y();
             let mark = match project.provider {
-                Provider::Codex => Some(Symbol::ChatGpt),
-                Provider::Claude => Some(Symbol::Claude),
+                Provider::Codex => Some((Symbol::ChatGpt, self.muted)),
+                Provider::Claude => Some((Symbol::Claude, self.claude)),
                 Provider::Local => None,
             };
-            if let Some(icon) = mark {
-                meta = meta.child(icon.draw(13., self.fg));
+            if let Some((icon, color)) = mark {
+                meta = meta.child(icon.draw(13., color));
             }
             let info = col()
                 .min_w(0.)
@@ -396,5 +415,18 @@ impl Chrome {
                         .child(content),
                 ),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Chrome;
+
+    #[test]
+    fn claude_mark_matches_date_luminance_in_both_themes() {
+        for dark in [true, false] {
+            let chrome = Chrome::new(dark);
+            assert!((chrome.claude.luminance() - chrome.muted.luminance()).abs() < 1e-5);
+        }
     }
 }

@@ -10,7 +10,13 @@ pub struct Theme {
 impl Theme {
     #[must_use]
     pub fn new(dark: bool) -> Self {
-        let kit = Kit::neutral(dark);
+        let mut kit = Kit::neutral(dark);
+        let palette = chrome::Chrome::new(dark);
+        kit.c.bg_deep = palette.bg;
+        kit.c.bg_base = palette.panel;
+        kit.c.border_base = palette.line;
+        kit.c.text_muted = palette.muted;
+        kit.c.border_focus = palette.fg;
         Self {
             tokens: Tokens::new(&kit),
             kit,
