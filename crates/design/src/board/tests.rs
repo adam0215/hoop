@@ -94,6 +94,8 @@ fn bubble_disclosure_and_header_actions_are_independent() -> Result<(), &'static
     assert_eq!(rt.cursor(), super::review::expand_cursor(false));
     rt.click("comment-12");
     assert!(rt.state.expanded);
+    rt.settle_all();
+    rt.frame(0.016);
     assert_eq!(rt.cursor(), super::review::expand_cursor(true));
     let (_, new_y) = rt.find("comment-12").ok_or("missing expanded bubble")?;
     assert!(
