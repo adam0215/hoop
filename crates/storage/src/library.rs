@@ -1,8 +1,11 @@
 use super::Store;
 use chrono::{Datelike, Local, Locale, TimeZone};
-use hoop_core::library::{Appearance, Change, Comment, Details, Entry, Library, Provider};
+use hoop_core::library::{
+    Appearance, Change, Comment, Details, Entry, LOCAL_USER, Library, Provider, User, UserId,
+};
 use hoop_core::{Bounds, Camera, CanvasPoint, Command, FrameId, Project, ProjectId, ThreadId};
 use rusqlite::{Error, Result, params};
+use std::collections::BTreeMap;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
@@ -64,6 +67,33 @@ impl Store {
         CREATE TABLE IF NOT EXISTS projects(id INTEGER PRIMARY KEY,thread_id INTEGER NOT NULL,name TEXT NOT NULL, provider TEXT NOT NULL, external_thread TEXT NOT NULL,created INTEGER NOT NULL,x REAL NOT NULL DEFAULT 0,y REAL NOT NULL DEFAULT 0,zoom REAL NOT NULL DEFAULT 1);
         CREATE TABLE IF NOT EXISTS frames(project INTEGER REFERENCES projects(id),number INTEGER,x REAL,y REAL,width REAL,height REAL,PRIMARY KEY(project,number));
         CREATE TABLE IF NOT EXISTS comments(id INTEGER PRIMARY KEY,project INTEGER,frame INTEGER,x REAL,y REAL,body TEXT NOT NULL,FOREIGN KEY(project,frame) REFERENCES frames(project,number));")?;
+        let tx = db.unchecked_transaction()?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS users(
+            id INTEGER PRIMARY KEY, name TEXT NOT NULL CHECK(length(trim(name)) > 0)
+        );",
+        )?;
+        let has_author: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('comments') WHERE name='author_id')",
+            [],
+            |r| r.get(0),
+        )?;
+        if !has_author {
+            tx.execute_batch(
+                "ALTER TABLE comments ADD COLUMN author_id INTEGER REFERENCES users(id);",
+            )?;
+        }
+        tx.commit()?;
+        let users = db
+            .prepare("SELECT id,name FROM users")?
+            .query_map([], |row| {
+                let name: String = row.get(1)?;
+                Ok((
+                    UserId(read_id(row, 0)?),
+                    User::new(&name).ok_or(Error::InvalidQuery)?,
+                ))
+            })?
+            .collect::<Result<BTreeMap<_, _>>>()?;
         let appearance = match db
             .query_row("SELECT appearance FROM preferences", [], |r| {
                 r.get::<_, String>(0)
@@ -107,7 +137,7 @@ impl Store {
                     }
                 }
                 let mut notes = db.prepare_cached(
-                    "SELECT frame,x,y,body FROM comments WHERE project=? ORDER BY id",
+                    "SELECT frame,x,y,body,author_id FROM comments WHERE project=? ORDER BY id",
                 )?;
                 let comments = notes
                     .query_map([sql_id(id.0)?], |row| {
@@ -121,6 +151,10 @@ impl Store {
                                 y: row.get(2)?,
                             },
                             text: row.get(3)?,
+                            author: row
+                                .get::<_, Option<i64>>(4)?
+                                .map(|_| read_id(row, 4).map(UserId))
+                                .transpose()?,
                         })
                     })?
                     .collect::<Result<Vec<_>>>()?;
@@ -146,6 +180,7 @@ impl Store {
             })?
             .collect::<Result<Vec<_>>>()?;
         Ok(Library {
+            users,
             projects,
             appearance,
         })
@@ -154,6 +189,10 @@ impl Store {
     pub fn save(&self, change: Change) -> Result<()> {
         let db = &self.connection;
         let count = match change {
+            Change::Register(name) => db.execute(
+                "INSERT INTO users(id,name) VALUES(?,?)",
+                params![sql_id(LOCAL_USER.0)?, name],
+            )?,
             Change::Appearance(a) => {
                 let mode = match a {
                     Appearance::Dark => "dark",
@@ -233,6 +272,32 @@ mod tests {
     }
 
     #[test]
+    fn upgrade_preserves_unattributed_comments_and_resolves_named_authors() -> Result<()> {
+        let store = Store::open(":memory:")?;
+        store.connection.execute_batch("CREATE TABLE comments(id INTEGER PRIMARY KEY,project INTEGER,frame INTEGER,x REAL,y REAL,body TEXT NOT NULL);
+            INSERT INTO comments VALUES(1,1,0,6,9,'Original');")?;
+        let mut library = store.load()?;
+        store.save(library.add(local_project("Legacy".into()), ThreadId(1)))?;
+        store.save(library.register(" Alma Lind ").ok_or(Error::InvalidQuery)?)?;
+        store.connection.execute_batch(
+            "INSERT INTO frames VALUES(1,0,0,0,32,32);
+            INSERT INTO comments VALUES(2,1,0,6,9,'New',1);",
+        )?;
+        let saved = store.load()?;
+        assert_eq!(
+            saved.users.get(&LOCAL_USER).map(|u| u.name.as_str()),
+            Some("Alma Lind")
+        );
+        let comments = &saved
+            .entry(ProjectId(1))
+            .ok_or(Error::InvalidQuery)?
+            .comments;
+        assert_eq!(comments.first().map(|c| c.author), Some(None));
+        assert_eq!(comments.last().map(|c| c.author), Some(Some(LOCAL_USER)));
+        Ok(())
+    }
+
+    #[test]
     fn comments_and_hidden_thread_keys_load_together() -> Result<()> {
         let store = Store::open(":memory:")?;
         let mut library = store.load()?;
@@ -242,7 +307,7 @@ mod tests {
         store.save(library.add(details, ThreadId(3)))?;
         store.connection.execute_batch(
             "INSERT INTO frames VALUES(1,0,10,20,50,40);
-            INSERT INTO comments VALUES(1,1,0,6,9,'More padding');",
+            INSERT INTO comments(id,project,frame,x,y,body) VALUES(1,1,0,6,9,'More padding');",
         )?;
         let saved = store.load()?;
         let found = saved.search("THREAD-key", hoop_core::library::Sort::Name);

@@ -43,3 +43,7 @@ pub fn create_project(library: &mut Library, details: Details, thread: ThreadId)
 pub fn set_camera(library: &mut Library, id: ProjectId, camera: Camera) -> Option<Change> {
     library.move_camera(id, camera)
 }
+
+pub fn register_user(library: &mut Library, name: &str) -> Option<Change> {
+    library.register(name)
+}

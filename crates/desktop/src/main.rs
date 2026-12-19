@@ -1,5 +1,5 @@
 //! Native composition root. The optional demo never reads or writes real projects.
-use hoop_core::library::{Appearance, Change, Comment, Details, Library, Provider};
+use hoop_core::library::{Appearance, Change, Comment, Details, LOCAL_USER, Library, Provider};
 use hoop_core::{Bounds, CanvasPoint, Command, ProjectId, ThreadId};
 use hoop_design::chrome::{Action, Controls};
 use hoop_storage::{Store, date, local_project};
@@ -93,6 +93,7 @@ fn open(path: PathBuf) -> Result<Desktop, Box<dyn std::error::Error>> {
 
 fn demo() -> Desktop {
     let mut library = Library::default();
+    library.register("Alma Lind");
     for (n, title) in [
         "Forma — Identity system",
         "Studio journal",
@@ -127,6 +128,7 @@ fn demo() -> Desktop {
                 && frame.number == 0
             {
                 entry.comments.push(Comment {
+                    author: Some(LOCAL_USER),
                     frame,
                     point: CanvasPoint { x: 24., y: 18. },
                     text: "Try a little more space above the title.".into(),

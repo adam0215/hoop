@@ -64,3 +64,22 @@ fn headless_review_shares_selection_and_moves_with_tools() -> Result<(), Error> 
     }
     Ok(())
 }
+
+#[test]
+fn first_run_uses_the_same_profile_rules_for_ui_and_mcp() {
+    use hoop_core::library::{LOCAL_USER, Library};
+    for register in [Library::register, hoop_mcp::register_user] {
+        let mut library = Library::default();
+        assert!(register(&mut library, "  ").is_none());
+        assert!(register(&mut library, "  åsa   lind blom ").is_some());
+        assert!(register(&mut library, "Other").is_none());
+        assert_eq!(
+            library.users.get(&LOCAL_USER).map(|u| u.initials.as_str()),
+            Some("ÅL")
+        );
+        assert_eq!(
+            hoop_core::library::User::new("Adam").map(|u| u.initials),
+            Some("A".into())
+        );
+    }
+}

@@ -7,6 +7,9 @@ use hoop_canvas::{Bounds, CanvasPoint, ScreenRect, Viewport};
 pub struct ThreadId(pub u64);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct UserId(pub u64);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ProjectId(pub u64);
 
 /// Frame numbers are scoped to a project.
