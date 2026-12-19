@@ -195,15 +195,20 @@ impl Chrome {
                     .radius(corners::FLOATING)
                     .hover_fill(self.hover)
                     .on_press(focus)
-                    .child(row().w_full().center_y().gap(8.).child(name).child(time))
                     .child(
-                        row()
-                            .center_y()
-                            .gap(4.)
-                            .label(format!("Iteration {iteration}"))
-                            .help("Iteration")
-                            .child(Symbol::Iteration.draw(14., self.muted))
-                            .child(label(&iteration.to_string(), typeface::TOOLBAR, self.muted)),
+                        row().w_full().center_y().gap(8.).child(name).child(
+                            row()
+                                .center_y()
+                                .gap(4.)
+                                .label(format!("Iteration {iteration}"))
+                                .help("Iteration")
+                                .child(Symbol::Iteration.draw(14., self.muted))
+                                .child(label(
+                                    &iteration.to_string(),
+                                    typeface::TOOLBAR,
+                                    self.muted,
+                                )),
+                        ),
                     )
                     .child(
                         rune::text(item.body.to_owned())
@@ -212,7 +217,8 @@ impl Chrome {
                             .w_full()
                             .wrap()
                             .max_lines(3),
-                    );
+                    )
+                    .child(time);
             }
         };
         let (name, initials, (fill, ink)) = match author {
