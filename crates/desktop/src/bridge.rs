@@ -96,7 +96,10 @@ impl Bridge {
         Self {
             threads: online.then(|| {
                 let provider = if simulated {
-                    hoop_integrations::Codex::simulator()
+                    hoop_integrations::Codex::simulator(
+                        std::env::var_os("HOOP_SIM_SCENARIO").map(Into::into),
+                        std::env::var_os("HOOP_SIM_LOG").map(Into::into),
+                    )
                 } else {
                     hoop_integrations::Codex::default()
                 };

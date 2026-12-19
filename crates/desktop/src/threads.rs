@@ -88,3 +88,38 @@ impl Worker {
         self.rx.try_recv().ok()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hoop_core::ProjectId;
+    use hoop_integrations::Codex;
+
+    #[test]
+    fn simulated_host_routes_feedback_and_reports_busy() -> Result<(), Box<dyn std::error::Error>> {
+        let worker = Worker::start(
+            Codex::simulator(
+                Some(
+                    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("../integrations/simulator/scenarios/normal.json"),
+                ),
+                None,
+            ),
+            std::sync::Arc::new(|| {}),
+        );
+        let next = || worker.rx.recv_timeout(Duration::from_secs(8));
+        assert!(worker.request(Request::Recent(4)));
+        let Response::Recent(4, Ok(list)) = next()? else {
+            return Err("missing simulated account".into());
+        };
+        let key = list.first().ok_or("missing simulated thread")?.id.clone();
+        let project = ProjectId(13);
+        assert!(worker.request(Request::Watch(Some(key.clone()))));
+        assert!(matches!(next()?, Response::Read(k, Ok(t)) if k==key && t.unavailable.is_none()));
+        assert!(worker.request(Request::Ask(project, key.clone())));
+        assert!(matches!(next()?,Response::Sent(p,k,Ok(())) if p==project && k==key));
+        assert!(worker.request(Request::Lookup(key.clone())));
+        assert!(matches!(next()?,Response::Read(k,Ok(t)) if k==key && t.unavailable.is_some()));
+        Ok(())
+    }
+}

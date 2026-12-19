@@ -1,11 +1,16 @@
 use crate::{Error, Integration, Status, Thread, transport::Session};
 use serde_json::{Value, json};
-use std::process::Command;
+use std::{path::PathBuf, process::Command};
+
+struct Simulation {
+    scenario: Option<PathBuf>,
+    log: Option<PathBuf>,
+}
 
 #[derive(Default)]
 pub struct Codex {
     session: Option<Session>,
-    simulated: bool,
+    simulation: Option<Simulation>,
 }
 
 fn command(proxy: bool) -> Command {
@@ -158,15 +163,15 @@ fn send(conn: &mut Session, id: &str, text: &str) -> Result<String, Error> {
 impl Codex {
     /// Use the repository simulator exclusively, including after a disconnection.
     /// No account, proxy, or installed Codex executable is consulted.
-    pub fn simulator() -> Self {
+    pub fn simulator(scenario: Option<PathBuf>, log: Option<PathBuf>) -> Self {
         Self {
             session: None,
-            simulated: true,
+            simulation: Some(Simulation { scenario, log }),
         }
     }
 
     fn connect(&self) -> Result<Session, Error> {
-        if self.simulated {
+        if let Some(sim) = &self.simulation {
             let mut cmd = Command::new("python3");
             cmd.args([
                 "-B",
@@ -174,6 +179,14 @@ impl Codex {
                 "app-server",
                 "--stdio",
             ]);
+            cmd.env_remove("HOOP_SIM_SCENARIO")
+                .env_remove("HOOP_SIM_LOG");
+            if let Some(path) = &sim.scenario {
+                cmd.env("HOOP_SIM_SCENARIO", path);
+            }
+            if let Some(path) = &sim.log {
+                cmd.env("HOOP_SIM_LOG", path);
+            }
             return Session::connect(cmd, false);
         }
         // Fall back only during discovery, never after an ambiguous acknowledgement.

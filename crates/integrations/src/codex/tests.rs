@@ -1,20 +1,12 @@
 use super::*;
 
 fn fake(mode: &str) -> Result<Codex, Error> {
-    let mut cmd = Command::new("python3");
-    let simulator = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("simulator");
-    cmd.arg("-B")
-        .arg(simulator.join("codex"))
-        .args(["app-server", "--stdio"])
-        .env_remove("HOOP_SIM_LOG")
-        .env(
-            "HOOP_SIM_SCENARIO",
-            simulator.join("scenarios").join(format!("{mode}.json")),
-        );
-    Ok(Codex {
-        session: Some(Session::connect(cmd, false)?),
-        simulated: true,
-    })
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("simulator/scenarios")
+        .join(format!("{mode}.json"));
+    let mut client = Codex::simulator(Some(path), None);
+    client.session = Some(client.connect()?);
+    Ok(client)
 }
 
 #[test]
@@ -75,7 +67,7 @@ fn disposable_codex_reads_stdio_and_proxy() -> Result<(), Box<dyn std::error::Er
         let mut session = Session::connect(cmd, proxy)?;
         assert!(!account(&mut session)?);
         let mut client = Codex {
-            simulated: false,
+            simulation: None,
             session: Some(session),
         };
         assert!(client.recent(4)?.is_empty());

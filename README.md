@@ -27,6 +27,23 @@ If `HOOP_MCP_TOKEN` is unset when launching Hoop, omit the token option in Codex
 
 Check `/mcp` in Codex and ask it to list Hoop projects. See [Codex MCP configuration](https://developers.openai.com/codex/mcp/), the [Codex config schema](https://github.com/openai/codex/blob/main/codex-rs/core/config.schema.json) and the [Hoop agent skill](.agents/skills/hoop/SKILL.md).
 
+## Send a review request
+
+With the Codex CLI available on PATH, select the OpenAI mark in a project and choose one of the 20 most recent threads. Hover over the mark to see its cached title. Use the same menu to disconnect or switch threads. Linking and sending require a local user action. MCP can inspect the project association.
+
+**Ask Codex** appears for a verified idle thread when Hoop’s MCP listener is running. It submits a fixed request naming the project number. The agent still needs Hoop configured in Codex to read the comments and their annotated frames. A receipt means the turn was accepted. Check Codex before retrying an uncertain delivery. Keep Hoop open during the review. See the [local integration](crates/integrations/README.md) for transport requirements and limitations.
+
+## Simulate a review
+
+Use a source checkout with Python 3 and a free local MCP port. Run this command from the repository root.
+
+```sh
+HOOP_SIM_SCENARIO="$PWD/crates/integrations/simulator/scenarios/review.json" \
+  cargo run -p hoop -- --simulate-codex
+```
+
+This starts an empty, in-memory Hoop workspace with the real local MCP endpoint. Closing the window discards its projects. The integration launches only the bundled simulator, even if it disconnects. Choose a sample thread and press **Ask Codex**. The simulator accepts messages and advances turn state. A separate scripted agent can watch the optional `HOOP_SIM_LOG` trace and act through MCP. See the [simulator guide](crates/integrations/simulator/README.md) for scenarios, timing, event logs and failure injection. Use synthetic data for traces. Run `cargo test -p hoop-integrations` to exercise the protocol.
+
 ## Protocol
 
 Send JSON-RPC 2.0 POST requests with `Content-Type: application/json`. Hoop negotiates MCP 2025-03-26, 2025-06-18 or 2025-11-25 and provides a stateless tools capability. It supports `initialize`, `ping`, `tools/list` and `tools/call`. Notifications return HTTP 202. Responses are JSON. Tool results include text and structured data, plus a PNG image block for annotated frames. No upload directory or external storage service is needed.
