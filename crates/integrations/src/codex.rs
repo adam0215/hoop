@@ -75,7 +75,32 @@ fn read(conn: &mut Session, id: &str) -> Result<Thread, Error> {
         return Err(Error::Missing);
     }
     let value = conn.call("thread/read", json!({"threadId":id,"includeTurns":false}))?;
-    metadata(&value["thread"], Some(id), account(conn)?)
+    let mut thread = metadata(&value["thread"], Some(id), account(conn)?)?;
+    if thread.status == Status::Ready {
+        // A private stdio fallback may see another client's live thread as
+        // "notLoaded". Inspect one persisted turn without loading its items.
+        thread.status = match latest_status(conn, id) {
+            Ok(status) => status,
+            Err(Error::Unsupported | Error::Rejected) => Status::Unavailable,
+            Err(e) => return Err(e),
+        };
+    }
+    Ok(thread)
+}
+
+fn latest_status(conn: &mut Session, id: &str) -> Result<Status, Error> {
+    let latest = conn.call(
+        "thread/turns/list",
+        json!({"threadId":id,"limit":1,"sortDirection":"desc","itemsView":"notLoaded"}),
+    )?;
+    let Some(turn) = latest["data"].as_array().ok_or(Error::Unsupported)?.first() else {
+        return Ok(Status::Ready);
+    };
+    Ok(match turn["status"].as_str() {
+        Some("inProgress") => Status::Busy,
+        Some("completed" | "interrupted" | "failed") => Status::Ready,
+        _ => Status::Unavailable,
+    })
 }
 
 fn ready(thread: &Thread) -> Result<(), Error> {
@@ -92,19 +117,6 @@ fn send(conn: &mut Session, id: &str, text: &str) -> Result<String, Error> {
         return Err(Error::Rejected);
     }
     ready(&read(conn, id)?)?;
-    // A private stdio fallback may see another client's live thread as
-    // "notLoaded". Check the latest persisted turn before resuming it.
-    let latest = conn.call(
-        "thread/turns/list",
-        json!({"threadId":id,"limit":1,"sortDirection":"desc","itemsView":"notLoaded"}),
-    )?;
-    if let Some(turn) = latest["data"].as_array().ok_or(Error::Unsupported)?.first() {
-        match turn["status"].as_str() {
-            Some("inProgress") => return Err(Error::Busy),
-            Some("completed" | "interrupted" | "failed") => {}
-            _ => return Err(Error::Unsupported),
-        }
-    }
     // Preserve the user's model, approval and sandbox configuration. Never
     // create a thread, fork, steer, or send on a different ID as a fallback.
     let resumed = conn.call("thread/resume", json!({"threadId":id,"excludeTurns":true}))?;
