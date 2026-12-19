@@ -1,7 +1,8 @@
 use super::Store;
 use chrono::{Datelike, Local, Locale, TimeZone};
 use hoop_core::library::{
-    Appearance, Change, Comment, Details, Entry, LOCAL_USER, Library, Provider, User, UserId,
+    Appearance, Change, Comment, Details, Entry, LOCAL_USER, Library, Log, Metadata, Provider,
+    Revision, User, UserId,
 };
 use hoop_core::{Bounds, Camera, CanvasPoint, Command, FrameId, Project, ProjectId, ThreadId};
 use rusqlite::{Error, Result, params};
@@ -26,6 +27,14 @@ fn locale() -> Locale {
         .unwrap_or_default();
     let tag = name.split('.').next().unwrap_or_default().replace('-', "_");
     tag.parse().unwrap_or(Locale::en_US)
+}
+
+pub fn time(created: i64) -> String {
+    Local
+        .timestamp_opt(created, 0)
+        .single()
+        .map(|t| t.format("%H:%M").to_string())
+        .unwrap_or_default()
 }
 
 pub fn date(created: i64) -> String {
@@ -91,7 +100,32 @@ impl Store {
         if !has_name {
             tx.execute_batch("ALTER TABLE frames ADD COLUMN name TEXT;")?;
         }
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS frame_metadata(
+                project INTEGER, frame INTEGER, favorite INTEGER NOT NULL DEFAULT 0,
+                created INTEGER, updated INTEGER, iteration INTEGER NOT NULL DEFAULT 0, content TEXT NOT NULL DEFAULT '',
+                PRIMARY KEY(project,frame), FOREIGN KEY(project,frame) REFERENCES frames(project,number)
+            );
+            CREATE TABLE IF NOT EXISTS revisions(
+                project INTEGER, batch INTEGER, frame INTEGER, created INTEGER NOT NULL,
+                iteration INTEGER NOT NULL, message TEXT NOT NULL,
+                PRIMARY KEY(project,batch,frame), FOREIGN KEY(project,frame) REFERENCES frames(project,number)
+            );
+            CREATE TABLE IF NOT EXISTS comment_info(
+                id INTEGER PRIMARY KEY REFERENCES comments(id) ON DELETE CASCADE,
+                width REAL, height REAL, created INTEGER, solved INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE INDEX IF NOT EXISTS comments_by_frame ON comments(project,frame);
+            CREATE TABLE IF NOT EXISTS comment_counter(singleton INTEGER PRIMARY KEY CHECK(singleton=1), last_id INTEGER NOT NULL);
+            INSERT OR IGNORE INTO comment_counter VALUES(1,0);
+            UPDATE comment_counter SET last_id=MAX(last_id,COALESCE((SELECT MAX(id) FROM comments),0));
+            CREATE TRIGGER IF NOT EXISTS increment_comments AFTER INSERT ON comments
+                BEGIN UPDATE comment_counter SET last_id=MAX(last_id,new.id); END;",
+        )?;
         tx.commit()?;
+        let last_comment = db.query_row("SELECT last_id FROM comment_counter", [], |row| {
+            read_id(row, 0)
+        })?;
         let users = db
             .prepare("SELECT id,name FROM users")?
             .query_map([], |row| {
@@ -123,8 +157,11 @@ impl Store {
                 };
                 let id = ProjectId(read_id(r, 0)?);
                 let mut project = Project::new(id, ThreadId(read_id(r, 1)?));
+                let mut metadata = BTreeMap::new();
                 let mut frames = db.prepare_cached(
-                    "SELECT number,x,y,width,height,name FROM frames WHERE project=? ORDER BY number",
+                    "SELECT f.number,x,y,width,height,name,m.favorite,m.created,m.updated,COALESCE(m.iteration,0),m.content
+                     FROM frames f LEFT JOIN frame_metadata m ON f.project=m.project AND f.number=m.frame
+                     WHERE f.project=? ORDER BY f.number",
                 )?;
                 let mut rows = frames.query([sql_id(id.0)?])?;
                 while let Some(row) = rows.next()? {
@@ -140,16 +177,35 @@ impl Store {
                     let frame = project
                         .execute(Command::Create { bounds: b, name: row.get::<_,Option<String>>(5)?.as_deref() })
                         .map_err(|_| Error::InvalidQuery)?;
+                    metadata.insert(frame,Metadata {
+                        favorite: row.get::<_,Option<bool>>(6)?.unwrap_or_default(),
+                        created: row.get::<_,Option<i64>>(7)?.unwrap_or(created),
+                        updated: row.get::<_,Option<i64>>(8)?.unwrap_or(created),
+                        iteration: read_id(row,9)?,
+                        content: row.get::<_,Option<String>>(10)?.unwrap_or_default(),
+                    });
                     if frame.number != read_id(row, 0)? {
                         return Err(Error::InvalidQuery);
                     }
                 }
+                let log = db.prepare_cached(
+                    "SELECT batch,frame,created,iteration,message FROM revisions WHERE project=? ORDER BY batch,frame"
+                )?.query_map([sql_id(id.0)?],|row| Ok(Log {
+                    commit:read_id(row,0)?,frame:FrameId{project:id,number:read_id(row,1)?},
+                    created:row.get(2)?,iteration:read_id(row,3)?,message:row.get(4)?,
+                }))?.collect::<Result<Vec<_>>>()?;
                 let mut notes = db.prepare_cached(
-                    "SELECT frame,x,y,body,author_id FROM comments WHERE project=? ORDER BY id",
+                    "SELECT frame,x,y,body,author_id,c.id,width,height,COALESCE(i.created,?1),COALESCE(solved,0)
+                     FROM comments c LEFT JOIN comment_info i USING(id)
+                     WHERE project=?2 ORDER BY 9,c.id",
                 )?;
                 let comments = notes
-                    .query_map([sql_id(id.0)?], |row| {
+                    .query_map(params![created,sql_id(id.0)?], |row| {
                         Ok(Comment {
+                            id:read_id(row,5)?,
+                            area:row.get::<_,Option<f64>>(6)?.zip(row.get(7)?),
+                            created:row.get(8)?,
+                            solved:row.get(9)?,
                             frame: FrameId {
                                 project: id,
                                 number: read_id(row, 0)?,
@@ -167,6 +223,8 @@ impl Store {
                     })?
                     .collect::<Result<Vec<_>>>()?;
                 Ok(Entry {
+                    log,
+                    metadata,
                     project,
                     comments,
                     details: Details {
@@ -188,6 +246,7 @@ impl Store {
             })?
             .collect::<Result<Vec<_>>>()?;
         Ok(Library {
+            last_comment,
             users,
             projects,
             appearance,
@@ -197,6 +256,40 @@ impl Store {
     pub fn save(&self, change: Change) -> Result<()> {
         let db = &self.connection;
         let count = match change {
+            Change::Comment(c) => {
+                let tx = db.unchecked_transaction()?;
+                let id = sql_id(c.id)?;
+                tx.execute(
+                    "INSERT INTO comments(id,project,frame,x,y,body,author_id) VALUES(?,?,?,?,?,?,?)",
+                    params![id,sql_id(c.frame.project.0)?,sql_id(c.frame.number)?,c.point.x,c.point.y,c.text,c.author.map(|u|sql_id(u.0)).transpose()?],
+                )?;
+                tx.execute(
+                    "INSERT INTO comment_info(id,width,height,created,solved) VALUES(?,?,?,?,?)",
+                    params![id,c.area.map(|a|a.0),c.area.map(|a|a.1),c.created,c.solved],
+                )?;
+                return tx.commit();
+            }
+            Change::DeleteComment(id) => db.execute("DELETE FROM comments WHERE id=?", [sql_id(id)?])?,
+            Change::Solve(id, solved) => db.execute(
+                "INSERT INTO comment_info(id,solved) VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET solved=?2",
+                params![sql_id(id)?,solved],
+            )?,
+            Change::Move(id,point) => db.execute(
+                "UPDATE frames SET x=?,y=? WHERE project=? AND number=?",
+                params![point.x,point.y,sql_id(id.project.0)?,sql_id(id.number)?],
+            )?,
+            Change::Favorite(id,favorite) => db.execute(
+                "INSERT INTO frame_metadata(project,frame,favorite) VALUES(?1,?2,?3)
+                 ON CONFLICT(project,frame) DO UPDATE SET favorite=?3",
+                params![sql_id(id.project.0)?,sql_id(id.number)?,favorite],
+            )?,
+            Change::Commit(revisions) => {
+                let tx = db.unchecked_transaction()?;
+                for rev in revisions {
+                    write_revision(&tx,rev)?;
+                }
+                return tx.commit();
+            }
             Change::Register(name) => db.execute(
                 "INSERT INTO users(id,name) VALUES(?,?)",
                 params![sql_id(LOCAL_USER.0)?, name],
@@ -266,6 +359,55 @@ impl Store {
         }
         Ok(())
     }
+}
+
+fn write_revision(tx: &rusqlite::Transaction<'_>, rev: Revision) -> Result<()> {
+    let (point, width, height) = rev.frame.bounds.geometry();
+    let project = sql_id(rev.frame.id.project.0)?;
+    let number = sql_id(rev.frame.id.number)?;
+    tx.execute(
+        "INSERT INTO frames(project,number,x,y,width,height,name) VALUES(?1,?2,?3,?4,?5,?6,?7)
+         ON CONFLICT(project,number) DO UPDATE SET x=?3,y=?4,width=?5,height=?6,name=?7",
+        params![project, number, point.x, point.y, width, height, rev.name],
+    )?;
+    let m = rev.meta;
+    tx.execute(
+        "INSERT INTO frame_metadata(project,frame,favorite,created,updated,iteration,content)
+         VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(project,frame)
+         DO UPDATE SET favorite=?3,created=?4,updated=?5,iteration=?6,content=?7",
+        params![
+            project,
+            number,
+            m.favorite,
+            m.created,
+            m.updated,
+            sql_id(m.iteration)?,
+            m.content
+        ],
+    )?;
+    tx.execute(
+        "INSERT INTO revisions(project,batch,frame,created,iteration,message) VALUES(?,?,?,?,?,?)",
+        params![
+            project,
+            sql_id(rev.log.commit)?,
+            number,
+            rev.log.created,
+            sql_id(rev.log.iteration)?,
+            rev.log.message
+        ],
+    )?;
+    if let Some((sx, sy)) = rev.anchor_scale {
+        tx.execute(
+            "UPDATE comments SET x=x*?,y=y*? WHERE project=? AND frame=?",
+            params![sx, sy, project, number],
+        )?;
+        tx.execute(
+            "UPDATE comment_info SET width=width*?,height=height*?
+             WHERE id IN (SELECT id FROM comments WHERE project=? AND frame=?)",
+            params![sx, sy, project, number],
+        )?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

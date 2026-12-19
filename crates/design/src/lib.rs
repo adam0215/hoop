@@ -59,7 +59,8 @@ mod tests {
     }
 }
 
-pub use rune::Cx;
+pub use rune::{Cx, Waker};
+pub mod feedback;
 
 /// Keep Rune builders and visual literals in this crate.
 pub struct Surface<'a>(El, &'a Tokens);
@@ -192,3 +193,4 @@ pub const SERIF: &[u8] = include_bytes!("../assets/GeistSerif.ttf");
 pub mod chrome;
 
 pub mod board;
+pub mod gestures;

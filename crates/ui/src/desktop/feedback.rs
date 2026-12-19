@@ -1,0 +1,259 @@
+//! Draft geometry is frozen in frame-local units; camera changes only affect projection.
+use super::{Desktop, Route};
+use alloc::format;
+use hoop_core::{
+    Bounds, Camera, CanvasPoint, FrameId, ScreenPoint, ScreenRect,
+    library::{Entry, LOCAL_USER},
+};
+use hoop_design::{
+    Surface,
+    board::PAD,
+    chrome::{Chrome, Page, TextEdit},
+    feedback::{Compose, Expanded, Pin},
+};
+
+#[derive(Clone, Copy)]
+struct Anchor {
+    frame: FrameId,
+    point: CanvasPoint,
+    area: Option<(f64, f64)>,
+}
+
+impl Anchor {
+    fn project(self, entry: &Entry, camera: Camera) -> Option<ScreenRect> {
+        let (origin, _, _) = entry.project.frame(self.frame)?.bounds.geometry();
+        let (w, h) = self.area.unwrap_or_default();
+        Some(ScreenRect {
+            origin: camera.to_screen(CanvasPoint {
+                x: origin.x + self.point.x,
+                y: origin.y + self.point.y,
+            }),
+            width: w * camera.scale(),
+            height: h * camera.scale(),
+        })
+    }
+}
+
+/// A click tolerates a little motion, independent of the current magnification.
+/// Reverse drags are normalized before saving, including at a clipped edge.
+fn location(
+    bounds: Bounds,
+    camera: Camera,
+    start: ScreenPoint,
+    end: ScreenPoint,
+) -> (CanvasPoint, Option<(f64, f64)>) {
+    let (origin, w, h) = bounds.geometry();
+    let local = |p| {
+        let c = camera.to_canvas(p);
+        CanvasPoint {
+            x: (c.x - origin.x).clamp(0., w),
+            y: (c.y - origin.y).clamp(0., h),
+        }
+    };
+    let a = local(start);
+    let b = local(end);
+    let dx = (a.x - b.x).abs();
+    let dy = (a.y - b.y).abs();
+    if dx.min(dy) * camera.scale() < 2. || dx.max(dy) * camera.scale() < 4. {
+        return (a, None);
+    }
+    (
+        CanvasPoint {
+            x: a.x.min(b.x),
+            y: a.y.min(b.y),
+        },
+        Some((dx, dy)),
+    )
+}
+
+pub(super) struct Feedback {
+    pub(super) hidden: bool,
+    draft: Option<Anchor>,
+    editing: bool,
+    hovered: Option<u64>,
+    text: TextEdit,
+}
+
+impl Default for Feedback {
+    fn default() -> Self {
+        Self {
+            hidden: false,
+            draft: None,
+            editing: false,
+            hovered: None,
+            text: TextEdit::new(""),
+        }
+    }
+}
+
+impl Desktop {
+    pub(super) fn pins<'a>(
+        &self,
+        mut surface: Surface<'a>,
+        chrome: Chrome,
+        entry: &Entry,
+        size: (f32, f32),
+    ) -> Surface<'a> {
+        if self.feedback.hidden {
+            return surface;
+        }
+        let padded = self.base.pan(PAD.into(), PAD.into());
+        let mut active = None;
+        for c in &entry.comments {
+            let anchor = Anchor {
+                frame: c.frame,
+                point: c.point,
+                area: c.area,
+            };
+            let Some(stage) = anchor.project(entry, padded) else {
+                continue;
+            };
+            let x = stage.origin.x as f32;
+            let y = stage.origin.y as f32;
+            if x < -16. || x > size.0 + 2. * PAD + 16. || y < -16. || y > size.1 + 2. * PAD + 16. {
+                continue;
+            }
+            let author = c.author.and_then(|id| {
+                self.library
+                    .users
+                    .get(&id)
+                    .map(|u| (id, u.name.as_str(), u.initials.as_str()))
+            });
+            let mut pin = Pin {
+                id: c.id,
+                author,
+                text: &c.text,
+                solved: c.solved,
+                stage,
+                expanded: None,
+            };
+            if self.feedback.hovered == Some(c.id)
+                && let Some(screen) = anchor.project(entry, entry.camera)
+            {
+                let when = format!(
+                    "{} · {}{}",
+                    self.host.date(c.created),
+                    self.host.time(c.created),
+                    if c.solved { " · Solved" } else { "" }
+                );
+                pin.expanded = Some(Expanded {
+                    when,
+                    screen,
+                    size,
+                    scale: (entry.camera.scale() / self.base.scale()) as f32,
+                });
+                active = Some(pin);
+            } else {
+                surface = chrome.pin::<Self>(surface, pin);
+            }
+        }
+        if let Some(pin) = active {
+            surface = chrome.pin::<Self>(surface, pin);
+        }
+        surface
+    }
+
+    pub(super) fn composing(&self) -> bool {
+        self.feedback.editing
+    }
+
+    pub(super) fn cancel_draft(&mut self) {
+        self.feedback.draft = None;
+        self.feedback.editing = false;
+        self.feedback.text = TextEdit::new("");
+    }
+
+    pub(super) fn annotate(
+        &mut self,
+        frame: FrameId,
+        start: ScreenPoint,
+        current: ScreenPoint,
+        released: bool,
+    ) {
+        let Some(entry) = self.library.entry(frame.project) else {
+            return;
+        };
+        let Some(f) = entry.project.frame(frame) else {
+            return;
+        };
+        let (point, area) = location(f.bounds, entry.camera, start, current);
+        self.feedback.draft = Some(Anchor { frame, point, area });
+        self.feedback.editing = released;
+    }
+
+    pub(super) fn composer(
+        &self,
+        page: Page,
+        chrome: Chrome,
+        entry: &Entry,
+        size: (f32, f32),
+    ) -> Page {
+        let Some(rect) = self
+            .feedback
+            .draft
+            .and_then(|a| a.project(entry, entry.camera))
+        else {
+            return page;
+        };
+        chrome.compose::<Self>(
+            page,
+            rect,
+            size,
+            self.composing().then_some(&self.feedback.text),
+            LOCAL_USER,
+        )
+    }
+}
+
+impl Compose for Desktop {
+    fn hover_pin(&mut self, id: u64, inside: bool) {
+        if inside {
+            self.feedback.hovered = Some(id);
+        } else if self.feedback.hovered == Some(id) {
+            self.feedback.hovered = None;
+        }
+    }
+    fn draft(&mut self) -> &mut TextEdit {
+        &mut self.feedback.text
+    }
+    fn cancel(&mut self) {
+        self.cancel_draft();
+    }
+    fn submit(&mut self) {
+        let Some(a) = self.feedback.draft else { return };
+        if self.route != Route::Canvas(a.frame.project) || !self.composing() {
+            return;
+        }
+        if let Some(change) = self.library.comment(
+            a.frame,
+            a.point,
+            a.area,
+            self.feedback.text.text.trim(),
+            self.host.now(),
+        ) {
+            self.host.save(change);
+            self.cancel_draft();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn drag_is_frame_local_even_when_zoomed_or_reversed() -> Result<(), hoop_core::InvalidGeometry>
+    {
+        let c = Camera::new(CanvasPoint { x: -40., y: 70. }, 2.)?;
+        let f = Bounds::new(CanvasPoint { x: 20., y: 100. }, 100., 60.)?;
+        let down = ScreenPoint { x: 200., y: 100. };
+        assert_eq!(
+            location(f, c, down, ScreenPoint { x: 202., y: 99. }),
+            (CanvasPoint { x: 40., y: 20. }, None)
+        );
+        assert_eq!(
+            location(f, c, down, ScreenPoint { x: 0., y: 300. }),
+            (CanvasPoint { x: 0., y: 20. }, Some((40., 40.)))
+        );
+        Ok(())
+    }
+}

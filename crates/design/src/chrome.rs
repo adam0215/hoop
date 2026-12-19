@@ -107,6 +107,7 @@ impl Chrome {
     ) -> El {
         el().key(key)
             .label(title)
+            .help(title)
             .role("button")
             .focusable(true)
             .cursor(Cursor::Pointer)

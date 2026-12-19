@@ -1,0 +1,78 @@
+use hoop_core::{
+    Bounds, CanvasPoint, FrameId, ProjectId, ThreadId,
+    library::{Change, Details, Edit, Library, Provider},
+};
+
+#[test]
+fn invalid_batches_and_out_of_bounds_anchors_leave_no_partial_state() -> Result<(), &'static str> {
+    let mut library = Library::default();
+    library.register("Reviewer");
+    library.add(
+        Details {
+            name: "Review".into(),
+            provider: Provider::Local,
+            external_thread: String::new(),
+            created: 1,
+            date: String::new(),
+        },
+        ThreadId(0),
+    );
+    let project = ProjectId(1);
+    let id = FrameId { project, number: 0 };
+    let point = CanvasPoint { x: 2., y: 3. };
+    let make = Edit::Create {
+        name: "Cover".into(),
+        bounds: Bounds::new(point, 100., 80.).map_err(|_| "bounds")?,
+        content: "a".into(),
+    };
+    let rename = |id| Edit::Update {
+        id,
+        name: Some("Page one".into()),
+        bounds: None,
+        content: None,
+    };
+    let missing = FrameId { number: 4, ..id };
+    assert!(
+        library
+            .commit(project, vec![make.clone(), rename(missing)], "invalid", 1)
+            .is_none()
+    );
+    assert!(
+        library
+            .entry(project)
+            .ok_or("entry")?
+            .project
+            .frame(id)
+            .is_none()
+    );
+    let Some(Change::Commit(initial)) = library.commit(project, vec![make, rename(id)], "valid", 2)
+    else {
+        return Err("commit failed");
+    };
+    assert_eq!(initial.len(), 1);
+    assert_eq!(initial[0].log.iteration, 1);
+    assert_eq!(initial[0].name, "Page one");
+    assert!(library.comment(id, point, None, "  ", 5).is_none());
+    assert!(
+        library
+            .comment(id, point, Some((99., 5.)), "outside", 5)
+            .is_none()
+    );
+    assert!(
+        library
+            .comment(id, point, Some((1., f64::NAN)), "invalid", 5)
+            .is_none()
+    );
+    assert!(
+        library
+            .comment(id, CanvasPoint { x: -1., y: 0. }, None, "negative", 5)
+            .is_none()
+    );
+    assert!(library.comment(id, point, None, "newest", 6).is_some());
+    assert!(library.comment(id, point, None, "oldest", 5).is_some());
+    let comments = &library.entry(project).ok_or("entry")?.comments;
+    assert_eq!(comments[0].text, "oldest");
+    assert_eq!(comments[1].text, "newest");
+    assert_eq!(library.last_comment, 2);
+    Ok(())
+}

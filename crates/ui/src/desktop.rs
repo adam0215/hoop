@@ -1,14 +1,27 @@
 use crate::Previews;
-use alloc::{boxed::Box, format, string::String};
+use core::cell::Cell;
+use hoop_core::{FrameId, library::Entry};
+use hoop_design::{Preview, Waker};
+mod feedback;
+mod gestures;
+mod sidebar;
+pub type Update = Box<dyn FnOnce(&mut Desktop)>;
+use alloc::{boxed::Box, collections::BTreeMap, format, string::String};
 use hoop_core::library::{Change, Details, LOCAL_USER, Library, Sort};
-use hoop_core::{Camera, Command, ProjectId, ThreadId};
+use hoop_core::{Camera, ProjectId, ThreadId};
 use hoop_design::{
     Cx, Theme, Tile,
-    board::{Board, CommentRow, Gesture, Motion, Navigation, PAD},
+    board::{Board, Gesture, Motion, Navigation, PAD},
     chrome::{Action, Chrome, Controls, Home, Page, ProjectRow, TextEdit},
 };
 
 pub trait Host {
+    fn now(&self) -> i64;
+    fn date(&self, unix: i64) -> String;
+    fn time(&self, unix: i64) -> String;
+    fn start(&mut self, wake: Waker);
+    fn poll(&mut self) -> Option<Update>;
+    fn request(&self, entry: &Entry, id: FrameId);
     fn save(&mut self, change: Change);
     fn local_details(&self, name: String) -> Details;
 }
@@ -26,6 +39,8 @@ pub struct Desktop {
     pub library: Library,
     host: Box<dyn Host>,
     route: Route,
+    return_to: Route,
+    panels: BTreeMap<ProjectId, (bool, bool)>,
     search: TextEdit,
     name: TextEdit,
     sort: Sort,
@@ -34,6 +49,11 @@ pub struct Desktop {
     base: Camera,
     drag: Camera,
     motion: Motion,
+    sidebar: sidebar::Sidebar,
+    gestures: gestures::Gestures,
+    feedback: feedback::Feedback,
+    size: Cell<(f32, f32)>,
+    versions: BTreeMap<FrameId, (u64, bool)>,
     previews: Previews,
     themes: [Theme; 2],
 }
@@ -49,6 +69,8 @@ impl Desktop {
             library,
             host,
             route,
+            return_to: Route::Home,
+            panels: BTreeMap::new(),
             search: TextEdit::new(""),
             name: TextEdit::new(""),
             sort: Sort::Newest,
@@ -57,9 +79,84 @@ impl Desktop {
             base: Camera::default(),
             drag: Camera::default(),
             motion: Motion::default(),
+            sidebar: Default::default(),
+            gestures: Default::default(),
+            feedback: Default::default(),
+            size: Cell::new((1080., 800.)),
+            versions: Default::default(),
             previews: Previews::default(),
             themes: [Theme::new(false), Theme::new(true)],
         }
+    }
+
+    pub fn start(&mut self, wake: Waker) {
+        self.host.start(wake);
+    }
+
+    pub fn poll(&mut self) -> bool {
+        let mut changed = false;
+        while let Some(update) = self.host.poll() {
+            update(self);
+            changed = true;
+        }
+        changed
+    }
+
+    pub fn agent_update(
+        &mut self,
+        apply: impl FnOnce(&mut Library, &mut dyn Host) -> Option<FrameId>,
+    ) {
+        let previous = match self.route {
+            Route::Canvas(id) => self.library.entry(id).map(|e| e.camera),
+            Route::Home | Route::New | Route::Settings | Route::Welcome => None,
+        };
+        let focus = apply(&mut self.library, self.host.as_mut());
+        if self.route == Route::Welcome && self.library.users.contains_key(&LOCAL_USER) {
+            self.route = Route::Home;
+            self.name = TextEdit::new("");
+        }
+        if let Route::Canvas(id) = self.route
+            && let Some(e) = self.library.entry(id)
+            && previous != Some(e.camera)
+        {
+            self.gestures.interrupt();
+            self.motion.reset();
+            self.base = e.camera;
+        }
+        if let Some(frame) = focus {
+            if self.route != Route::Canvas(frame.project) {
+                self.act(Action::Open(frame.project));
+            }
+            self.focus_frame(frame, self.available(self.size.get()));
+        }
+    }
+
+    pub fn preview_ready(&mut self, id: FrameId, iteration: u64, preview: Option<Preview>) {
+        if self
+            .library
+            .entry(id.project)
+            .and_then(|e| e.meta(id))
+            .is_some_and(|m| m.iteration == iteration)
+        {
+            let loaded = preview.is_some_and(|p| self.previews.insert(id, p, 128 * 1024 * 1024));
+            self.versions.insert(id, (iteration, loaded));
+        }
+    }
+
+    fn preview(&self, entry: &Entry, id: FrameId) -> Option<&Preview> {
+        let meta = entry.meta(id)?;
+        if let Some(&(iteration, loaded)) = self.versions.get(&id)
+            && iteration == meta.iteration
+        {
+            if !loaded {
+                return None;
+            }
+            if let Some(image) = self.previews.get(id) {
+                return Some(image);
+            }
+        }
+        self.host.request(entry, id);
+        None
     }
 
     pub fn route(&self) -> Route {
@@ -68,8 +165,10 @@ impl Desktop {
 
     pub fn view(&self, cx: &mut Cx<Self>) -> Page {
         let size = cx.window_size();
+        self.size.set(size);
         let dark = self.library.appearance.dark(cx.system_dark());
         let chrome = Chrome::new(dark);
+        chrome.tooltips(cx);
         match self.route {
             Route::Welcome => chrome.welcome::<Self>(size, &self.name),
             Route::Settings => chrome.settings::<Self>(size, self.library.appearance),
@@ -88,41 +187,57 @@ impl Desktop {
                                 label: entry.project.frame_name(frame).unwrap_or_default().into(),
                                 rect,
                                 selected: entry.project.selected() == Some(frame),
-                                preview: self.previews.get(frame),
+                                preview: self.preview(entry, frame),
                             };
-                            surface = surface.tile(tile, move |s: &mut Self| {
-                                if let Some(e) =
-                                    s.library.projects.iter_mut().find(|e| e.project.id() == id)
-                                {
-                                    let _ = e.project.execute(Command::Select(frame));
-                                }
-                            });
+                            surface = surface.variant::<Self>(
+                                tile,
+                                frame,
+                                chrome,
+                                entry.meta(frame).is_some_and(|m| m.favorite),
+                                self.gestures.space,
+                                size,
+                            );
                         }
                     }
-                    return chrome.board::<Self>(
+                    let available = self.available(size);
+                    surface = self.pins(surface, chrome, entry, available);
+                    surface = self.decorate(surface, entry, chrome, padded, available);
+                    let page = chrome.board::<Self>(
                         Board {
                             name: &entry.details.name,
                             size,
                             motion: &self.motion,
                             sidebar: self.comments,
+                            history: self.sidebar.history,
+                            space: self.gestures.space,
                         },
                         surface,
-                        entry.comments.iter().map(|c| CommentRow {
-                            frame_name: entry.project.frame_name(c.frame).unwrap_or_default(),
-                            body: &c.text,
-                            author: c.author.and_then(|id| {
-                                self.library
-                                    .users
-                                    .get(&id)
-                                    .map(|user| (id, user.name.as_str(), user.initials.as_str()))
-                            }),
-                        }),
+                        self.reviews(entry),
                     );
+                    return self.composer(page, chrome, entry, available);
                 }
                 self.home(chrome, size)
             }
             Route::Home => self.home(chrome, size),
         }
+    }
+
+    fn available(&self, size: (f32, f32)) -> (f32, f32) {
+        let inset = hoop_design::board::panel_inset(size.0, self.comments, self.sidebar.history);
+        ((size.0 - inset).max(1.), size.1)
+    }
+
+    pub fn shortcut(&mut self, key: &str, down: bool) -> bool {
+        if !matches!(self.route, Route::Canvas(_)) || self.composing() {
+            return false;
+        }
+        match key {
+            " " => self.space(down),
+            "b" | "B" if down => self.act(Action::Comments),
+            "c" | "C" if down => self.feedback.hidden = !self.feedback.hidden,
+            _ => return false,
+        }
+        true
     }
 
     fn home(&self, chrome: Chrome, size: (f32, f32)) -> Page {
@@ -163,6 +278,14 @@ impl Controls for Desktop {
             }
             return;
         }
+        if matches!(action, Action::Open(_) | Action::Back | Action::Settings) {
+            if let Route::Canvas(id) = self.route {
+                self.panels
+                    .insert(id, (self.comments, self.sidebar.history));
+            }
+            self.cancel_draft();
+            self.gestures = Default::default();
+        }
         let menu = self.menu;
         self.menu = false;
         match action {
@@ -171,11 +294,29 @@ impl Controls for Desktop {
                     self.route = Route::Canvas(id);
                     self.base = e.camera;
                     self.motion.reset();
-                    self.comments = false;
+                    (self.comments, self.sidebar.history) =
+                        self.panels.get(&id).copied().unwrap_or_default();
                 }
             }
-            Action::Back => self.route = Route::Home,
-            Action::Settings => self.route = Route::Settings,
+            Action::Back => {
+                self.route = if self.route == Route::Settings {
+                    if let Route::Canvas(id) = self.return_to
+                        && let Some(entry) = self.library.entry(id)
+                    {
+                        self.base = entry.camera;
+                        self.motion.reset();
+                    }
+                    self.return_to
+                } else {
+                    Route::Home
+                };
+            }
+            Action::Settings => {
+                if self.route != Route::Settings {
+                    self.return_to = self.route;
+                    self.route = Route::Settings;
+                }
+            }
             Action::Appearance(a) => {
                 self.library.appearance = a;
                 self.host.save(Change::Appearance(a));
@@ -202,7 +343,11 @@ impl Controls for Desktop {
                     self.act(Action::Open(id));
                 }
             }
-            Action::Comments => self.comments = !self.comments,
+            Action::Comments => {
+                if matches!(self.route, Route::Canvas(_)) {
+                    self.comments = !self.comments;
+                }
+            }
         }
     }
 }
@@ -215,6 +360,7 @@ impl Navigation for Desktop {
         let Some(e) = self.library.entry(id) else {
             return false;
         };
+        self.gestures.interrupt();
         let next = match gesture {
             Gesture::Start => {
                 self.drag = e.camera;
@@ -229,9 +375,10 @@ impl Navigation for Desktop {
         {
             self.host.save(change);
         }
-        if self.motion.update(self.base, next, size) {
+        if !self.composing() && self.motion.update(self.base, next, size) {
             return true;
         }
+        self.motion.reset();
         self.base = next;
         false
     }
