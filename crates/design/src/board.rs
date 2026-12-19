@@ -72,7 +72,7 @@ pub struct Board<'a> {
 const PANEL_PAD: f32 = 18.;
 const BUBBLE_X: f32 = 14.;
 const AVATAR_OVERLAP: f32 = 4.;
-const CUTOUT_RADIUS: f32 = corners::AVATAR + 2.;
+const CUTOUT_RADIUS: f32 = corners::AVATAR + 6.;
 
 pub struct CommentRow<'a> {
     pub frame_name: &'a str,
@@ -113,7 +113,7 @@ impl Chrome {
             .w_full()
             .h_full()
             .fill(self.bg)
-            .corners(corners::bubble(wrapped))
+            .radius(corners::bubble(wrapped))
             .cutout_circle(
                 [BUBBLE_X + corners::AVATAR, AVATAR_OVERLAP - corners::AVATAR],
                 CUTOUT_RADIUS,

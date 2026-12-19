@@ -12,13 +12,12 @@ pub const MENU_ITEM: f32 = inner(FLOATING, MENU_INSET);
 pub const AVATAR: f32 = 16.;
 pub const BUBBLE_PADDING: f32 = 9.;
 
-pub fn bubble(wrapped: bool) -> [f32; 4] {
-    let radius = if wrapped {
+pub fn bubble(wrapped: bool) -> f32 {
+    if wrapped {
         FLOATING
     } else {
         super::typography::BODY.line_height / 2. + BUBBLE_PADDING
-    };
-    [FRAME, radius, radius, radius]
+    }
 }
 
 const fn inner(outer: f32, inset: f32) -> f32 {
