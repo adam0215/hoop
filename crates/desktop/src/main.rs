@@ -1,0 +1,318 @@
+//! Native composition root. The optional demo never reads or writes real projects.
+use hoop_core::library::{Appearance, Change, Comment, Details, Library, Provider};
+use hoop_core::{Bounds, CanvasPoint, Command, ProjectId, ThreadId};
+use hoop_design::chrome::{Action, Controls};
+use hoop_storage::{Store, date, local_project};
+use hoop_ui::desktop::{Desktop, Host};
+use rune::AppSpec;
+use std::{
+    env, fs,
+    path::PathBuf,
+    sync::mpsc::{Sender, channel},
+    thread,
+};
+
+struct Local {
+    updates: Option<Sender<Change>>,
+    writer: Option<thread::JoinHandle<()>>,
+}
+impl Host for Local {
+    fn save(&mut self, change: Change) {
+        if let Some(tx) = &self.updates
+            && tx.send(change).is_err()
+        {
+            eprintln!("Hoop: database writer stopped");
+        }
+    }
+    fn local_details(&self, name: String) -> Details {
+        local_project(name)
+    }
+}
+impl Drop for Local {
+    fn drop(&mut self) {
+        drop(self.updates.take());
+        if let Some(worker) = self.writer.take()
+            && worker.join().is_err()
+        {
+            eprintln!("Hoop: could not flush changes");
+        }
+    }
+}
+
+fn database() -> std::io::Result<PathBuf> {
+    if let Some(path) = env::var_os("HOOP_DB") {
+        return Ok(path.into());
+    }
+    let base = if cfg!(target_os = "windows") {
+        env::var_os("LOCALAPPDATA").map(PathBuf::from)
+    } else if cfg!(target_os = "macos") {
+        env::var_os("HOME").map(|v| PathBuf::from(v).join("Library/Application Support"))
+    } else {
+        env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| env::var_os("HOME").map(|v| PathBuf::from(v).join(".local/share")))
+    };
+    let dir = base
+        .ok_or(std::io::Error::other("Missing data directory"))?
+        .join("Hoop");
+    fs::create_dir_all(&dir)?;
+    Ok(dir.join("hoop.sqlite"))
+}
+
+fn open(path: PathBuf) -> Result<Desktop, Box<dyn std::error::Error>> {
+    let (tx, rx) = channel();
+    let (ready, start) = channel();
+    let writer = thread::spawn(move || {
+        let loaded = (|| -> Result<_, String> {
+            let store = Store::open(path).map_err(|e| e.to_string())?;
+            let library = store.load().map_err(|e| e.to_string())?;
+            Ok((store, library))
+        })();
+        match loaded {
+            Err(e) => {
+                let _ = ready.send(Err(e));
+            }
+            Ok((store, library)) => {
+                if ready.send(Ok(library)).is_ok()
+                    && let Err(e) = store.writer(rx)
+                {
+                    eprintln!("Hoop: save failed: {e}");
+                }
+            }
+        }
+    });
+    let library = start.recv()??;
+    Ok(Desktop::new(
+        library,
+        Box::new(Local {
+            updates: Some(tx),
+            writer: Some(writer),
+        }),
+    ))
+}
+
+fn demo() -> Desktop {
+    let mut library = Library::default();
+    for (n, title) in [
+        "Forma — Identity system",
+        "Studio journal",
+        "Mobile checkout",
+        "The archive",
+        "A quiet place",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let created = chrono_now() - (n as i64 * 9 + 1) * 86400;
+        library.add(
+            Details {
+                name: title.into(),
+                created,
+                date: date(created),
+                provider: if n % 2 == 0 {
+                    Provider::Codex
+                } else {
+                    Provider::Claude
+                },
+                external_thread: format!("thread-{}", n + 1),
+            },
+            ThreadId(n as u64 + 1),
+        );
+    }
+    if let Some(entry) = library.projects.first_mut() {
+        for x in [80., 400., 720.] {
+            let point = CanvasPoint { x, y: 140. };
+            if let Ok(b) = Bounds::new(point, 280., 400.)
+                && let Ok(frame) = entry.project.execute(Command::Create(b))
+                && frame.number == 0
+            {
+                entry.comments.push(Comment {
+                    frame,
+                    point: CanvasPoint { x: 24., y: 18. },
+                    text: "Try a little more space above the title.".into(),
+                });
+            }
+        }
+    }
+    Desktop::new(
+        library,
+        Box::new(Local {
+            updates: None,
+            writer: None,
+        }),
+    )
+}
+fn chrono_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let demo_mode = env::args().any(|a| a == "--demo");
+    let desktop = if demo_mode {
+        demo()
+    } else {
+        open(database()?)?
+    };
+    let mut spec =
+        AppSpec::without_init("Hoop", (1080., 800.), |s: &Desktop, cx| s.view(cx).into());
+    spec.fonts = &[hoop_design::SERIF];
+    spec.families = ("Geist Serif", "ui-monospace");
+    spec.scenes = &[
+        ("dark", |s| s.library.appearance = Appearance::Dark),
+        ("light", |s| s.library.appearance = Appearance::Light),
+        ("settings", |s| s.act(Action::Settings)),
+        ("canvas", |s| s.act(Action::Open(ProjectId(1)))),
+        ("comments", |s| {
+            s.act(Action::Open(ProjectId(1)));
+            s.act(Action::Comments);
+        }),
+        ("sort", |s| s.act(Action::ToggleSort)),
+    ];
+    spec.with_state(desktop)
+        .args(env::args().skip(1).filter(|a| a != "--demo"))
+        .run();
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hoop_core::{Camera, ScreenPoint};
+    use hoop_design::board::{Gesture, Navigation};
+    use hoop_ui::desktop::Route;
+    use rune::{Env, Key, KeyEvent, Runtime};
+
+    fn runtime() -> Runtime<Desktop> {
+        let mut rt = Runtime::new(
+            demo(),
+            |s, cx| s.view(cx).into(),
+            (900., 720.),
+            Env::new(true, 1.),
+        );
+        let _ = rt.add_font(hoop_design::SERIF);
+        rt.frame(0.);
+        rt
+    }
+    fn click(rt: &mut Runtime<Desktop>, key: &str) {
+        assert!(
+            rt.find(key).is_some(),
+            "missing {key} on {:?}",
+            rt.state.route()
+        );
+        rt.click(key);
+        rt.settle_all();
+        rt.frame(0.016);
+    }
+    fn type_in(rt: &mut Runtime<Desktop>, key: &str, value: &str) {
+        click(rt, key);
+        rt.key(KeyEvent {
+            key: Key::Text(value.into()),
+            mods: Default::default(),
+        });
+        rt.frame(0.016);
+    }
+    #[test]
+    fn first_launch_survives_restart() -> Result<(), Box<dyn std::error::Error>> {
+        let path = env::temp_dir().join(format!(
+            "hoop-desktop-{}-{}.sqlite",
+            std::process::id(),
+            chrono_now()
+        ));
+        let mut rt = Runtime::new(
+            open(path.clone())?,
+            |s, cx| s.view(cx).into(),
+            (500., 500.),
+            Env::new(false, 1.),
+        );
+        rt.frame(0.);
+        click(&mut rt, "start");
+        type_in(&mut rt, "title", "Field notes");
+        click(&mut rt, "create");
+        let id = ProjectId(1);
+        assert_eq!(rt.state.route(), Route::Canvas(id));
+        rt.update(|s, _| {
+            s.navigate(Gesture::Pan(120., -300.), (500., 500.));
+        });
+        click(&mut rt, "back");
+        click(&mut rt, "settings");
+        click(&mut rt, "dark");
+        drop(rt);
+        let reopened = open(path.clone())?;
+        assert_eq!(reopened.library.appearance, Appearance::Dark);
+        assert_eq!(
+            reopened.library.entry(id).map(|p| p.camera),
+            Some(Camera::default().pan(120., -300.))
+        );
+        drop(reopened);
+        fs::remove_file(path)?;
+        Ok(())
+    }
+
+    #[test]
+    fn search_sort_and_appearance() {
+        let mut rt = runtime();
+        type_in(&mut rt, "search", "THREAD-2");
+        assert!(rt.find("project-2").is_some());
+        assert!(rt.find("project-1").is_none());
+        click(&mut rt, "clear");
+        click(&mut rt, "sort");
+        click(&mut rt, "name");
+        let first = rt.find("project-5");
+        let later = rt.find("project-1");
+        assert!(
+            matches!((first,later),(Some((_,a)),Some((_,b))) if a<b),
+            "expected alphabetical order: {first:?}, {later:?}, {:?}",
+            rt.state.route()
+        );
+        click(&mut rt, "settings");
+        click(&mut rt, "light");
+        assert_eq!(rt.state.library.appearance, Appearance::Light);
+        click(&mut rt, "dark");
+        rt.set_system_dark(false);
+        rt.frame(0.016);
+        assert!(rt.state.library.appearance.dark(rt.env().system_dark));
+        click(&mut rt, "system");
+        assert!(!rt.state.library.appearance.dark(rt.env().system_dark));
+        click(&mut rt, "back");
+        assert_eq!(rt.state.route(), Route::Home);
+    }
+    #[test]
+    fn create_pan_and_reopen() {
+        let mut rt = runtime();
+        click(&mut rt, "new");
+        type_in(&mut rt, "title", "Paper");
+        click(&mut rt, "create");
+        let id = ProjectId(6);
+        assert_eq!(rt.state.route(), Route::Canvas(id));
+        let camera = |rt: &Runtime<Desktop>| rt.state.library.entry(id).map(|e| e.camera);
+        assert_eq!(camera(&rt), Some(Camera::default()));
+        rt.pointer_down(120., 200.);
+        rt.pointer_move(200., 240.);
+        rt.pointer_up(200., 240.);
+        rt.frame(0.016);
+        assert_ne!(camera(&rt), Some(Camera::default()));
+        let target = ScreenPoint { x: 100., y: 100. };
+        let original = camera(&rt).map(|c| c.to_canvas(target));
+        rt.update(|s, _| {
+            s.navigate(Gesture::Zoom(target, 2.), (900., 720.));
+        });
+        assert_eq!(camera(&rt).map(|c| c.to_canvas(target)), original);
+        rt.update(|s, _| {
+            s.navigate(Gesture::Pan(200000., -300000.), (900., 720.));
+        });
+        rt.frame(0.016);
+        let saved = camera(&rt);
+        click(&mut rt, "back");
+        click(&mut rt, "project-1");
+        click(&mut rt, "comments");
+        assert!(rt.find("comments-panel").is_some());
+        click(&mut rt, "close-comments");
+        assert!(rt.find("comments-panel").is_none());
+        click(&mut rt, "back");
+        click(&mut rt, "project-6");
+        assert_eq!(camera(&rt), saved);
+    }
+}

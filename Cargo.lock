@@ -136,6 +136,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "hoop"
+version = "0.1.0"
+dependencies = [
+ "hoop-core",
+ "hoop-design",
+ "hoop-storage",
+ "hoop-ui",
+ "rune",
+]
+
+[[package]]
 name = "hoop-canvas"
 version = "0.1.0"
 
@@ -384,6 +395,7 @@ dependencies = [
  "js-sys",
  "libc",
  "rune-alloc",
+ "rune-json",
  "rune-motion",
  "rune-time",
  "rune-win32",
@@ -421,6 +433,7 @@ dependencies = [
  "rune-image",
  "rune-json",
  "rune-motion",
+ "rune-preview",
  "rune-runtime",
  "rune-runtime-a11y",
  "rune-runtime-paint",
@@ -438,6 +451,7 @@ source = "git+https://github.com/anomalyco/rune?rev=d58f7ea879c0fd0757fbf0556172
 dependencies = [
  "js-sys",
  "rune-core",
+ "rune-json",
  "rune-text-types",
 ]
 
@@ -652,6 +666,15 @@ dependencies = [
  "rune-core",
  "rune-motion",
  "rune-paint",
+]
+
+[[package]]
+name = "rune-preview"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=d58f7ea879c0fd0757fbf0556172a854e539e528#d58f7ea879c0fd0757fbf0556172a854e539e528"
+dependencies = [
+ "libc",
+ "rune-json",
 ]
 
 [[package]]
@@ -916,6 +939,7 @@ source = "git+https://github.com/anomalyco/rune?rev=d58f7ea879c0fd0757fbf0556172
 dependencies = [
  "rune-core",
  "rune-deflate",
+ "rune-json",
  "rune-motion",
  "rune-shape",
 ]

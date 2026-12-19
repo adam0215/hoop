@@ -25,6 +25,12 @@ Hoop is a visual review workspace where people and AI agents together explore, c
 - Define Hoop tokens and Rune Kit components in `hoop-design`. Use Rune live transforms for pan and zoom.
 - Keep SQLite in `hoop-storage`. Run database and file operations off the UI thread.
 - Never commit a `docs/` directory, at any depth.
+- Use semantic symbols from `crates/design/src/icons.rs` and give every icon button an accessible label.
+
+## Running Hoop
+
+- Run `cargo run -p hoop` for local projects or `cargo run -p hoop -- --demo` for isolated sample data.
+- Use `cargo run -p hoop -- --demo --scene dark --snap /tmp/hoop.png` for a headless snapshot. Other scenes include `light`, `sort`, `canvas`, `comments` and `settings`.
 
 ## Verification
 

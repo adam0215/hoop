@@ -43,7 +43,7 @@ impl Symbol {
         }
     }
 
-    pub fn draw(self, size: f32, color: Color) -> El {
+    pub(crate) fn draw(self, size: f32, color: Color) -> El {
         icon(self.source(), size).color(color).a11y_hidden()
     }
 }

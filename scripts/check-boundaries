@@ -7,6 +7,7 @@ import sys
 import tomllib
 
 allowed = {
+    "hoop": {"rune", "hoop-core", "hoop-ui", "hoop-design", "hoop-storage"},
     "hoop-domain": {"hoop-canvas"},
     "hoop-core": {"hoop-domain", "hoop-canvas"},
     "hoop-mcp": {"hoop-core"},
@@ -41,3 +42,12 @@ for package in workspace["packages"]:
                      "Keep rendering, storage and canvas math separate.")
     if any("custom-build" in target["kind"] for target in package["targets"]):
         sys.exit(f"{name}: build scripts are outside this crate's dependency boundary")
+
+# Product views select semantic symbols. Only the design catalog may load SVGs.
+catalog = Path("crates/design/src/icons.rs")
+for path in Path("crates").rglob("*.svg"):
+    if path.parent != Path("crates/design/assets"):
+        sys.exit(f"{path}: place UI artwork in crates/design/assets and register a Symbol")
+for path in Path("crates").glob("*/src/**/*.rs"):
+    if path != catalog and any(token in path.read_text() for token in (".svg\"", "Icon::svg(", "rune::icon(")):
+        sys.exit(f"{path}: use a semantic Symbol from {catalog}")
