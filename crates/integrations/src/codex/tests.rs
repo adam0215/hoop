@@ -17,6 +17,8 @@ fn private_stdio_handles_account_state_id_checks_and_busy_turns() -> Result<(), 
     assert_eq!(client.read("a")?.status, Status::Ready);
     assert_eq!(client.send("a", "Rows\nTwo")?, "turn-1");
     assert_eq!(client.send("a", " "), Err(Error::Rejected));
+    assert_eq!(fake("saved-busy")?.read("a")?.status, Status::Busy);
+    assert_eq!(fake("signed-out")?.read("a")?.status, Status::SignedOut);
     for (mode, err) in [
         ("other", Error::Missing),
         ("wrong-resume", Error::Missing),
