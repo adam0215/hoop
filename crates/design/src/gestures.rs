@@ -10,7 +10,8 @@ use crate::{
 };
 use hoop_canvas::{ScreenPoint, ScreenRect};
 use hoop_domain::FrameId;
-use rune::{Cursor, Drag, El, Phase, WheelEvent, col, el, row};
+use rune::{Cursor, El, WheelEvent, col, el, row};
+pub use rune::{Drag, Phase};
 
 pub trait Interaction: Navigation + SidebarControls {
     fn background(&mut self);
@@ -193,9 +194,9 @@ impl Surface<'_> {
     }
 
     #[must_use]
-    pub fn guides(self, dark: bool, (x, y): (Option<f32>, Option<f32>), size: (f32, f32)) -> Self {
+    pub fn guides(self, c: Chrome, (x, y): (Option<f32>, Option<f32>), size: (f32, f32)) -> Self {
         let mut world = self.0;
-        let color = accents::alignment(dark);
+        let color = accents::alignment(c.dark);
         if let Some(x) = x {
             world = world.child(el().absolute(x, 0.).size(1., size.1 + 2. * PAD).fill(color));
         }

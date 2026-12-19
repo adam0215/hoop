@@ -41,7 +41,7 @@ fn snap(
 
 pub(super) struct Placement {
     pub id: FrameId,
-    start: Bounds,
+    pub start: Bounds,
     horizontal: Option<Lock>,
     vertical: Option<Lock>,
 }
