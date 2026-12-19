@@ -29,9 +29,9 @@ Check `/mcp` in Codex and ask it to list Hoop projects. See [Codex MCP configura
 
 ## Send a review request
 
-With the Codex CLI available on PATH, select the OpenAI mark in a project and choose one of the 20 most recent threads. Hover over the mark to see its cached title. Use the same menu to disconnect or switch threads. Linking and sending require a local user action. MCP can inspect the project association.
+With the Codex CLI available on PATH, select the chain icon beside a project title and choose one of the 20 most recent threads. Hover over the chain icon to see its cached title. Use the same menu to disconnect or switch threads. Linking and sending require a local user action. MCP can inspect the project association.
 
-**Ask Codex** appears for a verified idle thread when Hoop’s MCP listener is running. It submits a fixed request naming the project number. The agent still needs Hoop configured in Codex to read the comments and their annotated frames. A receipt means the turn was accepted. Check Codex before retrying an uncertain delivery. Keep Hoop open during the review. See the [local integration](crates/integrations/README.md) for transport requirements and limitations.
+**Ask Codex to review** appears for a verified idle thread when Hoop’s MCP listener is running. It submits a fixed request naming the project number. The agent still needs Hoop configured in Codex to read the comments and their annotated frames. A receipt means the turn was accepted. Check Codex before retrying an uncertain delivery. Keep Hoop open during the review. See the [local integration](crates/integrations/README.md) for transport requirements and limitations.
 
 ## Simulate a review
 
@@ -42,7 +42,7 @@ HOOP_SIM_SCENARIO="$PWD/crates/integrations/simulator/scenarios/review.json" \
   cargo run -p hoop -- --simulate-codex
 ```
 
-This starts an empty, in-memory Hoop workspace with the real local MCP endpoint. Closing the window discards its projects. The integration launches only the bundled simulator, even if it disconnects. Choose a sample thread and press **Ask Codex**. The simulator accepts messages and advances turn state. A separate scripted agent can watch the optional `HOOP_SIM_LOG` trace and act through MCP. See the [simulator guide](crates/integrations/simulator/README.md) for scenarios, timing, event logs and failure injection. Use synthetic data for traces. Run `cargo test -p hoop-integrations` to exercise the protocol.
+This starts an empty, in-memory Hoop workspace with the real local MCP endpoint. Closing the window discards its projects. The integration launches only the bundled simulator, even if it disconnects. Choose a sample thread and press **Ask Codex to review**. The simulator accepts messages and advances turn state. A separate scripted agent can watch the optional `HOOP_SIM_LOG` trace and act through MCP. See the [simulator guide](crates/integrations/simulator/README.md) for scenarios, timing, event logs and failure injection. Use synthetic data for traces. Run `cargo test -p hoop-integrations` to exercise the protocol.
 
 ## Protocol
 
@@ -61,10 +61,10 @@ Run `cargo test -p hoop-server` for transport and workflow tests. Run `scripts/c
 
 ## Review a design
 
-Open a project, then ask the connected agent to create variants with `commit_frames`. [Frame programs](crates/runtime/README.md) are JS or TS function bodies returning SVG. A commit can edit several designs. Each affected frame advances by one iteration. Moving or favoriting a frame leaves that count unchanged.
+A connected agent can start with `create_project` and use the returned project ID in `commit_frames` to add variants. The new project appears immediately in Projects. Open it and select the chain icon to link a conversation for future reviews. You can also ask the agent to add variants to an existing project. [Frame programs](crates/runtime/README.md) are JS or TS function bodies returning SVG. A commit can edit several designs. Each affected frame advances by one iteration. Moving or favoriting a frame leaves that count unchanged.
 
 - Scroll a mouse wheel to zoom around the pointer. Pan with two fingers or by holding Space and dragging. Pinch to zoom.
 - Drag a title to move its frame. Orange guides show when edges snap. Click the heart to favorite and the info button to inspect the frame.
 - Click the artwork for point feedback or drag a region. Enter sends, Shift+Enter inserts a line break and Escape dismisses the draft.
-- Press C to toggle canvas comments and B to toggle the review panel. Click a frame name in Comments or Activity to center it. Hover a pin or comment to resolve, reopen or delete. Deletion is immediate.
+- Press C to toggle canvas comments and B to toggle Comments. Opening Activity replaces Comments and vice versa. Close the active panel to use the full canvas. Click a frame name in Comments or Activity to center it. Hover a pin or comment to resolve, reopen or delete. Deletion is immediate.
 - Open settings from the Projects screen or use Command+Comma on macOS. Back returns to the previous screen.
