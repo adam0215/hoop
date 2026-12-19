@@ -143,7 +143,9 @@ impl Desktop {
             return Err("Unknown frame");
         }
         if self.route != Route::Canvas(project) {
-            if self.composing() || (self.route == Route::New && !self.name.text.is_empty()) {
+            let creating = self.route == Route::New
+                || (self.route == Route::Settings && self.return_to == Route::New);
+            if self.composing() || (creating && !self.name.text.is_empty()) {
                 return Err("Finish the current draft in Hoop before switching projects");
             }
             self.act(Action::Open(project));

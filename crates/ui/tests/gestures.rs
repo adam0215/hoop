@@ -377,6 +377,10 @@ fn agent_opens_empty_projects_without_losing_camera_panels_or_drafts() -> Result
         s.act(Action::New);
         s.name().text = "Unfinished title".into();
         assert!(s.show_destination(Destination::Project(first)).is_err());
+        s.act(Action::Settings);
+        assert!(s.show_destination(Destination::Project(first)).is_err());
+        assert_eq!(s.route(), Route::Settings);
+        s.act(Action::Back);
         assert_eq!(s.name().text, "Unfinished title");
     });
     assert_eq!(rt.state.route(), Route::New);
