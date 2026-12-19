@@ -12,6 +12,8 @@ use hoop_canvas::{ScreenPoint, ScreenRect};
 use hoop_domain::FrameId;
 use rune::{Cursor, El, WheelEvent, col, el, row};
 pub use rune::{Drag, Phase};
+mod guides;
+pub use guides::{AxisGuides, Measurement};
 
 pub trait Interaction: Navigation + SidebarControls {
     fn background(&mut self);
@@ -189,19 +191,6 @@ impl Surface<'_> {
                 .child(icon.draw(16., color))
                 .on_press(move |s: &mut S| s.toggle_favorite(id));
             world = world.child(info).child(heart);
-        }
-        Self(world, self.1)
-    }
-
-    #[must_use]
-    pub fn guides(self, c: Chrome, (x, y): (Option<f32>, Option<f32>), size: (f32, f32)) -> Self {
-        let mut world = self.0;
-        let color = accents::alignment(c.dark);
-        if let Some(x) = x {
-            world = world.child(el().absolute(x, 0.).size(1., size.1 + 2. * PAD).fill(color));
-        }
-        if let Some(y) = y {
-            world = world.child(el().absolute(0., y).size(size.0 + 2. * PAD, 1.).fill(color));
         }
         Self(world, self.1)
     }

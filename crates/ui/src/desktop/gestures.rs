@@ -157,6 +157,13 @@ impl Desktop {
         if let Some(placement) = &self.gestures.placement {
             return surface.guides(c, placement.guides(padded), size);
         }
+        if self.gestures.hint_until.is_some()
+            && let Some(id) = entry.project.selected()
+            && let Some(frame) = entry.project.frame(id)
+        {
+            let hint = Placement::at_rest(frame, entry.project.scene().0);
+            return surface.guides(c, hint.guides(padded), size);
+        }
         if let Some(id) = self.gestures.info
             && let Some(frame) = entry.project.frame(id)
             && let Ok(v) = padded.viewport((size.0 + 2. * PAD).into(), (size.1 + 2. * PAD).into())
