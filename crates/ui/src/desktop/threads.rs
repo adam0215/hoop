@@ -112,7 +112,7 @@ impl Desktop {
                 .entry(id)
                 .filter(|e| e.details.provider == Provider::Codex)
                 .map(|e| e.details.external_thread.clone()),
-            _ => None,
+            Route::Welcome | Route::Home | Route::Settings | Route::New => None,
         };
         if let Some(key) = &thread {
             let item = self.connections.cache.entry(key.clone()).or_default();
@@ -205,7 +205,20 @@ impl Desktop {
                         .insert(id, (self.host.now(), "Queue full".into()));
                 }
             }
-            _ => {}
+            Action::Register
+            | Action::Open(_)
+            | Action::Back
+            | Action::Settings
+            | Action::Appearance(_)
+            | Action::ToggleSort
+            | Action::Sort(_)
+            | Action::ClearSearch
+            | Action::New
+            | Action::Create
+            | Action::Comments
+            | Action::CloseMenu
+            | Action::Lookup(_)
+            | Action::Ask(..) => {}
         }
     }
 
