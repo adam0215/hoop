@@ -9,6 +9,7 @@ pub const MENU_INSET: f32 = 5.;
 pub const CONTROL: f32 = inner(FLOATING, CONTROL_INSET);
 pub const MENU_ITEM: f32 = inner(FLOATING, MENU_INSET);
 
+pub const NOTCH_FILLET: f32 = 1.;
 pub const AVATAR: f32 = 16.;
 pub const BUBBLE_PADDING: f32 = 9.;
 

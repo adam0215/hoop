@@ -73,7 +73,7 @@ const PANEL_PAD: f32 = 18.;
 const BUBBLE_X: f32 = 14.;
 const MIN_BUBBLE_WIDTH: f32 = 176.;
 const AVATAR_OVERLAP: f32 = 4.;
-const CUTOUT_RADIUS: f32 = corners::AVATAR + 4.;
+mod notch;
 
 fn single_line_width(text_width: f32, available: f32) -> f32 {
     (text_width.ceil() + 2. * BUBBLE_X)
@@ -114,35 +114,26 @@ impl Chrome {
         let limit = (width - 2. * BUBBLE_X).max(1.);
         let (natural, height) = rune::text::measure(comment.body, &[], typeface::BODY, Some(limit));
         let wrapped = height > typeface::BODY.line_height + 0.5;
-        // Mask only the fill so Rune can cut the hole without a layer for the text.
-        let background = el()
-            .absolute(0., 0.)
-            .w_full()
-            .h_full()
-            .fill(self.bg)
-            .radius(corners::bubble(wrapped))
-            .cutout_circle(
-                [BUBBLE_X + corners::AVATAR, AVATAR_OVERLAP - corners::AVATAR],
-                CUTOUT_RADIUS,
-                CUTOUT_RADIUS,
-            );
-        let bubble = el()
-            .mt(-AVATAR_OVERLAP)
-            .w(if wrapped {
-                width
-            } else {
-                single_line_width(natural, width)
-            })
-            .child(background)
-            .child(
-                rune::text(comment.body.to_owned())
-                    .px(BUBBLE_X)
-                    .py(corners::BUBBLE_PADDING)
-                    .w_full()
-                    .wrap()
-                    .color(self.fg)
-                    .font(typeface::BODY),
-            );
+        let width = if wrapped {
+            width
+        } else {
+            single_line_width(natural, width)
+        };
+        let background = notch::background(
+            width,
+            height + 2. * corners::BUBBLE_PADDING,
+            corners::bubble(wrapped),
+            self.bg,
+        );
+        let bubble = el().mt(-AVATAR_OVERLAP).w(width).child(background).child(
+            rune::text(comment.body.to_owned())
+                .px(BUBBLE_X)
+                .py(corners::BUBBLE_PADDING)
+                .w_full()
+                .wrap()
+                .color(self.fg)
+                .font(typeface::BODY),
+        );
         col().child(header).child(bubble)
     }
 
