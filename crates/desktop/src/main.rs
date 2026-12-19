@@ -240,13 +240,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("sort", |s| s.act(Action::ToggleSort)),
     ];
     spec.with_state(desktop)
-        .on_key_capture(|s, e, _| match &e.key {
-            rune::Key::Text(t) if e.mods.cmd && t == "," => {
-                s.act(Action::Settings);
-                true
+        .on_focus(|s, focused, _| {
+            if !focused {
+                s.space(false);
             }
-            rune::Key::Text(t) if !e.mods.ctrl && !e.mods.cmd && !e.mods.alt => s.shortcut(t, true),
-            _ => false,
+        })
+        .on_key_capture(|s, e, _| {
+            let rune::Key::Text(t) = &e.key else {
+                return false;
+            };
+            match t.as_str() {
+                "," if e.mods.cmd => {
+                    s.act(Action::Settings);
+                    true
+                }
+                _ if !e.mods.ctrl && !e.mods.cmd && !e.mods.alt => s.shortcut(t, true),
+                _ => false,
+            }
         })
         .on_key_up_capture(
             |s, e, _| matches!(&e.key,rune::Key::Text(t) if t==" " && s.shortcut(t,false)),
@@ -379,8 +389,7 @@ mod tests {
         let mut rt = runtime();
         click(&mut rt, "project-1");
         click(&mut rt, "comments");
-        rt.update(|s, _| s.act(Action::Settings));
-        rt.frame(0.016);
+        click(&mut rt, "settings");
         click(&mut rt, "dark");
         click(&mut rt, "back");
         assert_eq!(rt.state.route(), Route::Canvas(ProjectId(1)));

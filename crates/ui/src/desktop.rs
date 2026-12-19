@@ -108,7 +108,7 @@ impl Desktop {
     ) {
         let previous = match self.route {
             Route::Canvas(id) => self.library.entry(id).map(|e| e.camera),
-            _ => None,
+            Route::Home | Route::New | Route::Settings | Route::Welcome => None,
         };
         let focus = apply(&mut self.library, self.host.as_mut());
         if self.route == Route::Welcome && self.library.users.contains_key(&LOCAL_USER) {
@@ -119,6 +119,7 @@ impl Desktop {
             && let Some(e) = self.library.entry(id)
             && previous != Some(e.camera)
         {
+            self.gestures.interrupt();
             self.motion.reset();
             self.base = e.camera;
         }
@@ -299,6 +300,12 @@ impl Controls for Desktop {
             }
             Action::Back => {
                 self.route = if self.route == Route::Settings {
+                    if let Route::Canvas(id) = self.return_to
+                        && let Some(entry) = self.library.entry(id)
+                    {
+                        self.base = entry.camera;
+                        self.motion.reset();
+                    }
                     self.return_to
                 } else {
                     Route::Home
