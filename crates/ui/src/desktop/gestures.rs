@@ -2,7 +2,10 @@ mod placement;
 
 use super::{Desktop, Route};
 use alloc::format;
-use hoop_core::{Camera, Command, FrameId, ScreenPoint, library::Entry};
+use hoop_core::{
+    Bounds, Camera, Command, FrameId, ScreenPoint, ScreenRect, Viewport,
+    library::{Entry, Library},
+};
 use hoop_design::{
     Surface,
     board::{Gesture, Navigation, PAD},
@@ -21,8 +24,46 @@ pub(super) struct Gestures {
 }
 
 impl Gestures {
-    pub fn interrupt(&mut self) {
+    pub fn interrupt(&mut self) -> bool {
         self.flight = None;
+        self.placement.take().is_some()
+    }
+
+    pub fn reconcile(&mut self, library: &Library) {
+        if let Some(p) = &self.placement
+            && library
+                .entry(p.id.project)
+                .and_then(|e| e.project.frame(p.id))
+                .map(|f| f.bounds)
+                != Some(p.start)
+        {
+            // A concurrent agent edit owns the new geometry, even if the
+            // pointer is still held. Ignore subsequent motion until mouse down.
+            self.placement = None;
+        }
+    }
+
+    pub fn bounds(&self, entry: &Entry, id: FrameId) -> Option<Bounds> {
+        match &self.placement {
+            Some(p) if p.id == id => Some(p.current),
+            _ => Some(entry.project.frame(id)?.bounds),
+        }
+    }
+
+    // Draw the in-flight frame and its annotations at the proposed position
+    // without publishing uncommitted geometry to other library clients.
+    pub fn visible<'a>(
+        &'a self,
+        entry: &'a Entry,
+        viewport: Viewport,
+    ) -> impl Iterator<Item = (FrameId, ScreenRect)> + 'a {
+        let moving = self.placement.as_ref();
+        entry
+            .project
+            .scene()
+            .visible(viewport)
+            .filter(move |(id, _)| moving.is_none_or(|p| p.id != *id))
+            .chain(moving.and_then(|p| Some((p.id, viewport.project(p.current)?))))
     }
 }
 
@@ -36,6 +77,7 @@ impl Desktop {
             && let Some(entry) = self.library.entry_mut(id.project)
             && let Some(frame) = entry.project.frame(id)
         {
+            self.gestures.interrupt();
             self.gestures.flight = Some(Flight::new(entry.camera, frame.bounds, available));
             self.gestures.info = None;
             let _ = entry.project.execute(Command::Select(id));
@@ -97,7 +139,7 @@ impl Desktop {
     }
 
     fn reposition(&mut self, id: FrameId, d: &Drag) {
-        let Some(entry) = self.library.entry_mut(id.project) else {
+        let Some(entry) = self.library.entry(id.project) else {
             return;
         };
         if matches!(d.phase, Phase::Down) {
@@ -113,14 +155,20 @@ impl Desktop {
         let (dx, dy) = (f64::from(d.dx), f64::from(d.dy));
         // Clicks must never nudge a frame into alignment.
         let moved = !d.cancelled() && dx * dx + dy * dy >= 4.;
-        let origin = if moved {
-            placement.drag(entry.project.scene().0, entry.camera.scale(), dx, dy)
+        if moved {
+            let origin = placement.drag(entry.project.scene().0, entry.camera.scale(), dx, dy);
+            placement.current = placement.start.moved(origin).unwrap_or(placement.start);
         } else {
-            placement.start.geometry().0
-        };
-        let change = self.library.move_frame(id, origin);
+            *placement = Placement::new(id, placement.start);
+        }
         if matches!(d.phase, Phase::Up) {
-            if moved && let Some(change) = change {
+            if placement.current != placement.start
+                && entry
+                    .project
+                    .frame(id)
+                    .is_some_and(|f| f.bounds == placement.start)
+                && let Some(change) = self.library.move_frame(id, placement.current.geometry().0)
+            {
                 self.host.save(change);
             }
             self.gestures.placement = None;

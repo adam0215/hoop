@@ -111,6 +111,7 @@ impl Desktop {
             Route::Home | Route::New | Route::Settings | Route::Welcome => None,
         };
         let focus = apply(&mut self.library, self.host.as_mut());
+        self.gestures.reconcile(&self.library);
         if self.route == Route::Welcome && self.library.users.contains_key(&LOCAL_USER) {
             self.route = Route::Home;
             self.name = TextEdit::new("");
@@ -181,7 +182,7 @@ impl Desktop {
                     if let Ok(viewport) =
                         padded.viewport((size.0 + 2. * PAD).into(), (size.1 + 2. * PAD).into())
                     {
-                        for (frame, rect) in entry.project.scene().visible(viewport) {
+                        for (frame, rect) in self.gestures.visible(entry, viewport) {
                             let tile = Tile {
                                 key: format!("frame-{}-{}", id.0, frame.number),
                                 label: entry.project.frame_name(frame).unwrap_or_default().into(),
@@ -360,7 +361,7 @@ impl Navigation for Desktop {
         let Some(e) = self.library.entry(id) else {
             return false;
         };
-        self.gestures.interrupt();
+        let cancelled_placement = self.gestures.interrupt();
         let next = match gesture {
             Gesture::Start => {
                 self.drag = e.camera;
@@ -375,7 +376,7 @@ impl Navigation for Desktop {
         {
             self.host.save(change);
         }
-        if !self.composing() && self.motion.update(self.base, next, size) {
+        if !cancelled_placement && !self.composing() && self.motion.update(self.base, next, size) {
             return true;
         }
         self.motion.reset();
