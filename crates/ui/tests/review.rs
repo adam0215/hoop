@@ -44,17 +44,20 @@ fn headless_review_shares_selection_and_moves_with_tools() -> Result<(), Error> 
                 dispatch(s.project_mut(), Tool::SelectFrame { id: second }),
                 Ok(second)
             );
+            let mut saved=None;
             assert_eq!(
-                dispatch(
+                hoop_mcp::dispatch_with_save(
                     s.project_mut(),
                     Tool::MoveFrame {
                         id: first,
                         x: -200.,
                         y: 0.
-                    }
+                    },
+                    |change| saved=Some(change),
                 ),
                 Ok(first)
             );
+            assert!(matches!(saved, Some(hoop_core::library::Change::Move(id,point)) if id==first && point.x == -200.));
         });
         rt.frame(0.016);
         assert!(rt.find("frame-7-0").is_none());
