@@ -41,6 +41,10 @@ impl From<Page> for El {
     }
 }
 
+pub trait ProjectList: Controls {
+    fn project_row(&self, index: usize) -> ProjectRow<'_>;
+}
+
 pub struct ProjectRow<'a> {
     pub id: ProjectId,
     pub name: &'a str,
@@ -191,11 +195,65 @@ impl Chrome {
         item
     }
 
-    pub fn home<'a, S: Controls>(
+    pub fn restore_error(&self) -> Page {
+        Page(el().w_full().h_full().fill(self.bg).center().child(label(
+            "Could not read the saved canvases. Reopen Hoop to try again.",
+            typeface::BODY,
+            self.fg,
+        )))
+    }
+
+    fn project_item<S: Controls>(&self, project: ProjectRow<'_>) -> El {
+        let id = project.id;
+        let mut meta = row().gap(7.).h(18.).center_y();
+        let mark = match project.provider {
+            Provider::Codex => Some((Symbol::ChatGpt, self.openai)),
+            Provider::Claude => Some((Symbol::Claude, self.claude)),
+            Provider::Local => None,
+        };
+        if let Some((icon, color)) = mark {
+            let mut mark = el().size(16., 16.).center().child(icon.draw(13., color));
+            if project.provider == Provider::Codex {
+                mark = mark
+                    .key(format!("thread-{}", id.0))
+                    .help(project.thread.to_owned())
+                    .on_hover_change(move |s: &mut S, inside, _| {
+                        if inside {
+                            s.act(Action::Lookup(id))
+                        }
+                    });
+            }
+            meta = meta.child(mark);
+        }
+        let info = col()
+            .min_w(0.)
+            .grow(1.)
+            .gap(4.)
+            .child(label(project.name, typeface::BODY, self.fg).w_full())
+            .child(meta.child(label(project.date, typeface::METADATA, self.muted)));
+        row()
+            .key(format!("project-{}", id.0))
+            .role("button")
+            .label(project.name.to_owned())
+            .cursor(Cursor::Pointer)
+            .focusable(true)
+            .w_full()
+            .h(76.)
+            .gap(8.)
+            .px(12.)
+            .radius(corners::ROW)
+            .hover_fill(self.hover)
+            .center_y()
+            .on_press(move |s: &mut S| s.act(Action::Open(id)))
+            .child(info)
+            .child(Symbol::Open.draw(16., self.muted))
+    }
+
+    pub fn home<S: ProjectList>(
         &self,
         (w, h): (f32, f32),
         home: Home<'_>,
-        rows: impl Iterator<Item = ProjectRow<'a>>,
+        rows: Vec<usize>,
     ) -> Page {
         let width = (w - 56.).clamp(240., 500.);
         let left = (w - width) * 0.5;
@@ -260,64 +318,34 @@ impl Chrome {
             .h((h - y - 172.).max(60.))
             .key("projects")
             .scroll(ScrollSpec::default());
-        let mut any = false;
-        for project in rows {
-            if any {
-                list = list.child(
-                    row()
-                        .w_full()
-                        .px(12.)
-                        .h(1.)
-                        .child(el().w_full().h(1.).fill(self.line)),
-                );
-            }
-            any = true;
-            let id = project.id;
-            let mut meta = row().gap(7.).h(18.).center_y();
-            let mark = match project.provider {
-                Provider::Codex => Some((Symbol::ChatGpt, self.openai)),
-                Provider::Claude => Some((Symbol::Claude, self.claude)),
-                Provider::Local => None,
-            };
-            if let Some((icon, color)) = mark {
-                let mut mark = el().size(16., 16.).center().child(icon.draw(13., color));
-                if project.provider == Provider::Codex {
-                    mark = mark
-                        .key(format!("thread-{}", id.0))
-                        .help(project.thread.to_owned())
-                        .on_hover_change(move |s: &mut S, inside, _| {
-                            if inside {
-                                s.act(Action::Lookup(id))
-                            }
-                        });
-                }
-                meta = meta.child(mark);
-            }
-            let info = col()
-                .min_w(0.)
-                .grow(1.)
-                .gap(4.)
-                .child(label(project.name, typeface::BODY, self.fg).w_full())
-                .child(meta.child(label(project.date, typeface::METADATA, self.muted)));
-            let item = row()
-                .key(format!("project-{}", id.0))
-                .role("button")
-                .label(project.name.to_owned())
-                .cursor(Cursor::Pointer)
-                .focusable(true)
+        if !rows.is_empty() {
+            let chrome = *self;
+            let rows = std::rc::Rc::new(rows);
+            let keys = rows.clone();
+            let content = col()
+                .key("project-rows")
                 .w_full()
-                .h(76.)
-                .gap(8.)
-                .px(12.)
-                .radius(corners::ROW)
-                .hover_fill(self.hover)
-                .center_y()
-                .on_press(move |s: &mut S| s.act(Action::Open(id)))
-                .child(info)
-                .child(Symbol::Open.draw(16., self.muted));
-            list = list.child(item);
-        }
-        if !any {
+                .growth(rune::GrowthSpec::default())
+                .virtual_rows(
+                    rows.len(),
+                    77.,
+                    move |s: &S, i| format!("row-{}", s.project_row(keys[i]).id.0).into(),
+                    move |s: &S, i| {
+                        let mut container = col().w_full();
+                        if i > 0 {
+                            container = container.child(
+                                row()
+                                    .w_full()
+                                    .px(12.)
+                                    .h(1.)
+                                    .child(el().w_full().h(1.).fill(chrome.line)),
+                            );
+                        }
+                        container.child(chrome.project_item::<S>(s.project_row(rows[i])))
+                    },
+                );
+            list = list.child(content);
+        } else {
             let empty = if home.empty {
                 row()
                     .gap(8.)

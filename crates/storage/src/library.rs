@@ -76,15 +76,72 @@ pub fn local_project(name: String) -> Details {
     }
 }
 
+/// The second half of a single SQLite snapshot. Only canvas data is
+/// installed, so registration, settings and projects added meanwhile survive.
+pub struct Canvases(Vec<Canvas>);
+
+struct Canvas {
+    project: Project,
+    metadata: BTreeMap<FrameId, Metadata>,
+    comments: Vec<Comment>,
+    log: Vec<Log>,
+}
+
+impl Canvases {
+    pub fn install(self, library: &mut Library) {
+        // Projects are append-only and read in the same order as the index.
+        for (entry, canvas) in library.projects.iter_mut().zip(self.0) {
+            assert_eq!(entry.project.id(), canvas.project.id());
+            entry.project = canvas.project;
+            entry.comments = canvas.comments;
+            entry.metadata = canvas.metadata;
+            entry.log = canvas.log;
+        }
+    }
+}
+
 impl Store {
     pub fn load(&self) -> Result<Library> {
-        let db = &self.connection;
-        db.execute_batch("CREATE TABLE IF NOT EXISTS preferences(singleton INTEGER PRIMARY KEY CHECK(singleton=1), appearance TEXT NOT NULL);
+        let mut library = Library::default();
+        self.load_staged(|index| library = index)?
+            .install(&mut library);
+        Ok(library)
+    }
+
+    /// Publish the searchable index before reading potentially large designs.
+    /// Keep a read transaction open across both phases. Do not edit canvases
+    /// or dispatch agent requests until the returned data is installed.
+    pub fn load_staged(&self, publish: impl FnOnce(Library)) -> Result<Canvases> {
+        self.migrate()?;
+        let tx = self.connection.unchecked_transaction()?;
+        let library = self.index()?;
+        let projects: Vec<_> = library
+            .projects
+            .iter()
+            .map(|e| (e.project.id(), e.project.thread(), e.details.created))
+            .collect();
+        publish(library);
+        let mut canvases = Vec::with_capacity(projects.len());
+        for (id, thread, created) in projects {
+            canvases.push(self.canvas(id, thread, created)?);
+        }
+        tx.commit()?;
+        Ok(Canvases(canvases))
+    }
+
+    fn migrate(&self) -> Result<()> {
+        const VERSION: u32 = 1;
+        match self.schema_version()? {
+            VERSION => return Ok(()),
+            0 => {}
+            _ => return Err(Error::InvalidQuery),
+        }
+        let tx = self.connection.unchecked_transaction()?;
+        tx.execute_batch("CREATE TABLE IF NOT EXISTS preferences(singleton INTEGER PRIMARY KEY CHECK(singleton=1), appearance TEXT NOT NULL);
         INSERT OR IGNORE INTO preferences VALUES(1,'system');
         CREATE TABLE IF NOT EXISTS projects(id INTEGER PRIMARY KEY,thread_id INTEGER NOT NULL,name TEXT NOT NULL, provider TEXT NOT NULL, external_thread TEXT NOT NULL,created INTEGER NOT NULL,x REAL NOT NULL DEFAULT 0,y REAL NOT NULL DEFAULT 0,zoom REAL NOT NULL DEFAULT 1);
         CREATE TABLE IF NOT EXISTS frames(project INTEGER REFERENCES projects(id),number INTEGER,x REAL,y REAL,width REAL,height REAL,PRIMARY KEY(project,number));
         CREATE TABLE IF NOT EXISTS comments(id INTEGER PRIMARY KEY,project INTEGER,frame INTEGER,x REAL,y REAL,body TEXT NOT NULL,FOREIGN KEY(project,frame) REFERENCES frames(project,number));")?;
-        let tx = db.unchecked_transaction()?;
         tx.execute_batch(
             "CREATE TABLE IF NOT EXISTS users(
             id INTEGER PRIMARY KEY, name TEXT NOT NULL CHECK(length(trim(name)) > 0)
@@ -130,7 +187,12 @@ impl Store {
             CREATE TRIGGER IF NOT EXISTS increment_comments AFTER INSERT ON comments
                 BEGIN UPDATE comment_counter SET last_id=MAX(last_id,new.id); END;",
         )?;
-        tx.commit()?;
+        tx.pragma_update(None, "user_version", VERSION)?;
+        tx.commit()
+    }
+
+    fn index(&self) -> Result<Library> {
+        let db = &self.connection;
         let last_comment = db.query_row("SELECT last_id FROM comment_counter", [], |row| {
             read_id(row, 0)
         })?;
@@ -154,9 +216,16 @@ impl Store {
             "light" => Appearance::Light,
             _ => Appearance::System,
         };
-        let mut statement=db.prepare("SELECT id,thread_id,name,provider,external_thread,created,x,y,zoom FROM projects ORDER BY id")?;
+        // The welcome screen needs neither time zone nor locale lookup.
+        let mut calendar = None;
+        let mut statement = db.prepare(
+            "SELECT id,thread_id,name,provider,external_thread,created,x,y,zoom
+             FROM projects ORDER BY id",
+        )?;
         let projects = statement
             .query_map([], |r| {
+                let (year, locale) =
+                    *calendar.get_or_insert_with(|| (Local::now().year(), locale()));
                 let created = r.get(5)?;
                 let provider = match r.get::<_, String>(3)?.as_str() {
                     "codex" => Provider::Codex,
@@ -164,83 +233,21 @@ impl Store {
                     _ => Provider::Local,
                 };
                 let id = ProjectId(read_id(r, 0)?);
-                let mut project = Project::new(id, ThreadId(read_id(r, 1)?));
-                let mut metadata = BTreeMap::new();
-                let mut frames = db.prepare_cached(
-                    "SELECT f.number,x,y,width,height,name,m.favorite,m.created,m.updated,COALESCE(m.iteration,0),m.content
-                     FROM frames f LEFT JOIN frame_metadata m ON f.project=m.project AND f.number=m.frame
-                     WHERE f.project=? ORDER BY f.number",
-                )?;
-                let mut rows = frames.query([sql_id(id.0)?])?;
-                while let Some(row) = rows.next()? {
-                    let b = Bounds::new(
-                        CanvasPoint {
-                            x: row.get(1)?,
-                            y: row.get(2)?,
-                        },
-                        row.get(3)?,
-                        row.get(4)?,
-                    )
-                    .map_err(|_| Error::InvalidQuery)?;
-                    let frame = project
-                        .execute(Command::Create { bounds: b, name: row.get::<_,Option<String>>(5)?.as_deref() })
-                        .map_err(|_| Error::InvalidQuery)?;
-                    metadata.insert(frame,Metadata {
-                        favorite: row.get::<_,Option<bool>>(6)?.unwrap_or_default(),
-                        created: row.get::<_,Option<i64>>(7)?.unwrap_or(created),
-                        updated: row.get::<_,Option<i64>>(8)?.unwrap_or(created),
-                        iteration: read_id(row,9)?,
-                        content: row.get::<_,Option<String>>(10)?.unwrap_or_default(),
-                    });
-                    if frame.number != read_id(row, 0)? {
-                        return Err(Error::InvalidQuery);
-                    }
-                }
-                let log = db.prepare_cached(
-                    "SELECT batch,frame,created,iteration,message FROM revisions WHERE project=? ORDER BY batch,frame"
-                )?.query_map([sql_id(id.0)?],|row| Ok(Log {
-                    commit:read_id(row,0)?,frame:FrameId{project:id,number:read_id(row,1)?},
-                    created:row.get(2)?,iteration:read_id(row,3)?,message:row.get(4)?,
-                }))?.collect::<Result<Vec<_>>>()?;
-                let mut notes = db.prepare_cached(
-                    "SELECT frame,x,y,body,author_id,c.id,width,height,COALESCE(i.created,?1),COALESCE(solved,0)
-                     FROM comments c LEFT JOIN comment_info i USING(id)
-                     WHERE project=?2 ORDER BY 9,c.id",
-                )?;
-                let comments = notes
-                    .query_map(params![created,sql_id(id.0)?], |row| {
-                        Ok(Comment {
-                            id:read_id(row,5)?,
-                            area:row.get::<_,Option<f64>>(6)?.zip(row.get(7)?),
-                            created:row.get(8)?,
-                            solved:row.get(9)?,
-                            frame: FrameId {
-                                project: id,
-                                number: read_id(row, 0)?,
-                            },
-                            point: CanvasPoint {
-                                x: row.get(1)?,
-                                y: row.get(2)?,
-                            },
-                            text: row.get(3)?,
-                            author: row
-                                .get::<_, Option<i64>>(4)?
-                                .map(|_| read_id(row, 4).map(UserId))
-                                .transpose()?,
-                        })
-                    })?
-                    .collect::<Result<Vec<_>>>()?;
                 Ok(Entry {
-                    log,
-                    metadata,
-                    project,
-                    comments,
+                    log: Vec::new(),
+                    metadata: BTreeMap::new(),
+                    comments: Vec::new(),
+                    project: Project::new(id, ThreadId(read_id(r, 1)?)),
                     details: Details {
                         name: r.get(2)?,
                         provider,
                         external_thread: r.get(4)?,
                         created,
-                        date: date(created),
+                        date: Local
+                            .timestamp_opt(created, 0)
+                            .single()
+                            .map(|t| day_label(t.date_naive(), year, locale))
+                            .unwrap_or_default(),
                     },
                     camera: Camera::new(
                         CanvasPoint {
@@ -258,6 +265,101 @@ impl Store {
             users,
             projects,
             appearance,
+        })
+    }
+
+    fn canvas(&self, id: ProjectId, thread: ThreadId, created: i64) -> Result<Canvas> {
+        let db = &self.connection;
+        let mut project = Project::new(id, thread);
+        let mut metadata = BTreeMap::new();
+        let mut frames = db.prepare_cached(
+            "SELECT f.number,x,y,width,height,name,m.favorite,m.created,m.updated,
+                    COALESCE(m.iteration,0),m.content
+             FROM frames f LEFT JOIN frame_metadata m ON f.project=m.project AND f.number=m.frame
+             WHERE f.project=? ORDER BY f.number",
+        )?;
+        let mut rows = frames.query([sql_id(id.0)?])?;
+        while let Some(row) = rows.next()? {
+            let b = Bounds::new(
+                CanvasPoint {
+                    x: row.get(1)?,
+                    y: row.get(2)?,
+                },
+                row.get(3)?,
+                row.get(4)?,
+            )
+            .map_err(|_| Error::InvalidQuery)?;
+            let frame = project
+                .execute(Command::Create {
+                    bounds: b,
+                    name: row.get::<_, Option<String>>(5)?.as_deref(),
+                })
+                .map_err(|_| Error::InvalidQuery)?;
+            metadata.insert(
+                frame,
+                Metadata {
+                    favorite: row.get::<_, Option<bool>>(6)?.unwrap_or_default(),
+                    created: row.get::<_, Option<i64>>(7)?.unwrap_or(created),
+                    updated: row.get::<_, Option<i64>>(8)?.unwrap_or(created),
+                    iteration: read_id(row, 9)?,
+                    content: row.get::<_, Option<String>>(10)?.unwrap_or_default(),
+                },
+            );
+            if frame.number != read_id(row, 0)? {
+                return Err(Error::InvalidQuery);
+            }
+        }
+        let mut revisions = db.prepare_cached(
+            "SELECT batch,frame,created,iteration,message FROM revisions
+             WHERE project=? ORDER BY batch,frame",
+        )?;
+        let log = revisions
+            .query_map([sql_id(id.0)?], |row| {
+                Ok(Log {
+                    commit: read_id(row, 0)?,
+                    frame: FrameId {
+                        project: id,
+                        number: read_id(row, 1)?,
+                    },
+                    created: row.get(2)?,
+                    iteration: read_id(row, 3)?,
+                    message: row.get(4)?,
+                })
+            })?
+            .collect::<Result<Vec<_>>>()?;
+        let mut notes = db.prepare_cached(
+            "SELECT frame,x,y,body,author_id,c.id,width,height,COALESCE(i.created,?1),COALESCE(solved,0)
+             FROM comments c LEFT JOIN comment_info i USING(id)
+             WHERE project=?2 ORDER BY 9,c.id",
+        )?;
+        let comments = notes
+            .query_map(params![created, sql_id(id.0)?], |row| {
+                Ok(Comment {
+                    id: read_id(row, 5)?,
+                    area: row.get::<_, Option<f64>>(6)?.zip(row.get(7)?),
+                    created: row.get(8)?,
+                    solved: row.get(9)?,
+                    frame: FrameId {
+                        project: id,
+                        number: read_id(row, 0)?,
+                    },
+                    point: CanvasPoint {
+                        x: row.get(1)?,
+                        y: row.get(2)?,
+                    },
+                    text: row.get(3)?,
+                    author: row
+                        .get::<_, Option<i64>>(4)?
+                        .map(|_| read_id(row, 4).map(UserId))
+                        .transpose()?,
+                })
+            })?
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Canvas {
+            project,
+            metadata,
+            comments,
+            log,
         })
     }
 
@@ -421,6 +523,35 @@ fn write_revision(tx: &rusqlite::Transaction<'_>, rev: Revision) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn staged_reopen_is_read_only_and_preserves_early_changes() -> Result<()> {
+        let store = Store::open(":memory:")?;
+        let mut library = store.load()?;
+        store.save(library.add(local_project("Archive".into()), ThreadId(3)))?;
+        store.connection.execute_batch(
+            "
+            INSERT INTO frames(project,number,x,y,width,height) VALUES(1,0,10,20,50,40);
+            INSERT INTO comments(id,project,frame,x,y,body) VALUES(9,1,0,6,9,'More padding');
+            PRAGMA query_only=ON;",
+        )?;
+        let mut home = Library::default();
+        let canvases = store.load_staged(|index| home = index)?;
+        let id = ProjectId(1);
+        assert_eq!(home.last_comment, 9);
+        let first = home.entry(id).ok_or(Error::InvalidQuery)?;
+        assert_eq!(first.details.name, "Archive");
+        assert!(first.comments.is_empty() && first.metadata.is_empty());
+        home.appearance = Appearance::Dark;
+        home.add(local_project("New".into()), ThreadId(0));
+        canvases.install(&mut home);
+        let first = home.entry(id).ok_or(Error::InvalidQuery)?;
+        assert_eq!(first.comments.first().map(|c| c.id), Some(9));
+        assert_eq!(first.metadata.len(), 1);
+        assert_eq!(home.appearance, Appearance::Dark);
+        assert!(home.entry(ProjectId(2)).is_some());
+        Ok(())
+    }
+
     #[test]
     fn month_is_localized_and_year_is_conditional() {
         let day = chrono::NaiveDate::from_ymd_opt(2025, 5, 19);

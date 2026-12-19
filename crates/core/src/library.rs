@@ -155,22 +155,37 @@ impl Library {
     }
 
     pub fn search(&self, query: &str, sort: Sort) -> Vec<&Entry> {
+        self.search_indices(query, sort)
+            .into_iter()
+            .map(|i| &self.projects[i])
+            .collect()
+    }
+
+    /// Indices stay valid while the desktop appends projects. Virtual rows can
+    /// borrow just the visible names and thread labels during layout.
+    pub fn search_indices(&self, query: &str, sort: Sort) -> Vec<usize> {
         let q = query.trim().to_lowercase();
         let mut rows: Vec<_> = self
             .projects
             .iter()
-            .filter(|e| {
+            .enumerate()
+            .filter(|(_, e)| {
                 q.is_empty()
                     || e.details.name.to_lowercase().contains(&q)
                     || e.details.external_thread.to_lowercase().contains(&q)
             })
+            .map(|(i, _)| i)
             .collect();
+        let order = |&i: &usize| {
+            let e = &self.projects[i];
+            (e.details.created, e.project.id())
+        };
         match sort {
-            Sort::Newest => {
-                rows.sort_by_key(|e| core::cmp::Reverse((e.details.created, e.project.id())))
+            Sort::Newest => rows.sort_unstable_by_key(|i| core::cmp::Reverse(order(i))),
+            Sort::Oldest => rows.sort_unstable_by_key(order),
+            Sort::Name => {
+                rows.sort_by_cached_key(|&i| self.projects[i].details.name.to_lowercase())
             }
-            Sort::Oldest => rows.sort_by_key(|e| (e.details.created, e.project.id())),
-            Sort::Name => rows.sort_by_cached_key(|e| e.details.name.to_lowercase()),
         }
         rows
     }

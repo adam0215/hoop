@@ -125,11 +125,17 @@ impl Bridge {
     }
     pub fn poll(&mut self) -> Option<Update> {
         if let Some(response) = self.threads.as_ref().and_then(|w| w.poll()) {
-            return Some(Box::new(move |s| s.thread_response(response)));
+            return Some(Box::new(move |s| {
+                s.thread_response(response);
+                true
+            }));
         }
         if let Ok((request, preview)) = self.ready.try_recv() {
             self.pending.get_mut().remove(&request.id);
-            return Some(Box::new(move |s| s.preview_ready(request, preview)));
+            return Some(Box::new(move |s| {
+                s.preview_ready(request, preview);
+                true
+            }));
         }
         let request = self.requests.try_recv().ok()?;
         Some(Box::new(move |s| {
@@ -141,6 +147,7 @@ impl Bridge {
                 )
             });
             reply.finish(|destination| s.show_destination(destination));
+            true
         }))
     }
 }

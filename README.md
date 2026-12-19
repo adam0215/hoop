@@ -68,3 +68,19 @@ A connected agent can start with `create_project` and use the returned project I
 - Click the artwork for point feedback or drag a region. Enter sends, Shift+Enter inserts a line break and Escape dismisses the draft.
 - Press C to toggle canvas comments and B to toggle Comments. Opening Activity replaces Comments and vice versa. Close the active panel to use the full canvas. Click a frame name in Comments or Activity to center it. Hover a pin or comment to resolve, reopen or delete. Deletion is immediate.
 - Open settings from the Projects screen or use Command+Comma on macOS. Back returns to the previous screen.
+
+## Measure desktop startup
+
+Build with `cargo build --locked --release -p hoop`. Run
+`HOOP_STARTUP_TRACE=1 target/release/hoop` and quit normally to print
+Rune's launch milestones in milliseconds from entry to `main`. On macOS,
+use `frame.first.on_display` when Metal supplies it. The CPU path records
+`frame.first.cpu`. Check `window.shown` as well. These timings exclude the
+OS work before `main`. Use Instruments' App Launch template on the signed
+Mac app to include process creation and dynamic linking.
+
+Compare fresh processes with the same window size and database. Record the
+first run separately from the median of repeated launches. Use a disposable
+`HOOP_DB` for first-run measurements. Normal launches restore the project
+list first, then load canvas data from the same SQLite snapshot. Scene and
+snapshot arguments load the full state before applying scripted actions.
