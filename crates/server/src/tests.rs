@@ -1,0 +1,171 @@
+use super::*;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use hoop_core::library::Provider;
+use std::{cell::RefCell, io::Write, net::TcpStream};
+
+fn details(name: String) -> Details {
+    Details {
+        name,
+        created: 123,
+        date: String::new(),
+        external_thread: String::new(),
+        provider: Provider::Local,
+    }
+}
+
+#[test]
+fn review_from_creation_to_resolution() -> Result<(), String> {
+    let state = RefCell::new(Library::default());
+    let saved = RefCell::new(Vec::new());
+    let apply = |r: Request| {
+        r.apply(
+            &mut state.borrow_mut(),
+            |change| saved.borrow_mut().push(change),
+            details,
+        );
+    };
+    let renderer = Renderer::default();
+    let invoke =
+        |name: &str, args: Value| call(json!({"name":name,"arguments":args}), &apply, &renderer);
+
+    invoke("register_user", json!({"name":"Ari Lee"}))?;
+    let created = invoke("create_project", json!({"name":"Paper"}))?;
+    assert_eq!(created["structuredContent"]["project"], 1);
+    let source = r#"return '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="90"><rect width="100" height="90" fill="red"/></svg>'"#;
+    let commit = invoke(
+        "commit_frames",
+        json!({
+            "project":1,"message":"First", "edits":[
+                {"x":-30,"y":0,"width":100,"height":90,"content":source},
+                {"x":130,"y":0,"width":100,"height":90}
+            ]
+        }),
+    )?;
+    assert_eq!(commit["structuredContent"]["revisions"][1]["iteration"], 1);
+    assert!(
+        invoke(
+            "commit_frames",
+            json!({
+                "project":1, "message":"Rejected", "edits":[
+                    {"frame":0,"name":"Do not persist"},{"frame":1,"content":"return bogus()"}
+                ]
+            })
+        )
+        .is_err()
+    );
+    assert_eq!(state.borrow().projects[0].log.len(), 2);
+    let update = invoke(
+        "commit_frames",
+        json!({
+            "project":1, "message":"Second", "edits":[
+                {"frame":0,"name":"Cover"},{"frame":0,"content":source}
+            ]
+        }),
+    )?;
+    assert_eq!(update["structuredContent"]["revisions"][0]["iteration"], 2);
+    invoke("move_frame", json!({"project":1,"frame":0,"x":100,"y":500}))?;
+    invoke(
+        "set_favorite",
+        json!({"project":1,"frame":0,"favorite":true}),
+    )?;
+    assert!(
+        invoke(
+            "add_comment",
+            json!({"project":1,"frame":0,"x":150,"y":12,"text":"Bad"})
+        )
+        .is_err()
+    );
+    let c = invoke(
+        "add_comment",
+        json!({"project":1,"frame":0,"x":20,"y":20,"text":"Heading"}),
+    )?;
+    let cid = &c["structuredContent"]["comment"];
+    invoke(
+        "add_comment",
+        json!({"project":1,"frame":1,"x":10,"y":20,"text":"Other"}),
+    )?;
+    invoke(
+        "add_comment",
+        json!({"project":1,"frame":0,"x":50,"y":40,"width":40,"height":30,"text":"Spacing"}),
+    )?;
+    let result = invoke("get_annotated_frame", json!({"project":1,"frame":0}))?;
+    let meta = &result["structuredContent"];
+    assert_eq!(meta["iteration"], 2);
+    assert_eq!(meta["x"], 100.);
+    assert_eq!(meta["favorite"], true);
+    let comments = meta["comments"].as_array().ok_or("Missing comments")?;
+    assert_eq!(comments.len(), 2);
+    assert_eq!(&comments[0]["comment"], cid);
+    assert_eq!(comments[0]["author"], "Ari Lee");
+    assert_eq!(comments[1]["number"], 2);
+    assert_eq!(comments[1]["width"], 40.);
+    let png = STANDARD
+        .decode(result["content"][1]["data"].as_str().ok_or("No image")?)
+        .map_err(|e| e.to_string())?;
+    let mut decoder = png::Decoder::new(io::Cursor::new(png))
+        .read_info()
+        .map_err(|e| e.to_string())?;
+    let mut rgba = vec![0; 100 * 90 * 4];
+    decoder.next_frame(&mut rgba).map_err(|e| e.to_string())?;
+    let pixel = |x: usize, y: usize| {
+        let i = (100 * y + x) * 4;
+        &rgba[i..i + 4]
+    };
+    assert_eq!(pixel(5, 5), [255, 0, 0, 255]);
+    assert_eq!(pixel(20, 12), [18, 41, 194, 255]);
+    assert_eq!(pixel(70, 41), [18, 41, 194, 255]);
+    invoke("solve_comment", json!({"comment":cid,"solved":true}))?;
+    let solved = invoke("list_comments", json!({"project":1,"solved":true}))?;
+    assert_eq!(
+        solved["structuredContent"]["comments"][0]["text"],
+        "Heading"
+    );
+    invoke("delete_comment", json!({"comment":cid}))?;
+    assert!(matches!(
+        saved.borrow().last(),
+        Some(Change::DeleteComment(_))
+    ));
+    assert_eq!(state.borrow().projects[0].comments.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn real_streamable_http_handshake_and_guards() -> io::Result<()> {
+    let server = Server::http("127.0.0.1:0").map_err(io::Error::other)?;
+    let address = server
+        .server_addr()
+        .to_ip()
+        .ok_or(io::Error::other("no TCP listener"))?;
+    let exchange = |extra: &str, body: Value| -> io::Result<String> {
+        let mut socket = TcpStream::connect(address)?;
+        socket.set_read_timeout(Some(Duration::from_secs(3)))?;
+        write!(
+            socket,
+            "POST /mcp HTTP/1.1\r\nHost: {ADDRESS}\r\nConnection: close\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\n\r\n{body}",
+            body.to_string().len()
+        )?;
+        let req = server
+            .recv_timeout(Duration::from_secs(3))?
+            .ok_or(io::Error::other("no request"))?;
+        http(req, Some("Bearer test"), &drop, &Renderer::default())?;
+        let mut out = String::new();
+        socket.read_to_string(&mut out)?;
+        Ok(out)
+    };
+    let init = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}});
+    assert!(exchange("Origin: https://example.org\r\n", init.clone())?.contains("403"));
+    assert!(exchange("", init.clone())?.contains("401"));
+    let auth = "Authorization: Bearer test\r\n";
+    let ok = exchange(auth, init)?;
+    assert!(ok.contains("application/json") && ok.contains("2025-06-18"));
+    assert!(
+        exchange(
+            auth,
+            json!({"jsonrpc":"2.0","method":"notifications/initialized"})
+        )?
+        .contains("202")
+    );
+    let tools = exchange(auth, json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}))?;
+    assert!(tools.contains("get_annotated_frame"));
+    Ok(())
+}
