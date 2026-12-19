@@ -125,13 +125,17 @@ impl Desktop {
         Some(deadline)
     }
 
-    pub fn tick_gestures(&mut self, now: f64) -> bool {
+    pub fn expire_guides(&mut self, now: f64) -> bool {
         let expired = self.gestures.hint_until.is_some_and(|end| now >= end);
         if expired {
             self.gestures.hint_until = None;
         }
+        expired
+    }
+
+    pub fn tick_gestures(&mut self, now: f64) -> bool {
         let (Route::Canvas(id), Some(flight)) = (self.route, self.gestures.flight.as_mut()) else {
-            return expired;
+            return false;
         };
         let (camera, done) = flight.at(now);
         // Keep the live transform relative to the geometry last culled.
@@ -141,7 +145,7 @@ impl Desktop {
             && done
         {
             self.host.save(change);
-            self.gestures.interrupt();
+            self.gestures.flight = None;
         }
         true
     }
@@ -269,6 +273,7 @@ impl Interaction for Desktop {
     }
 
     fn toggle_info(&mut self, id: FrameId) {
+        self.gestures.hint_until = None;
         self.gestures.info = (self.gestures.info != Some(id)).then_some(id);
     }
 

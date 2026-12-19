@@ -7,6 +7,7 @@ use hoop_design::gestures::Measurement;
 pub(super) struct Span {
     pub start: f64,
     pub end: f64,
+    pub length: f64,
     low: f64,
     high: f64,
 }
@@ -22,6 +23,7 @@ impl Span {
         Self {
             start,
             end: start + length,
+            length,
             low,
             high: low + thickness,
         }
@@ -69,6 +71,10 @@ impl Span {
 pub(super) struct Pair(Span, Span);
 
 impl Pair {
+    pub fn present(self, mut others: impl Iterator<Item = Span> + Clone) -> bool {
+        others.clone().any(|a| a == self.0) && others.any(|b| b == self.1)
+    }
+
     /// Extend a pair at either end or distribute the moving frame between two.
     pub fn candidates(
         moving: Span,
@@ -77,7 +83,7 @@ impl Pair {
     ) {
         let before = moving.neighbor(others.clone(), true);
         let after = moving.neighbor(others.clone(), false);
-        let length = moving.end - moving.start;
+        let length = moving.length;
         if let (Some(a), Some(b)) = (before, after) {
             let room = b.start - a.end - length;
             if room > 0. {

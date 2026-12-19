@@ -8,7 +8,7 @@ mod spacing;
 use hoop_design::gestures::AxisGuides;
 use spacing::{Pair, Span};
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct Lock {
     origin: f64,
     edge: Option<f64>,
@@ -52,9 +52,18 @@ fn snap(
         }
         best = Some(candidate);
     };
+    // When the gap is smaller than RELEASE the pointer can cross the
+    // neighbor before the lock expires. Keep the original pair in that case.
+    if let Some(lock) = last
+        && let Some(pair) = lock.pair
+        && distance(lock.origin) <= RELEASE
+        && pair.present(others.clone())
+    {
+        offer(Lock { edge: None, ..lock });
+    }
     for other in others.clone() {
         for edge in [other.start, other.end] {
-            for offset in [0., moving.end - moving.start] {
+            for offset in [0., moving.length] {
                 offer(Lock {
                     origin: edge - offset,
                     edge: Some(edge),
@@ -200,57 +209,4 @@ impl Flight {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use hoop_core::{InvalidGeometry, ProjectId};
-
-    #[test]
-    fn drag_latches_both_edges_and_releases_independently() -> Result<(), InvalidGeometry> {
-        let id = FrameId {
-            project: ProjectId(1),
-            number: 0,
-        };
-        let moving = Frame {
-            id,
-            bounds: Bounds::new(CanvasPoint { x: 0., y: 0. }, 80., 60.)?,
-        };
-        let fixed = Frame {
-            id: FrameId { number: 1, ..id },
-            bounds: Bounds::new(CanvasPoint { x: 200., y: 200. }, 100., 100.)?,
-        };
-        let frames = [moving, fixed];
-        let mut placement = Placement::new(id, moving.bounds);
-        assert_eq!(
-            placement.drag(&frames, 2., 4., 4.),
-            CanvasPoint { x: 2., y: 2. }
-        );
-        assert_eq!(
-            placement.drag(&frames, 2., 245., 395.),
-            CanvasPoint { x: 120., y: 200. }
-        );
-        assert_eq!(
-            placement.drag(&frames, 2., 250., 413.),
-            CanvasPoint { x: 120., y: 206.5 }
-        );
-        assert_eq!(
-            placement.drag(&frames, 2., 253., 420.),
-            CanvasPoint { x: 126.5, y: 210. }
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn flight_centers_target_with_header_clearance() -> Result<(), InvalidGeometry> {
-        let bounds = Bounds::new(CanvasPoint { x: 900., y: -250. }, 400., 200.)?;
-        let mut flight = Flight::new(Camera::default(), bounds, (896., 700.));
-        assert_eq!(flight.at(5.), (Camera::default(), false));
-        let (camera, done) = flight.at(5.4);
-        assert!(done);
-        assert_eq!(camera.scale(), 2.);
-        assert_eq!(
-            camera.to_screen(CanvasPoint { x: 1100., y: -150. }),
-            ScreenPoint { x: 448., y: 374. }
-        );
-        Ok(())
-    }
-}
+mod tests;

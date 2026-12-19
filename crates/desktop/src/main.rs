@@ -260,8 +260,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     spec.setup = Some(Desktop::start);
     spec.poll = Some(|s, now, tx| {
         let changed = s.poll();
+        let expired = s.expire_guides(now);
         if s.tick_gestures(now) {
             tx.animated();
+            true
+        } else if expired {
+            tx.instant();
             true
         } else {
             changed
@@ -289,6 +293,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .on_key_capture(|s, e, tx| {
             if let Some(arrow) = arrow_key(e) {
                 if let Some(due) = s.nudge(arrow, e.mods.shift, tx.clock()) {
+                    tx.instant();
                     tx.wake_at(due);
                     return true;
                 }
