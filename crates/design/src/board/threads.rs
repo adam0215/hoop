@@ -23,7 +23,7 @@ impl Chrome {
         let generation = view.generation;
         let mut group = row().center_y().gap(4.).child(
             el().key("threads")
-                .label("Codex threads")
+                .label("Link or change thread")
                 .help(view.title.to_owned())
                 .role("button")
                 .focusable(true)
@@ -38,13 +38,13 @@ impl Chrome {
                     }
                 })
                 .on_press(|s: &mut S| s.act(Action::Threads))
-                .child(Symbol::ChatGpt.draw(17., if view.linked { self.fg } else { self.muted })),
+                .child(Symbol::Link.draw(18., if view.linked { self.fg } else { self.muted })),
         );
         if let Some(action) = view.action {
             let mut button = row()
                 .key(format!("ask-agent-{}-{generation}", id.0))
                 .label(action.to_owned())
-                .help(format!("Ask Codex to review changes in {}", view.title))
+                .help(format!("{action} changes in {}", view.title))
                 .role("button")
                 .focusable(true)
                 .cursor(Cursor::Pointer)
@@ -52,14 +52,21 @@ impl Chrome {
                 .px(10.)
                 .center()
                 .radius(corners::CONTROL)
-                .fill(self.fg)
+                .hover_fill(self.hover)
                 .on_press(move |s: &mut S| s.act(Action::Ask(id, generation)));
             if compact {
-                button = button.child(Symbol::Send.draw(16., self.bg));
+                button = button.child(Symbol::Send.draw(16., self.fg));
             } else {
-                button = button.child(label(action, typeface::TOOLBAR, self.bg));
+                button = button.child(label(action, typeface::TOOLBAR, self.fg));
             }
-            group = group.child(button);
+            group = group
+                .child(
+                    el().key("review-divider")
+                        .size(1., 16.)
+                        .fill(self.line)
+                        .a11y_hidden(),
+                )
+                .child(button);
         } else if view.linked && !compact && !view.status.is_empty() {
             group = group
                 .child(label(view.status, typeface::TOOLBAR, self.muted).max_w(116.))
@@ -88,12 +95,25 @@ impl Chrome {
             .radius(corners::FLOATING)
             .border(1., self.line)
             .fill(self.panel);
-        let text = if view.linked {
-            view.title
-        } else {
-            "Link a Codex thread"
-        };
-        menu = menu.child(label(text, typeface::BODY, self.fg).mt(8.).px(12.));
+        menu = menu.child(
+            row()
+                .w_full()
+                .px(12.)
+                .mt(8.)
+                .center_y()
+                .gap(10.)
+                .child(
+                    label(view.title, typeface::BODY, self.fg)
+                        .key("thread-heading")
+                        .min_w(0.)
+                        .grow(1.),
+                )
+                .child(
+                    Symbol::ChatGpt
+                        .draw(17., self.openai)
+                        .key("thread-provider"),
+                ),
+        );
         if !view.status.is_empty() {
             menu = menu.child(
                 rune::text(view.status.to_owned())

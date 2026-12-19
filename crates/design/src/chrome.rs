@@ -65,7 +65,7 @@ pub struct Chrome {
     pub(crate) hover: Color,
     pub(crate) panel: Color,
     claude: Color,
-    openai: Color,
+    pub(crate) openai: Color,
 }
 
 pub(crate) fn label(value: &str, style: TextStyle, color: Color) -> El {

@@ -90,7 +90,7 @@ impl Desktop {
                 && cache.is_some_and(|t| t.available)
                 && !pending
                 && delivery.is_none())
-            .then_some("Ask Codex"),
+            .then_some("Ask Codex to review"),
             menu: c.menu.as_deref(),
         })
     }

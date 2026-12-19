@@ -75,6 +75,12 @@ fn feedback_requires_a_live_exact_link_and_one_explicit_click() {
     assert!(matches!(host.0.borrow().last(), Some(Request::Recent(2))));
     rt.update(|s, _| s.thread_response(Response::Recent(2, Ok(vec![thread("a", None)]))));
     rt.frame(0.016);
+    let heading = rt.find("thread-heading");
+    let provider = rt.find("thread-provider");
+    assert!(
+        matches!((heading,provider), (Some((x,y)),Some((px,py))) if px>x && (py-y).abs()<=1.),
+        "header {heading:?}, logo {provider:?}"
+    );
     rt.click("choose-0");
     rt.frame(0.016);
     assert!(matches!(host.0.borrow().last(),Some(Request::Watch(Some(key))) if key=="a"));
@@ -86,10 +92,15 @@ fn feedback_requires_a_live_exact_link_and_one_explicit_click() {
         rt.update(|s, _| s.thread_response(Response::Read("a".into(), response)));
         rt.frame(0.016);
         assert!(rt.find("ask-agent-1-3").is_none());
+        assert!(rt.find("review-divider").is_none());
     }
     rt.update(|s, _| s.thread_response(Response::Read("a".into(), Ok(thread("a", None)))));
     rt.frame(0.016);
-    assert!(rt.find("ask-agent-1-3").is_some());
+    let divider = rt.find("review-divider");
+    assert!(
+        matches!((rt.find("threads"),divider,rt.find("ask-agent-1-3")),
+        (Some((link,_)), Some((line,y)), Some((ask,ay))) if link<line && line<ask && (y-ay).abs()<=1.)
+    );
     rt.click("ask-agent-1-3");
     rt.frame(0.016);
     assert!(rt.find("ask-agent-1-3").is_none());
