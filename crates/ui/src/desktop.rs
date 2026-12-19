@@ -332,9 +332,11 @@ impl Controls for Desktop {
             Action::Sort(sort) => self.sort = sort,
             Action::ToggleSort => self.menu = !menu,
             Action::Register | Action::CloseMenu => self.close_threads(),
-            Action::Threads | Action::Choose(_) | Action::Unlink | Action::Ask(..) => {
-                self.thread_action(action)
-            }
+            Action::Threads
+            | Action::MoreThreads
+            | Action::Choose(_)
+            | Action::Unlink
+            | Action::Ask(..) => self.thread_action(action),
             Action::Lookup(id) => self.lookup(id),
             Action::ClearSearch => self.search = TextEdit::new(""),
             Action::New => {

@@ -21,6 +21,7 @@ pub enum Action {
     Comments,
     CloseMenu,
     Threads,
+    MoreThreads,
     Lookup(ProjectId),
     Choose(usize),
     Unlink,
@@ -158,7 +159,10 @@ impl Chrome {
         active: bool,
         action: Action,
     ) -> El {
-        let (style, radius) = if matches!(action, Action::Sort(_)) {
+        let (style, radius) = if matches!(
+            action,
+            Action::Sort(_) | Action::MoreThreads | Action::Unlink
+        ) {
             (typeface::MENU, corners::MENU_ITEM)
         } else {
             (typeface::CONTROL, corners::CONTROL)
