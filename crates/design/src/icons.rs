@@ -30,7 +30,7 @@ impl Symbol {
         }
         match self {
             Self::Settings => asset!("cog"),
-            Self::Back => asset!("arrow-left"),
+            Self::Back => asset!("chevron-left"),
             Self::Open => asset!("chevron-right"),
             Self::Sort => asset!("chevron-down"),
             Self::Search => asset!("search"),

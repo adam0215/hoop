@@ -307,6 +307,8 @@ mod tests {
         let saved = camera(&rt);
         click(&mut rt, "back");
         click(&mut rt, "project-1");
+        assert!(rt.find("back").is_some_and(|(x, _)| x < 80.));
+        assert!(rt.find("comments").is_some_and(|(x, _)| x > 820.));
         click(&mut rt, "comments");
         assert!(rt.find("comments-panel").is_some());
         click(&mut rt, "close-comments");

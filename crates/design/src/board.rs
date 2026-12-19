@@ -4,7 +4,7 @@ use crate::{
     icons::Symbol,
 };
 use hoop_canvas::{Camera, ScreenPoint};
-use rune::{Cursor, Live, Phase, Pixels, PixelsWrap, ScrollSpec, col, el, row};
+use rune::{Cursor, Live, Phase, ScrollSpec, col, el, row};
 
 pub enum Gesture {
     Start,
@@ -21,25 +21,6 @@ pub const PAD: f32 = 256.;
 pub struct Motion {
     offset: Live<[f32; 2]>,
     scale: Live<f32>,
-    dots: [Pixels; 2],
-}
-
-fn dot(color: u8) -> Pixels {
-    // One transparent cell, repeated by the renderer. The edges are empty.
-    let mut rgba = vec![0; 48 * 48 * 4];
-    for y in 22..26 {
-        for x in 22..26 {
-            let i = (48 * y + x) * 4;
-            let r = (x as f32 - 23.5).hypot(y as f32 - 23.5);
-            rgba[i..i + 4].copy_from_slice(&[
-                color,
-                color,
-                color,
-                ((2.1 - r).clamp(0., 1.) * 39.) as u8,
-            ]);
-        }
-    }
-    Pixels::from_rgba(48, 48, rgba)
 }
 
 impl Default for Motion {
@@ -47,7 +28,6 @@ impl Default for Motion {
         Self {
             offset: Live::new([0.; 2]),
             scale: Live::new(1.),
-            dots: [dot(40), dot(245)],
         }
     }
 }
@@ -81,7 +61,6 @@ impl Motion {
 pub struct Board<'a> {
     pub name: &'a str,
     pub size: (f32, f32),
-    pub camera: Camera,
     pub motion: &'a Motion,
     pub sidebar: bool,
 }
@@ -94,21 +73,6 @@ impl Chrome {
         comments: impl Iterator<Item = (u64, &'a str)>,
     ) -> Page {
         let (w, h) = b.size;
-        let camera = b.camera.pan(PAD.into(), PAD.into());
-        let mut step = 24. * camera.scale().clamp(0.0625, 16.);
-        while step < 16. {
-            step *= 2.;
-        }
-        while step > 32. {
-            step *= 0.5;
-        }
-        let phase = |coord: f64| (-coord * camera.scale()).rem_euclid(step) as f32;
-        let grid = [
-            phase(camera.origin().x),
-            phase(camera.origin().y),
-            step as f32,
-            step as f32,
-        ];
         let stage = el()
             .absolute(-PAD, -PAD)
             .size(w + 2. * PAD, h + 2. * PAD)
@@ -116,11 +80,6 @@ impl Chrome {
             .origin(0., 0.)
             .live_scale(&b.motion.scale)
             .live_offset(&b.motion.offset)
-            .pixels_wrap(
-                &b.motion.dots[usize::from(self.dark)],
-                grid,
-                PixelsWrap::Repeat,
-            )
             .child(surface.0.fill(rune::Color::TRANSPARENT));
         let mut root = el().w_full().h_full().fill(self.bg).clip_soft(0.);
         let field = el()
@@ -241,11 +200,8 @@ impl Chrome {
             right -= 54.;
         }
         let width = (right - 16.).min(324.);
-        let dock = row()
-            .absolute(16., 16.)
-            .w((right - 16.).max(44.))
-            .justify_end();
         let bar = row()
+            .absolute(16., 16.)
             .h(44.)
             .center_y()
             .gap(4.)
@@ -254,17 +210,13 @@ impl Chrome {
             .border(1., self.line)
             .px(4.)
             .child(self.button::<S>("back", "Back to projects", Symbol::Back, Action::Back));
-        if width > 100. {
-            root = root.child(
-                dock.child(
-                    bar.max_w(width)
-                        .child(label(b.name, 16., self.fg).shrink().min_w(0.))
-                        .child(el().w(8.)),
-                ),
-            );
+        let bar = if width > 100. {
+            bar.max_w(width)
+                .child(label(b.name, 16., self.fg).shrink().min_w(0.))
+                .child(el().w(8.))
         } else {
-            root = root.child(dock.child(bar));
-        }
-        Page(root)
+            bar
+        };
+        Page(root.child(bar))
     }
 }

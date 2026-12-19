@@ -96,7 +96,6 @@ impl Desktop {
                         Board {
                             name: &entry.details.name,
                             size,
-                            camera: self.base,
                             motion: &self.motion,
                             sidebar: self.comments,
                         },
