@@ -162,3 +162,166 @@ impl Chrome {
         )
     }
 }
+
+pub struct Pin<'a> {
+    pub id: u64,
+    pub author: Option<(UserId, &'a str, &'a str)>,
+    pub text: &'a str,
+    pub solved: bool,
+    pub stage: ScreenRect,
+    pub expanded: Option<Expanded>,
+}
+
+pub struct Expanded {
+    pub when: String,
+    pub screen: ScreenRect,
+    pub size: (f32, f32),
+    pub scale: f32,
+}
+
+fn reveal(node: El) -> El {
+    let motion = Spring::new(0.13, 0.);
+    node.transition(Transition::scale(0.78).combined(Transition::opacity()))
+        .transition_motion(motion, motion)
+}
+
+impl Chrome {
+    pub fn pin<'a, S: SidebarControls + Compose>(
+        &self,
+        surface: Surface<'a>,
+        pin: Pin<'_>,
+    ) -> Surface<'a> {
+        let id = pin.id;
+        let (name, initials, (fill, ink)) = match pin.author {
+            Some((user, name, initials)) => (name, initials, accents::avatar(user, self.dark)),
+            None => ("Unknown author", "?", (self.panel, self.fg)),
+        };
+        let mut world = surface.0;
+        let r = pin.stage;
+        let radius = corners::AVATAR;
+        let mut badge = el()
+            .absolute(r.origin.x as f32 - radius, r.origin.y as f32 - radius)
+            .size(2. * radius, 2. * radius)
+            .center()
+            .key(format!("pin-{id}"))
+            .label(format!("{name}: {}", pin.text))
+            .cursor(Cursor::Default)
+            .hit()
+            .on_hover_change(move |s: &mut S, inside, _| s.hover_pin(id, inside));
+        if let Some(open) = pin.expanded {
+            if r.width > 0. {
+                world = world.child(selection(r, ink));
+            }
+            badge = badge.child(reveal(
+                el().size(2. * radius, 2. * radius)
+                    .key(format!("pin-avatar-{id}"))
+                    .radius(radius)
+                    .fill(fill)
+                    .border(1., ink)
+                    .center()
+                    .child(label(initials, ty::TOOLBAR, ink)),
+            ));
+            let scale = open.scale;
+            let width = ((open.size.0 - 2. * EDGE) / scale).clamp(112., 286.);
+            let inner = width - 2. * INSET;
+            let (_, body) = rune::text::measure(pin.text, &[], ty::BODY, Some(inner));
+            let header = 2. * INSET + 36.;
+            let h = (header + body.ceil())
+                .min((open.size.1 - 100.) / scale)
+                .max(header + ty::BODY.line_height);
+            let mut anchor = open.screen;
+            anchor.width = 0.;
+            anchor.height = 0.;
+            let (x, y) = place(
+                anchor,
+                open.size,
+                (width * scale, h * scale),
+                (radius - 4.) * scale,
+            );
+            let dx = radius + (x - anchor.origin.x as f32) / scale;
+            let dy = radius + (y - anchor.origin.y as f32) / scale;
+            let details = col()
+                .min_w(0.)
+                .grow(1.)
+                .child(label(name, ty::TOOLBAR, self.fg))
+                .child(label(&open.when, ty::METADATA, self.muted));
+            let card = col()
+                .key(format!("pin-card-{id}"))
+                .absolute(dx, dy)
+                .size(width, h)
+                .padding(INSET)
+                .radius(corners::PANEL)
+                .fill(self.panel)
+                .border(1., self.line)
+                .hit()
+                .child(
+                    row()
+                        .center_y()
+                        .h(32.)
+                        .child(details)
+                        .child(self.review_actions::<S>(id, pin.solved, true)),
+                )
+                .child(
+                    col()
+                        .mt(4.)
+                        .w_full()
+                        .h(h - header)
+                        .scroll(ScrollSpec::default())
+                        .child(
+                            text(pin.text.to_owned())
+                                .font(ty::BODY)
+                                .color(self.fg)
+                                .w_full()
+                                .wrap(),
+                        ),
+                );
+            badge = badge.child(reveal(card));
+        } else {
+            badge = badge
+                .opacity(if pin.solved { 0.52 } else { 1. })
+                .child(reveal(
+                    el().key(format!("pin-bubble-{id}"))
+                        .size(32., 32.)
+                        .center()
+                        .child(Symbol::Bubble.draw(32., ink))
+                        .child(
+                            el().absolute(2., 2.)
+                                .size(28., 28.)
+                                .child(Symbol::Bubble.draw(28., fill)),
+                        ),
+                ));
+        }
+        Surface(world.child(badge), surface.1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hoop_canvas::ScreenPoint;
+    #[test]
+    fn fits_left_or_below_then_clamps_to_the_available_canvas() {
+        let place_at = |x, y, w| {
+            place(
+                ScreenRect {
+                    origin: ScreenPoint { x, y },
+                    width: 40.,
+                    height: 20.,
+                },
+                (w, 500.),
+                (262., 64.),
+                10.,
+            )
+        };
+        assert_eq!(place_at(500., 430., 580.), (228., 426.));
+        assert_eq!(place_at(120., 130., 420.), (120., 160.));
+        assert_eq!(place_at(120., 450., 420.), (120., 376.));
+    }
+    #[test]
+    fn cursor_is_native_and_has_distinct_enabled_and_disabled_states() {
+        for dark in [true, false] {
+            assert!(matches!(cursor(dark, true), Cursor::Image(_)));
+            assert_ne!(cursor(dark, true), cursor(dark, false));
+        }
+    }
+}

@@ -1,5 +1,6 @@
 //! Draft geometry is frozen in frame-local units; camera changes only affect projection.
 use super::{Desktop, Route};
+use alloc::format;
 use hoop_core::{
     Bounds, Camera, CanvasPoint, FrameId, ScreenPoint, ScreenRect,
     library::{Entry, LOCAL_USER},
@@ -8,7 +9,7 @@ use hoop_design::{
     Surface,
     board::PAD,
     chrome::{Chrome, Page, TextEdit},
-    feedback::{Compose, Pin},
+    feedback::{Compose, Expanded, Pin},
 };
 
 #[derive(Clone, Copy)]
@@ -69,6 +70,7 @@ pub(super) struct Feedback {
     pub(super) hidden: bool,
     draft: Option<Anchor>,
     editing: bool,
+    hovered: Option<u64>,
     text: TextEdit,
 }
 
@@ -78,12 +80,79 @@ impl Default for Feedback {
             hidden: false,
             draft: None,
             editing: false,
+            hovered: None,
             text: TextEdit::new(""),
         }
     }
 }
 
 impl Desktop {
+    pub(super) fn pins<'a>(
+        &self,
+        mut surface: Surface<'a>,
+        chrome: Chrome,
+        entry: &Entry,
+        size: (f32, f32),
+    ) -> Surface<'a> {
+        if self.feedback.hidden {
+            return surface;
+        }
+        let padded = self.base.pan(PAD.into(), PAD.into());
+        let mut active = None;
+        for c in &entry.comments {
+            let anchor = Anchor {
+                frame: c.frame,
+                point: c.point,
+                area: c.area,
+            };
+            let Some(stage) = anchor.project(entry, padded) else {
+                continue;
+            };
+            let x = stage.origin.x as f32;
+            let y = stage.origin.y as f32;
+            if x < -16. || x > size.0 + 2. * PAD + 16. || y < -16. || y > size.1 + 2. * PAD + 16. {
+                continue;
+            }
+            let author = c.author.and_then(|id| {
+                self.library
+                    .users
+                    .get(&id)
+                    .map(|u| (id, u.name.as_str(), u.initials.as_str()))
+            });
+            let mut pin = Pin {
+                id: c.id,
+                author,
+                text: &c.text,
+                solved: c.solved,
+                stage,
+                expanded: None,
+            };
+            if self.feedback.hovered == Some(c.id)
+                && let Some(screen) = anchor.project(entry, entry.camera)
+            {
+                let when = format!(
+                    "{} · {}{}",
+                    self.host.date(c.created),
+                    self.host.time(c.created),
+                    if c.solved { " · Solved" } else { "" }
+                );
+                pin.expanded = Some(Expanded {
+                    when,
+                    screen,
+                    size,
+                    scale: (entry.camera.scale() / self.base.scale()) as f32,
+                });
+                active = Some(pin);
+            } else {
+                surface = chrome.pin::<Self>(surface, pin);
+            }
+        }
+        if let Some(pin) = active {
+            surface = chrome.pin::<Self>(surface, pin);
+        }
+        surface
+    }
+
     pub(super) fn composing(&self) -> bool {
         self.feedback.editing
     }
@@ -137,6 +206,13 @@ impl Desktop {
 }
 
 impl Compose for Desktop {
+    fn hover_pin(&mut self, id: u64, inside: bool) {
+        if inside {
+            self.feedback.hovered = Some(id);
+        } else if self.feedback.hovered == Some(id) {
+            self.feedback.hovered = None;
+        }
+    }
     fn draft(&mut self) -> &mut TextEdit {
         &mut self.feedback.text
     }
