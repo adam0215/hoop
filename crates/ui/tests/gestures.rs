@@ -140,3 +140,67 @@ fn hand_over_preview_and_pointer_centered_native_zoom() -> Result<(), &'static s
     assert_eq!(camera(&rt)?.to_canvas(pointer), target);
     Ok(())
 }
+
+#[test]
+fn feedback_moves_between_board_and_panel_without_changing_shortcuts_while_typing()
+-> Result<(), &'static str> {
+    use rune::{Key, KeyEvent};
+    let host = Recorder::default();
+    let mut rt = canvas(&host)?;
+    rt.update(|s, _| {
+        assert!(s.shortcut("b", true));
+    });
+    rt.frame(0.016);
+    for (start, x, y) in [(200., 200., 180.), (150., 240., 240.)] {
+        rt.pointer_down(start, 180.);
+        rt.frame(0.016);
+        rt.pointer_move(x, y);
+        rt.frame(0.016);
+        rt.pointer_up(x, y);
+        rt.frame(0.016);
+        assert!(rt.find("comment-input").is_some());
+        rt.update(|s, _| assert!(!s.shortcut("c", true)));
+        rt.key(KeyEvent {
+            key: Key::Text("Consider more contrast".into()),
+            mods: Default::default(),
+        });
+        rt.frame(0.016);
+        rt.key(KeyEvent {
+            key: Key::Enter,
+            mods: Default::default(),
+        });
+        rt.frame(0.016);
+    }
+    let comments = &rt
+        .state
+        .library
+        .entry(ProjectId(1))
+        .ok_or("missing")?
+        .comments;
+    assert_eq!(comments.len(), 2);
+    assert_eq!(comments[0].area, None);
+    assert_eq!(comments[1].area, Some((90., 60.)));
+    assert_eq!(comments[1].point, CanvasPoint { x: 50., y: 40. });
+    assert!(rt.find("comment-2").is_some() && rt.find("pin-2").is_some());
+    rt.update(|s, _| assert!(s.shortcut("c", true)));
+    rt.frame(0.016);
+    assert!(rt.find("comment-2").is_some() && rt.find("pin-2").is_none());
+    rt.update(|s, _| {
+        s.agent_update(|library, host| {
+            if let Some(change) = library.solve(2, true) {
+                host.save(change);
+            }
+            None
+        })
+    });
+    rt.frame(0.016);
+    assert!(
+        rt.state
+            .library
+            .entry(ProjectId(1))
+            .ok_or("missing")?
+            .comments[1]
+            .solved
+    );
+    Ok(())
+}

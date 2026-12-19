@@ -31,6 +31,15 @@ pub fn avatar(id: UserId, dark: bool) -> (Color, Color) {
     (Color::srgb(fill), Color::srgb(ink))
 }
 
+/// Kanel and Lingon use the stronger half of the palette on a canvas.
+pub(crate) fn alignment(dark: bool) -> Color {
+    Color::srgb(if dark { LIGHT[6].0 } else { DARK[6].0 })
+}
+
+pub(crate) fn favorite(dark: bool) -> Color {
+    Color::srgb(if dark { LIGHT[5].0 } else { DARK[5].0 })
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -41,13 +50,4 @@ mod tests {
             assert!((a.max(b) + 0.05) / (a.min(b) + 0.05) >= 4.5);
         }
     }
-}
-
-/// Kanel and Lingon use the stronger half of the palette on a canvas.
-pub(crate) fn alignment(dark: bool) -> Color {
-    Color::srgb(if dark { LIGHT[6].0 } else { DARK[6].0 })
-}
-
-pub(crate) fn favorite(dark: bool) -> Color {
-    Color::srgb(if dark { LIGHT[5].0 } else { DARK[5].0 })
 }
