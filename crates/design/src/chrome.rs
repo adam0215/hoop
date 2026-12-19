@@ -77,13 +77,9 @@ impl Chrome {
     pub fn new(dark: bool) -> Self {
         let color = |d, l| Color::srgb(if dark { d } else { l });
         let muted = color(0xaaa49c, 0x726b62);
-        // Keep the orange hue while matching the date in linear light.
-        let orange = Color::srgb(0xd97757);
-        let neutral = color(0xfaf7f1, 0x211c18);
-        let mix =
-            (muted.luminance() - orange.luminance()) / (neutral.luminance() - orange.luminance());
         Self {
-            claude: orange.mix(neutral, mix),
+            // The solid mark reads brighter than the thin date glyphs at equal luminance.
+            claude: color(0xb87e6b, 0x845341),
             bg: color(0x151412, 0xfaf8f4),
             fg: color(0xfaf7f1, 0x211e1a),
             muted,
@@ -417,10 +413,11 @@ mod tests {
     use super::Chrome;
 
     #[test]
-    fn claude_mark_matches_date_luminance_in_both_themes() {
+    fn claude_mark_is_dimmer_than_the_date_in_both_themes() {
         for dark in [true, false] {
             let chrome = Chrome::new(dark);
-            assert!((chrome.claude.luminance() - chrome.muted.luminance()).abs() < 1e-5);
+            let ratio = chrome.claude.luminance() / chrome.muted.luminance();
+            assert!((0.6..0.9).contains(&ratio));
         }
     }
 }
