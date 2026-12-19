@@ -36,10 +36,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
 
 [[package]]
+name = "ascii"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d92bec98840b8f03a5ff5413de5293bfcd8bf96467cf5452609f939ec6f5de16"
+
+[[package]]
 name = "autocfg"
 version = "1.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
+
+[[package]]
+name = "base64"
+version = "0.22.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 
 [[package]]
 name = "base64"
@@ -131,6 +143,12 @@ dependencies = [
  "pure-rust-locales",
  "windows-link",
 ]
+
+[[package]]
+name = "chunked_transfer"
+version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6e4de3bc4ea267985becf712dc6d9eed8b04c953b3fcfb339ebc87acd9804901"
 
 [[package]]
 name = "cobs"
@@ -429,6 +447,8 @@ version = "0.1.0"
 dependencies = [
  "hoop-core",
  "hoop-design",
+ "hoop-runtime",
+ "hoop-server",
  "hoop-storage",
  "hoop-ui",
  "rune",
@@ -485,6 +505,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "hoop-server"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "hoop-core",
+ "hoop-mcp",
+ "hoop-runtime",
+ "png",
+ "serde_json",
+ "tiny_http",
+]
+
+[[package]]
 name = "hoop-storage"
 version = "0.1.0"
 dependencies = [
@@ -503,6 +536,12 @@ dependencies = [
  "hoop-mcp",
  "rune",
 ]
+
+[[package]]
+name = "httpdate"
+version = "1.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "62d75c6c4b2ce8385bdbe2bd2355b3df6a50f75d42b18d460d05c6e094c025b3"
 
 [[package]]
 name = "iana-time-zone"
@@ -1075,7 +1114,7 @@ version = "0.163.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "927029a13ce9ed8bebccf2ad667592a1077592e7b0f7cf08c784387ca86b6d77"
 dependencies = [
- "base64",
+ "base64 0.23.1",
  "compact_str",
  "hmac-sha1-compact",
  "indexmap",
@@ -2371,6 +2410,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "tiny_http"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "389915df6413a2e74fb181895f933386023c71110878cd0825588928e64cdc82"
+dependencies = [
+ "ascii",
+ "chunked_transfer",
+ "httpdate",
+ "log",
+]
+
+[[package]]
 name = "tinystr"
 version = "0.8.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2435,7 +2486,7 @@ version = "0.51.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "df9fda038c83cfdaa2e872e0ca3256df6e5c31961285e316e642520c66d72074"
 dependencies = [
- "base64",
+ "base64 0.23.1",
  "data-url",
  "filtra_types",
  "fontdb",

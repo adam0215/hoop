@@ -12,11 +12,19 @@ use std::{
     thread,
 };
 
+mod bridge;
 struct Local {
+    bridge:Option<bridge::Bridge>,
     updates: Option<Sender<Change>>,
     writer: Option<thread::JoinHandle<()>>,
 }
 impl Host for Local {
+    fn start(&mut self,wake:rune::Waker){self.bridge=Some(bridge::Bridge::start(wake,self.updates.is_some()));}
+    fn poll(&mut self)->Option<hoop_ui::desktop::Update>{self.bridge.as_mut()?.poll()}
+    fn request(&self,entry:&hoop_core::library::Entry,id:hoop_core::FrameId){if let Some(b)=&self.bridge{b.request(entry,id);}}
+    fn now(&self)->i64{chrono_now()}
+    fn date(&self,unix:i64)->String{date(unix)}
+    fn time(&self,unix:i64)->String{hoop_storage::time(unix)}
     fn save(&mut self, change: Change) {
         if let Some(tx) = &self.updates
             && tx.send(change).is_err()
@@ -85,6 +93,7 @@ fn open(path: PathBuf) -> Result<Desktop, Box<dyn std::error::Error>> {
     Ok(Desktop::new(
         library,
         Box::new(Local {
+            bridge:None,
             updates: Some(tx),
             writer: Some(writer),
         }),
@@ -166,6 +175,7 @@ fn demo() -> Desktop {
     Desktop::new(
         library,
         Box::new(Local {
+            bridge:None,
             updates: None,
             writer: None,
         }),
@@ -187,6 +197,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let mut spec =
         AppSpec::without_init("Hoop", (1080., 800.), |s: &Desktop, cx| s.view(cx).into());
+    spec.setup=Some(Desktop::start);
+    spec.poll=Some(|s,now,tx|{
+        let changed=s.poll();
+        if s.tick_gestures(now){tx.animated();true}else{changed}
+    });
     spec.fonts = &[hoop_design::SERIF];
     spec.families = ("Geist Serif", "ui-monospace");
     spec.scenes = &[

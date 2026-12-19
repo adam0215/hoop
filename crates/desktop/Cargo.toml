@@ -13,3 +13,5 @@ hoop-core = { path = "../core" }
 hoop-ui = { path = "../ui" }
 hoop-design = { path = "../design" }
 hoop-storage = { path = "../storage" }
+hoop-runtime = { path = "../runtime" }
+hoop-server = { path = "../server" }
