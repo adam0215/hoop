@@ -14,6 +14,14 @@ use hoop_design::{
 };
 use placement::{Flight, Placement};
 
+#[derive(Clone, Copy)]
+pub enum Arrow {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
 #[derive(Default)]
 pub(super) struct Gestures {
     pub space: bool,
@@ -21,12 +29,14 @@ pub(super) struct Gestures {
     placement: Option<Placement>,
     info: Option<FrameId>,
     flight: Option<Flight>,
+    hint_until: Option<f64>,
 }
 
 impl Gestures {
     pub fn interrupt(&mut self) -> bool {
         self.flight = None;
-        self.placement.take().is_some()
+        let hinted = self.hint_until.take().is_some();
+        self.placement.take().is_some() || hinted
     }
 
     pub fn reconcile(&mut self, library: &Library) {
@@ -84,9 +94,44 @@ impl Desktop {
         }
     }
 
+    /// Arrow steps are measured in canvas units. Never quantize or snap a key press.
+    /// The caller schedules a single wake at the returned deadline.
+    pub fn nudge(&mut self, arrow: Arrow, shift: bool, now: f64) -> Option<f64> {
+        let Route::Canvas(project) = self.route else {
+            return None;
+        };
+        if self.drafting()
+            || self.connections.menu.is_some()
+            || self.gestures.space
+            || self.gestures.placement.is_some()
+        {
+            return None;
+        }
+        let entry = self.library.entry(project)?;
+        let id = entry.project.selected()?;
+        let mut point = entry.project.frame(id)?.bounds.geometry().0;
+        let step = if shift { 8. } else { 1. };
+        match arrow {
+            Arrow::Left => point.x -= step,
+            Arrow::Right => point.x += step,
+            Arrow::Up => point.y -= step,
+            Arrow::Down => point.y += step,
+        }
+        let change = self.library.move_frame(id, point)?;
+        self.host.save(change);
+        self.gestures.info = None;
+        let deadline = now + 0.55;
+        self.gestures.hint_until = Some(deadline);
+        Some(deadline)
+    }
+
     pub fn tick_gestures(&mut self, now: f64) -> bool {
+        let expired = self.gestures.hint_until.is_some_and(|end| now >= end);
+        if expired {
+            self.gestures.hint_until = None;
+        }
         let (Route::Canvas(id), Some(flight)) = (self.route, self.gestures.flight.as_mut()) else {
-            return false;
+            return expired;
         };
         let (camera, done) = flight.at(now);
         // Keep the live transform relative to the geometry last culled.

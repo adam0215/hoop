@@ -39,7 +39,7 @@ struct Cached {
 pub(super) struct Connections {
     cache: BTreeMap<String, Cached>,
     generation: u64,
-    menu: Option<Vec<Choice>>,
+    pub(super) menu: Option<Vec<Choice>>,
     expanded: bool,
     notice: String,
     pending: BTreeMap<ProjectId, String>,

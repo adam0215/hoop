@@ -169,6 +169,7 @@ fn feedback_moves_between_board_and_panel_without_changing_shortcuts_while_typin
         rt.pointer_up(x, y);
         rt.frame(0.016);
         assert!(rt.find("comment-input").is_some());
+        rt.update(|s, _| assert!(s.nudge(hoop_ui::desktop::Arrow::Right, true, 0.).is_none()));
         rt.update(|s, _| assert!(!s.shortcut("c", true)));
         rt.key(KeyEvent {
             key: Key::Text("Consider more contrast".into()),
@@ -384,5 +385,40 @@ fn agent_opens_empty_projects_without_losing_camera_panels_or_drafts() -> Result
         assert_eq!(s.name().text, "Unfinished title");
     });
     assert_eq!(rt.state.route(), Route::New);
+    Ok(())
+}
+
+#[test]
+fn keyboard_steps_are_exact_at_any_zoom_and_saved_without_committing() -> Result<(), &'static str> {
+    use hoop_ui::desktop::Arrow;
+    let host = Recorder::default();
+    let mut rt = canvas(&host)?;
+    let id = FrameId {
+        project: ProjectId(1),
+        number: 0,
+    };
+    rt.update(|s, _| assert_eq!(s.nudge(Arrow::Left, false, 0.), None));
+    rt.pointer_down(125., 116.);
+    rt.frame(0.016);
+    rt.update(|s, _| assert_eq!(s.nudge(Arrow::Up, true, 0.), None));
+    rt.pointer_up(125., 116.);
+    rt.frame(0.016);
+    rt.update(|s,_|{
+        s.agent_update(|lib,_| {lib.move_camera(id.project, Camera::new(CanvasPoint{x:0.,y:0.},2.).unwrap_or_default());});
+        for (dir,shift,x,y) in [
+            (Arrow::Right,false,101.,140.),(Arrow::Down,true,101.,148.),
+            (Arrow::Left,true,93.,148.),(Arrow::Up,false,93.,147.),
+        ] {
+            assert!(s.nudge(dir,shift,0.).is_some());
+            assert!(matches!(host.0.borrow().last(),Some(Change::Move(frame,p)) if *frame==id && p.x==x && p.y==y));
+        }
+    });
+    let entry = rt.state.library.entry(id.project).ok_or("missing")?;
+    assert_eq!(entry.meta(id).ok_or("metadata")?.iteration, 1);
+    assert_eq!(
+        entry.project.frame(id).ok_or("frame")?.bounds.geometry().0,
+        CanvasPoint { x: 93., y: 147. }
+    );
+    assert_eq!(host.0.borrow().len(), 4);
     Ok(())
 }
