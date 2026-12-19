@@ -481,7 +481,7 @@ impl Chrome {
         let bar = if width > 100. {
             bar.max_w(width)
                 .child(label(b.name, typeface::BODY, self.fg).shrink().min_w(0.))
-                .child(self.button::<S>("settings", "Settings", Symbol::Settings, Action::Settings))
+                .child(el().w(8.))
         } else {
             bar
         };

@@ -389,7 +389,9 @@ mod tests {
         let mut rt = runtime();
         click(&mut rt, "project-1");
         click(&mut rt, "comments");
-        click(&mut rt, "settings");
+        assert!(rt.find("settings").is_none());
+        rt.update(|s, _| s.act(Action::Settings));
+        rt.frame(0.016);
         click(&mut rt, "dark");
         click(&mut rt, "back");
         assert_eq!(rt.state.route(), Route::Canvas(ProjectId(1)));

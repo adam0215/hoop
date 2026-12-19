@@ -50,4 +50,4 @@ Open a project, then ask the connected agent to create variants with `commit_fra
 - Drag a title to move its frame. Orange guides show when edges snap. Click the heart to favorite and the info button to inspect the frame.
 - Click the artwork for point feedback or drag a region. Enter sends, Shift+Enter inserts a line break and Escape dismisses the draft.
 - Press C to toggle canvas comments and B to toggle the review panel. Click a frame name in Comments or Activity to center it. Hover a pin or comment to resolve, reopen or delete. Deletion is immediate.
-- Click the settings gear or use Command+Comma on macOS. Back returns to the previous screen.
+- Open settings from the Projects screen or use Command+Comma on macOS. Back returns to the previous screen.
