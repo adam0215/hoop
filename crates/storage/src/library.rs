@@ -29,16 +29,22 @@ pub fn date(created: i64) -> String {
     let Some(value) = Local.timestamp_opt(created, 0).single() else {
         return String::new();
     };
-    let fmt = if value.year() == Local::now().year() {
-        "%-d %b"
-    } else {
-        "%-d %b %Y"
-    };
-    value
-        .format_localized(fmt, locale())
-        .to_string()
-        .to_uppercase()
+    day_label(value.date_naive(), Local::now().year(), locale())
 }
+
+fn day_label(day: chrono::NaiveDate, year: i32, locale: Locale) -> String {
+    let month = day.format_localized("%b", locale).to_string();
+    let mut label = format!(
+        "{} {}",
+        day.day(),
+        month.trim_end_matches('.').to_uppercase()
+    );
+    if day.year() != year {
+        label.push_str(&format!(" {}", day.year()));
+    }
+    label
+}
+
 pub fn local_project(name: String) -> Details {
     let created = Local::now().timestamp();
     Details {
@@ -147,10 +153,38 @@ impl Store {
 
     pub fn save(&self, change: Change) -> Result<()> {
         let db = &self.connection;
-        let count=match change {
-            Change::Appearance(a)=>db.execute("UPDATE preferences SET appearance=?",[match a {Appearance::Dark=>"dark",Appearance::Light=>"light",Appearance::System=>"system"}])?,
-            Change::Create(id,thread,d)=>db.execute("INSERT INTO projects(id,thread_id,name,provider,external_thread,created) VALUES(?,?,?,?,?,?)", params![sql_id(id.0)?,sql_id(thread.0)?,d.name,match d.provider {Provider::Codex=>"codex",Provider::Claude=>"claude",Provider::Local=>"local"},d.external_thread,d.created])?,
-            Change::Camera(id,c)=>db.execute("UPDATE projects SET x=?,y=?,zoom=? WHERE id=?",params![c.origin().x,c.origin().y,c.scale(),sql_id(id.0)?])?,
+        let count = match change {
+            Change::Appearance(a) => {
+                let mode = match a {
+                    Appearance::Dark => "dark",
+                    Appearance::Light => "light",
+                    Appearance::System => "system",
+                };
+                db.execute("UPDATE preferences SET appearance=?", [mode])?
+            }
+            Change::Create(id, thread, d) => {
+                let provider = match d.provider {
+                    Provider::Codex => "codex",
+                    Provider::Claude => "claude",
+                    Provider::Local => "local",
+                };
+                db.execute(
+                    "INSERT INTO projects(id,thread_id,name,provider,external_thread,created)
+                     VALUES(?,?,?,?,?,?)",
+                    params![
+                        sql_id(id.0)?,
+                        sql_id(thread.0)?,
+                        d.name,
+                        provider,
+                        d.external_thread,
+                        d.created
+                    ],
+                )?
+            }
+            Change::Camera(id, c) => db.execute(
+                "UPDATE projects SET x=?,y=?,zoom=? WHERE id=?",
+                params![c.origin().x, c.origin().y, c.scale(), sql_id(id.0)?],
+            )?,
         };
         if count != 1 {
             return Err(Error::QueryReturnedNoRows);
@@ -185,6 +219,43 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn month_is_localized_and_year_is_conditional() {
+        let day = chrono::NaiveDate::from_ymd_opt(2025, 5, 19);
+        assert_eq!(
+            day.map(|d| day_label(d, 2025, Locale::sv_SE)),
+            Some("19 MAJ".into())
+        );
+        assert_eq!(
+            day.map(|d| day_label(d, 2026, Locale::en_US)),
+            Some("19 MAY 2025".into())
+        );
+    }
+
+    #[test]
+    fn comments_and_hidden_thread_keys_load_together() -> Result<()> {
+        let store = Store::open(":memory:")?;
+        let mut library = store.load()?;
+        let mut details = local_project("Archive".into());
+        details.external_thread = "Thread-Key".into();
+        details.provider = Provider::Claude;
+        store.save(library.add(details, ThreadId(3)))?;
+        store.connection.execute_batch(
+            "INSERT INTO frames VALUES(1,0,10,20,50,40);
+            INSERT INTO comments VALUES(1,1,0,6,9,'More padding');",
+        )?;
+        let saved = store.load()?;
+        let found = saved.search("THREAD-key", hoop_core::library::Sort::Name);
+        assert_eq!(
+            found
+                .first()
+                .and_then(|e| e.comments.first())
+                .map(|c| c.text.as_str()),
+            Some("More padding")
+        );
+        Ok(())
+    }
+
     #[test]
     fn reopen_keeps_distinct_cameras_and_theme() -> Result<()> {
         let file = std::env::temp_dir().join(format!(
