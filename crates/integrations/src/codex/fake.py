@@ -4,6 +4,8 @@ import json
 
 mode = sys.argv[1]
 row = {"id":"a", "name":"Design review", "status":{"type":"idle"}, "updatedAt":100}
+if mode == "read-only":
+    row["canAcceptDirectInput"] = False
 if mode == "busy":
     row["status"]["type"] = "active"
 if mode == "other":

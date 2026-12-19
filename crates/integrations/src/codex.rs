@@ -49,7 +49,10 @@ fn metadata(row: &Value, expected: Option<&str>, authenticated: bool) -> Result<
         match row["status"]["type"].as_str() {
             Some("active") => Status::Busy,
             Some("idle" | "notLoaded")
-                if row["ephemeral"] != true && row["parentThreadId"].is_null() =>
+                if row["ephemeral"] != true
+                    && row["parentThreadId"].is_null()
+                    && row["attachedToThreadId"].is_null()
+                    && row["canAcceptDirectInput"] != false =>
             {
                 Status::Ready
             }
