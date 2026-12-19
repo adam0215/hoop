@@ -83,6 +83,14 @@ impl Store {
                 "ALTER TABLE comments ADD COLUMN author_id INTEGER REFERENCES users(id);",
             )?;
         }
+        let has_name: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('frames') WHERE name='name')",
+            [],
+            |r| r.get(0),
+        )?;
+        if !has_name {
+            tx.execute_batch("ALTER TABLE frames ADD COLUMN name TEXT;")?;
+        }
         tx.commit()?;
         let users = db
             .prepare("SELECT id,name FROM users")?
@@ -116,7 +124,7 @@ impl Store {
                 let id = ProjectId(read_id(r, 0)?);
                 let mut project = Project::new(id, ThreadId(read_id(r, 1)?));
                 let mut frames = db.prepare_cached(
-                    "SELECT number,x,y,width,height FROM frames WHERE project=? ORDER BY number",
+                    "SELECT number,x,y,width,height,name FROM frames WHERE project=? ORDER BY number",
                 )?;
                 let mut rows = frames.query([sql_id(id.0)?])?;
                 while let Some(row) = rows.next()? {
@@ -130,7 +138,7 @@ impl Store {
                     )
                     .map_err(|_| Error::InvalidQuery)?;
                     let frame = project
-                        .execute(Command::Create(b))
+                        .execute(Command::Create { bounds: b, name: row.get::<_,Option<String>>(5)?.as_deref() })
                         .map_err(|_| Error::InvalidQuery)?;
                     if frame.number != read_id(row, 0)? {
                         return Err(Error::InvalidQuery);
@@ -193,6 +201,11 @@ impl Store {
                 "INSERT INTO users(id,name) VALUES(?,?)",
                 params![sql_id(LOCAL_USER.0)?, name],
             )?,
+            Change::FrameCreated(frame, name) => {
+                let (point, width, height) = frame.bounds.geometry();
+                db.execute("INSERT INTO frames(project,number,x,y,width,height,name) VALUES(?,?,?,?,?,?,?)",
+                    params![sql_id(frame.id.project.0)?, sql_id(frame.id.number)?,point.x,point.y,width,height,name])?
+            }
             Change::Appearance(a) => {
                 let mode = match a {
                     Appearance::Dark => "dark",
@@ -280,7 +293,7 @@ mod tests {
         store.save(library.add(local_project("Legacy".into()), ThreadId(1)))?;
         store.save(library.register(" Alma Lind ").ok_or(Error::InvalidQuery)?)?;
         store.connection.execute_batch(
-            "INSERT INTO frames VALUES(1,0,0,0,32,32);
+            "INSERT INTO frames(project,number,x,y,width,height) VALUES(1,0,0,0,32,32);
             INSERT INTO comments VALUES(2,1,0,6,9,'New',1);",
         )?;
         let saved = store.load()?;
@@ -298,6 +311,34 @@ mod tests {
     }
 
     #[test]
+    fn named_and_legacy_frames_keep_their_labels_when_reloaded() -> Result<()> {
+        let store = Store::open(":memory:")?;
+        store.connection.execute_batch("CREATE TABLE frames(project INTEGER,number INTEGER,x REAL,y REAL,width REAL,height REAL,PRIMARY KEY(project,number));
+            INSERT INTO frames VALUES(1,0,0,0,320,480);")?;
+        let mut library = store.load()?;
+        store.save(library.add(local_project("Covers".into()), ThreadId(2)))?;
+        let id = FrameId {
+            project: ProjectId(1),
+            number: 1,
+        };
+        let bounds = Bounds::new(CanvasPoint { x: 400., y: 0. }, 320., 480.)
+            .map_err(|_| Error::InvalidQuery)?;
+        store.save(Change::FrameCreated(
+            hoop_core::Frame { id, bounds },
+            "Full-bleed cover".into(),
+        ))?;
+        let saved = store.load()?;
+        let project = &saved.entry(id.project).ok_or(Error::InvalidQuery)?.project;
+        assert_eq!(
+            project.frame_name(FrameId { number: 0, ..id }),
+            Some("Variant 1")
+        );
+        assert_eq!(project.frame_name(id), Some("Full-bleed cover"));
+        assert_eq!(project.frame(id).map(|f| f.bounds), Some(bounds));
+        Ok(())
+    }
+
+    #[test]
     fn comments_and_hidden_thread_keys_load_together() -> Result<()> {
         let store = Store::open(":memory:")?;
         let mut library = store.load()?;
@@ -306,7 +347,7 @@ mod tests {
         details.provider = Provider::Claude;
         store.save(library.add(details, ThreadId(3)))?;
         store.connection.execute_batch(
-            "INSERT INTO frames VALUES(1,0,10,20,50,40);
+            "INSERT INTO frames(project,number,x,y,width,height) VALUES(1,0,10,20,50,40);
             INSERT INTO comments(id,project,frame,x,y,body) VALUES(1,1,0,6,9,'More padding');",
         )?;
         let saved = store.load()?;

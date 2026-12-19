@@ -169,6 +169,8 @@ impl Surface<'_> {
             None => frame.padding(tokens.inset).child(
                 rune::text(tile.label)
                     .font(tokens.caption)
+                    .w_full()
+                    .truncate()
                     .color(tokens.caption_color),
             ),
         };

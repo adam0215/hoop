@@ -3,8 +3,10 @@
 use hoop_core::{Bounds, CanvasPoint, Command, Error, FrameId, Project};
 
 #[derive(Clone, Copy, Debug)]
-pub enum Tool {
+pub enum Tool<'a> {
     CreateFrame {
+        /// Prefer a short description of the design direction.
+        name: Option<&'a str>,
         x: f64,
         y: f64,
         width: f64,
@@ -20,18 +22,38 @@ pub enum Tool {
     },
 }
 
-pub fn dispatch(project: &mut Project, tool: Tool) -> Result<FrameId, Error> {
+/// Run against an in-memory project, for previews and tests.
+pub fn dispatch(project: &mut Project, tool: Tool<'_>) -> Result<FrameId, Error> {
+    dispatch_with_save(project, tool, |_| {})
+}
+
+/// Hosts pass the same change sink used by the desktop writer.
+pub fn dispatch_with_save(
+    project: &mut Project,
+    tool: Tool<'_>,
+    mut save: impl FnMut(Change),
+) -> Result<FrameId, Error> {
     let command = match tool {
         Tool::CreateFrame {
+            name,
             x,
             y,
             width,
             height,
-        } => Command::Create(Bounds::new(CanvasPoint { x, y }, width, height)?),
+        } => Command::Create {
+            bounds: Bounds::new(CanvasPoint { x, y }, width, height)?,
+            name,
+        },
         Tool::MoveFrame { id, x, y } => Command::Move(id, CanvasPoint { x, y }),
         Tool::SelectFrame { id } => Command::Select(id),
     };
-    project.execute(command)
+    let id = project.execute(command)?;
+    if matches!(command, Command::Create { .. }) {
+        let frame = *project.frame(id).ok_or(Error::UnknownFrame)?;
+        let name = project.frame_name(id).ok_or(Error::UnknownFrame)?;
+        save(Change::FrameCreated(frame, name.into()));
+    }
+    Ok(id)
 }
 
 pub use hoop_core::library::{Appearance, Change, Details, Library, Sort};

@@ -121,18 +121,26 @@ fn demo() -> Desktop {
         );
     }
     if let Some(entry) = library.projects.first_mut() {
-        for (x, id, name, body) in [
-            (80., LOCAL_USER, "Alma Lind", "Love this direction."),
+        for (x, id, name, variant, body) in [
+            (
+                80.,
+                LOCAL_USER,
+                "Alma Lind",
+                Some("Editorial grid"),
+                "Love this direction.",
+            ),
             (
                 400.,
                 hoop_core::library::UserId(5),
                 "Adam",
+                Some("Full-bleed cover"),
                 "Try a little more space above the title.",
             ),
             (
                 720.,
                 LOCAL_USER,
                 "Alma Lind",
+                None,
                 "Can we bring the smaller type from the first version into this one?",
             ),
         ] {
@@ -141,7 +149,10 @@ fn demo() -> Desktop {
             }
             let point = CanvasPoint { x, y: 140. };
             if let Ok(b) = Bounds::new(point, 280., 400.)
-                && let Ok(frame) = entry.project.execute(Command::Create(b))
+                && let Ok(frame) = entry.project.execute(Command::Create {
+                    bounds: b,
+                    name: variant,
+                })
             {
                 entry.comments.push(Comment {
                     author: Some(id),

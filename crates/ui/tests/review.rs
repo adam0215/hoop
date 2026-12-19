@@ -9,6 +9,7 @@ fn headless_review_shares_selection_and_moves_with_tools() -> Result<(), Error> 
     for dark in [false, true] {
         let mut project = Project::new(ProjectId(7), ThreadId(8));
         let create = |x| Tool::CreateFrame {
+            name: None,
             x,
             y: 10.,
             width: 100.,
@@ -19,6 +20,7 @@ fn headless_review_shares_selection_and_moves_with_tools() -> Result<(), Error> 
         for i in 1..9999 {
             dispatch(&mut project, create(320. + i as f64 * 120.))?;
         }
+        assert_eq!(project.frame_name(second), Some("Variant 2"));
         let camera = Camera::new(CanvasPoint { x: 0., y: 0. }, 1.)?;
         let mut review = Review::new(project, camera, dark);
         let preview = Preview::from_rgba(2, 2, vec![255; 16]).ok_or(Error::InvalidGeometry)?;
@@ -82,4 +84,33 @@ fn first_run_uses_the_same_profile_rules_for_ui_and_mcp() {
             Some("A".into())
         );
     }
+}
+
+#[test]
+fn agent_creation_keeps_names_and_numbers_in_sync() -> Result<(), Error> {
+    use hoop_core::library::Change;
+    let mut project = Project::new(ProjectId(9), ThreadId(3));
+    for (name, expected) in [
+        (Some("  Editorial grid  "), "Editorial grid"),
+        (Some("  "), "Variant 2"),
+        (None, "Variant 3"),
+    ] {
+        let mut saved = None;
+        let id = hoop_mcp::dispatch_with_save(
+            &mut project,
+            Tool::CreateFrame {
+                name,
+                x: 0.,
+                y: 0.,
+                width: 100.,
+                height: 120.,
+            },
+            |change| saved = Some(change),
+        )?;
+        assert_eq!(project.frame_name(id), Some(expected));
+        assert!(
+            matches!(saved, Some(Change::FrameCreated(frame, label)) if frame.id==id && label==expected)
+        );
+    }
+    Ok(())
 }

@@ -73,7 +73,7 @@ const PANEL_PAD: f32 = 18.;
 const BUBBLE_X: f32 = 14.;
 
 pub struct CommentRow<'a> {
-    pub frame: u64,
+    pub frame_name: &'a str,
     pub body: &'a str,
     pub author: Option<(hoop_domain::UserId, &'a str, &'a str)>,
 }
@@ -91,11 +91,11 @@ impl Chrome {
             .center()
             .label(name.to_owned())
             .child(label(initials, typeface::TOOLBAR, ink));
-        let header = row().gap(10.).center_y().child(avatar).child(label(
-            &format!("Frame {}", comment.frame + 1),
-            typeface::CAPTION,
-            self.muted,
-        ));
+        let header = row().w_full().gap(10.).center_y().child(avatar).child(
+            label(comment.frame_name, typeface::CAPTION, self.muted)
+                .min_w(0.)
+                .grow(1.),
+        );
         let limit = (width - 2. * BUBBLE_X).max(1.);
         let (natural, height) = rune::text::measure(comment.body, &[], typeface::BODY, Some(limit));
         let wrapped = height > typeface::BODY.line_height + 0.5;

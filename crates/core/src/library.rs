@@ -63,6 +63,7 @@ pub struct Library {
 #[derive(Debug)]
 pub enum Change {
     Register(String),
+    FrameCreated(crate::Frame, String),
     Appearance(Appearance),
     Camera(ProjectId, Camera),
     Create(ProjectId, ThreadId, Details),

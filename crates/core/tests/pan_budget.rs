@@ -13,7 +13,10 @@ fn pan_budget() -> Result<(), Error> {
                 x: f64::from(n % 100) * 400.,
                 y: f64::from(n / 100) * 800.,
             };
-            project.execute(Command::Create(Bounds::new(origin, 380., 760.)?))?;
+            project.execute(Command::Create {
+                bounds: Bounds::new(origin, 380., 760.)?,
+                name: None,
+            })?;
         }
         let pan = |step: i32| -> Result<usize, Error> {
             let camera = Camera::new(

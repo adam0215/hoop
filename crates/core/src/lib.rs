@@ -1,15 +1,18 @@
 //! One mutation boundary for an open project. Creation order is paint order.
 #![no_std]
 extern crate alloc;
-use alloc::vec::Vec;
+use alloc::{format, string::String, vec::Vec};
 pub use hoop_canvas::{
     Bounds, Camera, CanvasPoint, InvalidGeometry, ScreenPoint, ScreenRect, Viewport,
 };
 pub use hoop_domain::{Frame, FrameId, ProjectId, ThreadId};
 
 #[derive(Debug, Clone, Copy)]
-pub enum Command {
-    Create(Bounds),
+pub enum Command<'a> {
+    Create {
+        bounds: Bounds,
+        name: Option<&'a str>,
+    },
     Move(FrameId, CanvasPoint),
     Select(FrameId),
 }
@@ -29,6 +32,8 @@ pub struct Project {
     id: ProjectId,
     thread: ThreadId,
     frames: Vec<Frame>,
+    // Keep labels outside the densely scanned geometry buffer.
+    labels: Vec<String>,
     selected: Option<FrameId>,
 }
 
@@ -39,6 +44,7 @@ impl Project {
             id,
             thread,
             frames: Vec::new(),
+            labels: Vec::new(),
             selected: None,
         }
     }
@@ -59,14 +65,26 @@ impl Project {
             .filter(|f| f.id == id)
     }
 
-    pub fn execute(&mut self, command: Command) -> Result<FrameId, Error> {
+    pub fn frame_name(&self, id: FrameId) -> Option<&str> {
+        self.frame(id)?;
+        self.labels
+            .get(usize::try_from(id.number).ok()?)
+            .map(String::as_str)
+    }
+
+    pub fn execute(&mut self, command: Command<'_>) -> Result<FrameId, Error> {
         match command {
-            Command::Create(bounds) => {
+            Command::Create { bounds, name } => {
                 // Slots are append-only. Never recycle an ID when adding deletion.
                 let id = FrameId {
                     project: self.id,
                     number: self.frames.len() as u64,
                 };
+                let label = match name.map(str::trim).filter(|s| !s.is_empty()) {
+                    Some(name) => String::from(name),
+                    None => format!("Variant {}", id.number + 1),
+                };
+                self.labels.push(label);
                 self.frames.push(Frame { id, bounds });
                 Ok(id)
             }
@@ -100,7 +118,10 @@ mod tests {
     fn move_is_atomic_and_hits_follow_paint_order() -> Result<(), Error> {
         let mut project = Project::new(ProjectId(1), ThreadId(3));
         let p = CanvasPoint { x: 1., y: 2. };
-        let create = Command::Create(Bounds::new(p, 30., 30.)?);
+        let create = Command::Create {
+            bounds: Bounds::new(p, 30., 30.)?,
+            name: None,
+        };
         let first = project.execute(create)?;
         let second = project.execute(create)?;
         let foreign = FrameId {

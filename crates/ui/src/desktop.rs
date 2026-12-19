@@ -85,7 +85,7 @@ impl Desktop {
                         for (frame, rect) in entry.project.scene().visible(viewport) {
                             let tile = Tile {
                                 key: format!("frame-{}-{}", id.0, frame.number),
-                                label: format!("Frame {}", frame.number + 1),
+                                label: entry.project.frame_name(frame).unwrap_or_default().into(),
                                 rect,
                                 selected: entry.project.selected() == Some(frame),
                                 preview: self.previews.get(frame),
@@ -108,7 +108,7 @@ impl Desktop {
                         },
                         surface,
                         entry.comments.iter().map(|c| CommentRow {
-                            frame: c.frame.number,
+                            frame_name: entry.project.frame_name(c.frame).unwrap_or_default(),
                             body: &c.text,
                             author: c.author.and_then(|id| {
                                 self.library

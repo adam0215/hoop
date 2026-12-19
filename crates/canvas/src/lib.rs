@@ -46,6 +46,10 @@ impl Bounds {
         }
     }
 
+    pub fn geometry(self) -> (CanvasPoint, f64, f64) {
+        (self.origin, self.width, self.height)
+    }
+
     pub fn moved(self, origin: CanvasPoint) -> Result<Self, InvalidGeometry> {
         Self::new(origin, self.width, self.height)
     }

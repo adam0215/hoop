@@ -92,7 +92,7 @@ impl Review {
         for (id, rect) in self.project.scene().visible(viewport) {
             let tile = Tile {
                 key: format!("frame-{}-{}", id.project.0, id.number),
-                label: format!("Frame {}", id.number + 1),
+                label: self.project.frame_name(id).unwrap_or_default().into(),
                 rect,
                 selected: self.project.selected() == Some(id),
                 preview: self.previews.get(id),
