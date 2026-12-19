@@ -98,7 +98,40 @@ struct Worker {
 impl Worker {
     fn new() -> Self {
         Self {
-            fonts: usvg::FontdbResolver::system(),
+            fonts: usvg::FontdbResolver::new(|| {
+                // Some fontconfig aliases point at unavailable families. Resolve
+                // generic names against the faces actually installed.
+                let mut db = usvg::fontdb::Database::new();
+                db.load_system_fonts();
+                let available = |name: &&str| {
+                    db.faces()
+                        .any(|face| face.families.iter().any(|f| f.0 == *name))
+                };
+                let sans = [
+                    "Helvetica Neue",
+                    "Arial",
+                    "Liberation Sans",
+                    "DejaVu Sans",
+                    "Noto Sans",
+                ]
+                .into_iter()
+                .find(available);
+                let serif = [
+                    "Times New Roman",
+                    "Liberation Serif",
+                    "DejaVu Serif",
+                    "Noto Serif",
+                ]
+                .into_iter()
+                .find(available);
+                if let Some(name) = sans {
+                    db.set_sans_serif_family(name);
+                }
+                if let Some(name) = serif.or(sans) {
+                    db.set_serif_family(name);
+                }
+                db
+            }),
             recent: VecDeque::new(),
         }
     }
@@ -225,6 +258,17 @@ fn paint(
     }
     for node in doc.descendants() {
         let tag = node.tag_name().name();
+        if node.has_attribute("filter")
+            || node.attribute("style").is_some_and(|css| {
+                css.split(';').any(|declaration| {
+                    declaration
+                        .split_once(':')
+                        .is_some_and(|(key, _)| key.trim().eq_ignore_ascii_case("filter"))
+                })
+            })
+        {
+            return Err("Unsupported SVG filter".into());
+        }
         if matches!(
             tag,
             "filter" | "use" | "pattern" | "image" | "foreignObject" | "script" | "marker"
