@@ -28,4 +28,4 @@ wildcard_enum_match_arm = "deny"
 debug = 0
 
 [workspace.dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "d58f7ea879c0fd0757fbf0556172a854e539e528", default-features = false, features = ["headless", "retained-paint", "embedded-fonts", "x11", "wgsl-compiler"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "d58f7ea879c0fd0757fbf0556172a854e539e528", default-features = false, features = ["headless", "retained-paint", "embedded-fonts", "x11", "wgsl-compiler", "png", "text-edit", "svg", "metal-backend"] }

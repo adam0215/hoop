@@ -1,0 +1,221 @@
+use super::Store;
+use chrono::{Datelike, Local, Locale, TimeZone};
+use hoop_core::library::{Appearance, Change, Comment, Details, Entry, Library, Provider};
+use hoop_core::{Bounds, Camera, CanvasPoint, Command, FrameId, Project, ProjectId, ThreadId};
+use rusqlite::{Error, Result, params};
+use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant};
+
+fn read_id(row: &rusqlite::Row<'_>, column: usize) -> Result<u64> {
+    let value = row.get::<_, i64>(column)?;
+    u64::try_from(value).map_err(|_| Error::IntegralValueOutOfRange(column, value))
+}
+fn sql_id(id: u64) -> Result<i64> {
+    i64::try_from(id).map_err(|e| Error::ToSqlConversionFailure(Box::new(e)))
+}
+
+fn locale() -> Locale {
+    let name = std::env::var("LC_ALL")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var("LC_TIME").ok().filter(|v| !v.is_empty()))
+        .or_else(sys_locale::get_locale)
+        .unwrap_or_default();
+    let tag = name.split('.').next().unwrap_or_default().replace('-', "_");
+    tag.parse().unwrap_or(Locale::en_US)
+}
+
+pub fn date(created: i64) -> String {
+    let Some(value) = Local.timestamp_opt(created, 0).single() else {
+        return String::new();
+    };
+    let fmt = if value.year() == Local::now().year() {
+        "%-d %b"
+    } else {
+        "%-d %b %Y"
+    };
+    value
+        .format_localized(fmt, locale())
+        .to_string()
+        .to_uppercase()
+}
+pub fn local_project(name: String) -> Details {
+    let created = Local::now().timestamp();
+    Details {
+        name,
+        created,
+        date: date(created),
+        provider: Provider::Local,
+        external_thread: String::new(),
+    }
+}
+
+impl Store {
+    pub fn load(&self) -> Result<Library> {
+        let db = &self.connection;
+        db.execute_batch("CREATE TABLE IF NOT EXISTS preferences(singleton INTEGER PRIMARY KEY CHECK(singleton=1), appearance TEXT NOT NULL);
+        INSERT OR IGNORE INTO preferences VALUES(1,'system');
+        CREATE TABLE IF NOT EXISTS projects(id INTEGER PRIMARY KEY,thread_id INTEGER NOT NULL,name TEXT NOT NULL, provider TEXT NOT NULL, external_thread TEXT NOT NULL,created INTEGER NOT NULL,x REAL NOT NULL DEFAULT 0,y REAL NOT NULL DEFAULT 0,zoom REAL NOT NULL DEFAULT 1);
+        CREATE TABLE IF NOT EXISTS frames(project INTEGER REFERENCES projects(id),number INTEGER,x REAL,y REAL,width REAL,height REAL,PRIMARY KEY(project,number));
+        CREATE TABLE IF NOT EXISTS comments(id INTEGER PRIMARY KEY,project INTEGER,frame INTEGER,x REAL,y REAL,body TEXT NOT NULL,FOREIGN KEY(project,frame) REFERENCES frames(project,number));")?;
+        let appearance = match db
+            .query_row("SELECT appearance FROM preferences", [], |r| {
+                r.get::<_, String>(0)
+            })?
+            .as_str()
+        {
+            "dark" => Appearance::Dark,
+            "light" => Appearance::Light,
+            _ => Appearance::System,
+        };
+        let mut statement=db.prepare("SELECT id,thread_id,name,provider,external_thread,created,x,y,zoom FROM projects ORDER BY id")?;
+        let projects = statement
+            .query_map([], |r| {
+                let created = r.get(5)?;
+                let provider = match r.get::<_, String>(3)?.as_str() {
+                    "codex" => Provider::Codex,
+                    "claude" => Provider::Claude,
+                    _ => Provider::Local,
+                };
+                let id = ProjectId(read_id(r, 0)?);
+                let mut project = Project::new(id, ThreadId(read_id(r, 1)?));
+                let mut frames = db.prepare_cached(
+                    "SELECT number,x,y,width,height FROM frames WHERE project=? ORDER BY number",
+                )?;
+                let mut rows = frames.query([sql_id(id.0)?])?;
+                while let Some(row) = rows.next()? {
+                    let b = Bounds::new(
+                        CanvasPoint {
+                            x: row.get(1)?,
+                            y: row.get(2)?,
+                        },
+                        row.get(3)?,
+                        row.get(4)?,
+                    )
+                    .map_err(|_| Error::InvalidQuery)?;
+                    let frame = project
+                        .execute(Command::Create(b))
+                        .map_err(|_| Error::InvalidQuery)?;
+                    if frame.number != read_id(row, 0)? {
+                        return Err(Error::InvalidQuery);
+                    }
+                }
+                let mut notes = db.prepare_cached(
+                    "SELECT frame,x,y,body FROM comments WHERE project=? ORDER BY id",
+                )?;
+                let comments = notes
+                    .query_map([sql_id(id.0)?], |row| {
+                        Ok(Comment {
+                            frame: FrameId {
+                                project: id,
+                                number: read_id(row, 0)?,
+                            },
+                            point: CanvasPoint {
+                                x: row.get(1)?,
+                                y: row.get(2)?,
+                            },
+                            text: row.get(3)?,
+                        })
+                    })?
+                    .collect::<Result<Vec<_>>>()?;
+                Ok(Entry {
+                    project,
+                    comments,
+                    details: Details {
+                        name: r.get(2)?,
+                        provider,
+                        external_thread: r.get(4)?,
+                        created,
+                        date: date(created),
+                    },
+                    camera: Camera::new(
+                        CanvasPoint {
+                            x: r.get(6)?,
+                            y: r.get(7)?,
+                        },
+                        r.get(8)?,
+                    )
+                    .unwrap_or_default(),
+                })
+            })?
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Library {
+            projects,
+            appearance,
+        })
+    }
+
+    pub fn save(&self, change: Change) -> Result<()> {
+        let db = &self.connection;
+        let count=match change {
+            Change::Appearance(a)=>db.execute("UPDATE preferences SET appearance=?",[match a {Appearance::Dark=>"dark",Appearance::Light=>"light",Appearance::System=>"system"}])?,
+            Change::Create(id,thread,d)=>db.execute("INSERT INTO projects(id,thread_id,name,provider,external_thread,created) VALUES(?,?,?,?,?,?)", params![sql_id(id.0)?,sql_id(thread.0)?,d.name,match d.provider {Provider::Codex=>"codex",Provider::Claude=>"claude",Provider::Local=>"local"},d.external_thread,d.created])?,
+            Change::Camera(id,c)=>db.execute("UPDATE projects SET x=?,y=?,zoom=? WHERE id=?",params![c.origin().x,c.origin().y,c.scale(),sql_id(id.0)?])?,
+        };
+        if count != 1 {
+            return Err(Error::QueryReturnedNoRows);
+        }
+        Ok(())
+    }
+
+    /// Coalesce each burst, including its final position on disconnect.
+    pub fn writer(self, rx: Receiver<Change>) -> Result<()> {
+        let mut next = None;
+        while let Some(mut change) = next.take().or_else(|| rx.recv().ok()) {
+            if let Change::Camera(id, _) = change {
+                let until = Instant::now() + Duration::from_millis(80);
+                while let Some(remaining) = until.checked_duration_since(Instant::now()) {
+                    let Ok(event) = rx.recv_timeout(remaining) else {
+                        break;
+                    };
+                    if matches!(event,Change::Camera(key,_) if key==id) {
+                        change = event;
+                    } else {
+                        next = Some(event);
+                        break;
+                    }
+                }
+            }
+            self.save(change)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn reopen_keeps_distinct_cameras_and_theme() -> Result<()> {
+        let file = std::env::temp_dir().join(format!(
+            "hoop-test-{}-{}.sqlite",
+            std::process::id(),
+            Local::now().timestamp_micros()
+        ));
+        let store = Store::open(&file)?;
+        let mut library = store.load()?;
+        for name in ["First", "Second"] {
+            store.save(library.add(local_project(name.into()), ThreadId(3)))?;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let c = Camera::default().pan(120., -20.);
+        for event in [
+            Change::Camera(ProjectId(1), Camera::default()),
+            Change::Camera(ProjectId(1), c),
+            Change::Appearance(Appearance::Light),
+        ] {
+            assert!(tx.send(event).is_ok());
+        }
+        drop(tx);
+        store.writer(rx)?;
+        let saved = Store::open(&file)?.load()?;
+        assert_eq!(saved.entry(ProjectId(1)).map(|e| e.camera), Some(c));
+        assert_eq!(
+            saved.entry(ProjectId(2)).map(|e| e.camera),
+            Some(Camera::default())
+        );
+        assert_eq!(saved.appearance, Appearance::Light);
+        assert!(std::fs::remove_file(file).is_ok());
+        Ok(())
+    }
+}

@@ -9,3 +9,6 @@ workspace = true
 
 [dependencies]
 rusqlite = { version = "0.44", features = ["bundled"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "unstable-locales"] }
+sys-locale = "0.3"
+hoop-core = { path = "../core" }
