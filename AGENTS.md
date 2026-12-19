@@ -8,7 +8,7 @@ Hoop is a visual review workspace where people and AI agents together explore, c
 - **Projects** each belong to one thread and have one persistent, infinite **canvas**.
 - **Frames** each hold one agent-created design at a specific size and position on the canvas. Their content can be interactive.
 - **Components** can be shared across frames. Reviewers can inspect a component and compare its variants in isolation.
-- **Annotations** anchor feedback to a specific point in a frame and move with it.
+- **Comments** anchor feedback to a specific point in a frame and move with it.
 
 ## Core principles
 

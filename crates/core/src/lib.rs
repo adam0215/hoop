@@ -121,3 +121,5 @@ mod tests {
         Ok(())
     }
 }
+
+pub mod library;

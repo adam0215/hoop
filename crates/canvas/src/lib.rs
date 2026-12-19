@@ -73,13 +73,50 @@ impl Bounds {
 }
 
 /// Origin is the canvas point at the top left of the window.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Camera {
     origin: CanvasPoint,
     zoom: f64,
 }
 
+impl Default for Camera {
+    fn default() -> Self {
+        Self {
+            origin: CanvasPoint { x: 0., y: 0. },
+            zoom: 1.,
+        }
+    }
+}
+
 impl Camera {
+    pub fn origin(self) -> CanvasPoint {
+        self.origin
+    }
+    pub fn scale(self) -> f64 {
+        self.zoom
+    }
+
+    /// Drag deltas are in screen points. Keep the world origin in double precision.
+    #[must_use]
+    pub fn pan(self, dx: f64, dy: f64) -> Self {
+        let origin = self.to_canvas(ScreenPoint { x: -dx, y: -dy });
+        Self::new(origin, self.zoom).unwrap_or(self)
+    }
+
+    #[must_use]
+    pub fn zoom_at(self, focus: ScreenPoint, factor: f64) -> Self {
+        let p = self.to_canvas(focus);
+        let zoom = (self.zoom * factor).clamp(0.0625, 16.);
+        Self::new(
+            CanvasPoint {
+                x: p.x - focus.x / zoom,
+                y: p.y - focus.y / zoom,
+            },
+            zoom,
+        )
+        .unwrap_or(self)
+    }
+
     pub fn new(origin: CanvasPoint, zoom: f64) -> Result<Self, InvalidGeometry> {
         if zoom.is_finite() && zoom > 0. && origin.x.is_finite() && origin.y.is_finite() {
             Ok(Self { origin, zoom })

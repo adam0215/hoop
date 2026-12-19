@@ -33,3 +33,13 @@ pub fn dispatch(project: &mut Project, tool: Tool) -> Result<FrameId, Error> {
     };
     project.execute(command)
 }
+
+pub use hoop_core::library::{Appearance, Change, Details, Library, Sort};
+use hoop_core::{Camera, ProjectId, ThreadId};
+
+pub fn create_project(library: &mut Library, details: Details, thread: ThreadId) -> Change {
+    library.add(details, thread)
+}
+pub fn set_camera(library: &mut Library, id: ProjectId, camera: Camera) -> Option<Change> {
+    library.move_camera(id, camera)
+}
