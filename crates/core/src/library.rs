@@ -24,7 +24,7 @@ pub struct User {
 impl User {
     pub fn new(name: &str) -> Option<Self> {
         let name = name.trim();
-        if name.is_empty() || name.contains('\0') {
+        if name.is_empty() {
             return None;
         }
         let initials = name
@@ -137,7 +137,7 @@ pub enum Change {
 
 impl Library {
     pub fn register(&mut self, name: &str) -> Option<Change> {
-        if self.users.contains_key(&LOCAL_USER) {
+        if name.contains('\0') || self.users.contains_key(&LOCAL_USER) {
             return None;
         }
         let user = User::new(name)?;
