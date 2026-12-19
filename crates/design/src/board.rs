@@ -6,6 +6,7 @@ use crate::{
     icons::Symbol,
 };
 use hoop_canvas::{Camera, ScreenPoint};
+use hoop_domain::{FrameId, UserId};
 use rune::{Cursor, Live, Phase, ScrollSpec, col, el, row};
 
 pub enum Gesture {
@@ -67,6 +68,7 @@ pub struct Board<'a> {
     pub size: (f32, f32),
     pub motion: &'a Motion,
     pub sidebar: bool,
+    pub history: bool,
 }
 
 const PANEL_PAD: f32 = 18.;
@@ -83,16 +85,135 @@ fn single_line_width(text_width: f32, available: f32) -> f32 {
         .min(available)
 }
 
-pub struct CommentRow<'a> {
+pub struct ReviewRow<'a> {
+    pub frame: FrameId,
     pub frame_name: &'a str,
     pub body: &'a str,
-    pub author: Option<(hoop_domain::UserId, &'a str, &'a str)>,
+    pub day: String,
+    pub time: String,
+    pub kind: ReviewKind<'a>,
+}
+
+pub enum ReviewKind<'a> {
+    Comment {
+        id: u64,
+        solved: bool,
+        expanded: bool,
+        author: Option<(UserId, &'a str, &'a str)>,
+    },
+    Revision {
+        commit: u64,
+        iteration: u64,
+    },
+}
+
+#[derive(Default)]
+pub struct Reviews<'a> {
+    pub comments: Vec<ReviewRow<'a>>,
+    pub log: Vec<ReviewRow<'a>>,
+}
+
+#[derive(Clone, Copy)]
+enum Panel {
+    Comments,
+    History,
+}
+
+impl Panel {
+    fn toggle<S: SidebarControls>(self, s: &mut S) {
+        match self {
+            Self::Comments => s.act(Action::Comments),
+            Self::History => s.toggle_history(),
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Comments => "comments",
+            Self::History => "history",
+        }
+    }
+    fn heading(self) -> &'static str {
+        match self {
+            Self::Comments => "Comments",
+            Self::History => "Activity",
+        }
+    }
+}
+
+fn rail(w: f32) -> f32 {
+    (w - 92.).clamp(1., 316.)
+}
+fn stacked(w: f32) -> bool {
+    w < 1050.
+}
+
+/// The same inset is used for camera fitting, comment anchors and panel layout.
+pub fn panel_inset(w: f32, comments: bool, history: bool) -> f32 {
+    let count = if comments && history && !stacked(w) {
+        2.
+    } else if comments || history {
+        1.
+    } else {
+        return 0.;
+    };
+    count * (rail(w) + 12.) + 16.
 }
 
 impl Chrome {
-    fn comment(&self, comment: CommentRow<'_>, width: f32) -> rune::El {
-        let (name, initials, (fill, ink)) = match comment.author {
-            Some((id, name, initials)) => (name, initials, crate::accents::avatar(id, self.dark)),
+    fn review<S: SidebarControls>(
+        &self,
+        item: ReviewRow<'_>,
+        width: f32,
+        size: (f32, f32),
+    ) -> rune::El {
+        let frame = item.frame;
+        let focus = move |s: &mut S| s.review_frame(frame, size);
+        let time = label(&item.time, typeface::METADATA, self.muted);
+        let (id, solved, expanded, author) = match item.kind {
+            ReviewKind::Comment {
+                id,
+                solved,
+                expanded,
+                author,
+            } => (id, solved, expanded, author),
+            ReviewKind::Revision { iteration, commit } => {
+                let name = label(item.frame_name, typeface::BODY, self.fg)
+                    .min_w(0.)
+                    .grow(1.);
+                return col()
+                    .key(format!("revision-{commit}-{}", frame.number))
+                    .label(format!("Go to {}, iteration {iteration}", item.frame_name))
+                    .role("button")
+                    .focusable(true)
+                    .cursor(Cursor::Pointer)
+                    .w_full()
+                    .padding(12.)
+                    .gap(6.)
+                    .fill(self.bg)
+                    .radius(corners::FLOATING)
+                    .hover_fill(self.hover)
+                    .on_press(focus)
+                    .child(row().w_full().center_y().gap(8.).child(name).child(time))
+                    .child(label(
+                        &format!("Iteration {iteration}"),
+                        typeface::TOOLBAR,
+                        self.muted,
+                    ))
+                    .child(
+                        rune::text(item.body.to_owned())
+                            .font(typeface::MENU)
+                            .color(self.muted)
+                            .w_full()
+                            .wrap()
+                            .max_lines(3),
+                    );
+            }
+        };
+        let (name, initials, (fill, ink)) = match author {
+            Some((user, name, initials)) => {
+                (name, initials, crate::accents::avatar(user, self.dark))
+            }
             None => ("Unknown author", "?", (self.line, self.fg)),
         };
         let avatar = el()
@@ -101,25 +222,47 @@ impl Chrome {
             .fill(fill)
             .center()
             .label(name.to_owned())
+            .help(name)
+            .help_above()
             .child(label(initials, typeface::TOOLBAR, ink));
         let header = row()
             .w_full()
             .pl(BUBBLE_X)
-            .gap(10.)
+            .gap(8.)
             .center_y()
             .child(avatar)
             .child(
-                label(comment.frame_name, typeface::CAPTION, self.muted)
+                label(item.frame_name, typeface::CAPTION, self.muted)
+                    .key(format!("comment-frame-{id}"))
                     .min_w(0.)
-                    .grow(1.),
+                    .grow(1.)
+                    .role("button")
+                    .label(format!("Go to {}", item.frame_name))
+                    .focusable(true)
+                    .cursor(Cursor::Pointer)
+                    .help_when_truncated(item.frame_name)
+                    .on_press(focus),
+            )
+            .child(time)
+            .child(
+                self.review_actions::<S>(id, solved, false)
+                    .group_opacity(0., 1.),
             );
+
         let limit = (width - 2. * BUBBLE_X).max(1.);
-        let (natural, height) = rune::text::measure(comment.body, &[], typeface::BODY, Some(limit));
-        let wrapped = height > typeface::BODY.line_height + 0.5;
+        let (natural, height) = rune::text::measure(item.body, &[], typeface::BODY, Some(limit));
+        let leading = typeface::BODY.line_height;
+        let wrapped = height > leading + 0.5;
+        let long = height > leading * 3. + 0.5;
         let width = if wrapped {
             width
         } else {
             single_line_width(natural, width)
+        };
+        let height = if !expanded && long {
+            leading * 3.
+        } else {
+            height
         };
         let background = notch::background(
             width,
@@ -127,23 +270,146 @@ impl Chrome {
             corners::bubble(wrapped),
             self.bg,
         );
-        let bubble = el().mt(-AVATAR_OVERLAP).w(width).child(background).child(
-            rune::text(comment.body.to_owned())
-                .px(BUBBLE_X)
-                .py(corners::BUBBLE_PADDING)
-                .w_full()
-                .wrap()
-                .color(self.fg)
-                .font(typeface::BODY),
-        );
-        col().child(header).child(bubble)
+        let mut bubble = el()
+            .key(format!("comment-{id}"))
+            .mt(-AVATAR_OVERLAP)
+            .w(width)
+            .child(background)
+            .child(
+                rune::text(item.body.to_owned())
+                    .px(BUBBLE_X)
+                    .py(corners::BUBBLE_PADDING)
+                    .w_full()
+                    .wrap()
+                    .max_lines(if expanded { 0 } else { 3 })
+                    .color(if solved { self.muted } else { self.fg })
+                    .font(typeface::BODY),
+            );
+        if long {
+            bubble = bubble
+                .role("button")
+                .label(if expanded {
+                    "Collapse comment"
+                } else {
+                    "Expand comment"
+                })
+                .focusable(true)
+                .cursor(review::expand_cursor(expanded))
+                .on_press(move |s: &mut S| s.expand_comment(id));
+        }
+        let mut card = col().w_full().hover_group().child(header).child(bubble);
+        if solved {
+            card = card.child(
+                row()
+                    .pl(BUBBLE_X)
+                    .mt(5.)
+                    .center_y()
+                    .gap(4.)
+                    .child(Symbol::Selected.draw(14., self.muted))
+                    .child(label("Solved", typeface::METADATA, self.muted)),
+            );
+        }
+        card
     }
 
-    pub fn board<'a, S: Navigation>(
+    fn panel_button<S: SidebarControls>(&self, panel: Panel, open: bool) -> rune::El {
+        let key = panel.key();
+        let symbol = match (panel, open) {
+            (_, true) => Symbol::Close,
+            (Panel::Comments, false) => Symbol::Comments,
+            (Panel::History, false) => Symbol::History,
+        };
+        let title = if open {
+            format!("Close {}", panel.heading().to_lowercase())
+        } else {
+            panel.heading().to_owned()
+        };
+        el().key(if open {
+            format!("close-{key}")
+        } else {
+            key.to_owned()
+        })
+        .role("button")
+        .label(title.clone())
+        .help(title)
+        .focusable(true)
+        .cursor(Cursor::Pointer)
+        .size(BUTTON_SIZE, BUTTON_SIZE)
+        .radius(corners::CONTROL)
+        .hover_fill(self.hover)
+        .center()
+        .child(symbol.draw(18., self.fg))
+        .on_press(move |s: &mut S| panel.toggle(s))
+    }
+
+    fn panel<S: SidebarControls>(
+        &self,
+        panel: Panel,
+        items: Vec<ReviewRow<'_>>,
+        size: (f32, f32),
+        height: f32,
+    ) -> rune::El {
+        let width = rail(size.0);
+        let mut list = col()
+            .key(match panel {
+                Panel::Comments => "comment-list",
+                Panel::History => "activity-list",
+            })
+            .w_full()
+            .scroll(ScrollSpec::default())
+            .min_h(0.)
+            .shrink()
+            .gap(16.);
+        let mut day = None;
+        for item in items {
+            if day.as_ref() != Some(&item.day) {
+                list = list.child(
+                    row()
+                        .w_full()
+                        .gap(10.)
+                        .center_y()
+                        .child(label(&item.day, typeface::METADATA, self.muted))
+                        .child(el().grow(1.).h(1.).fill(self.line)),
+                );
+                day = Some(item.day.clone());
+            }
+            list = list.child(self.review::<S>(item, (width - 2. * PANEL_PAD).max(1.), size));
+        }
+        if day.is_none() {
+            list = list.child(label(
+                match panel {
+                    Panel::Comments => "No comments yet",
+                    Panel::History => "No changes yet",
+                },
+                typeface::CONTROL,
+                self.muted,
+            ));
+        }
+        col()
+            .key(format!("{}-panel", panel.key()))
+            .focus_return(panel.key())
+            .on_escape(move |s: &mut S, _| panel.toggle(s))
+            .size(width, height)
+            .padding(PANEL_PAD)
+            .gap(16.)
+            .radius(corners::PANEL)
+            .fill(self.panel)
+            .border(1., self.line)
+            .hit()
+            .child(
+                row()
+                    .center_y()
+                    .child(label(panel.heading(), typeface::HEADING, self.fg).grow(1.))
+                    .child(self.panel_button::<S>(panel, true)),
+            )
+            .child(list)
+    }
+
+    pub fn board<S: Navigation + SidebarControls>(
         &self,
         b: Board<'_>,
         surface: Surface<'_>,
-        comments: impl Iterator<Item = CommentRow<'a>>,
+        reviews: Reviews<'_>,
     ) -> Page {
         let (w, h) = b.size;
         let stage = el()
@@ -203,64 +469,47 @@ impl Chrome {
             })
             .child(stage);
         root = root.child(field);
-        let rail = (w - 92.).min(316.);
+        let stack = b.sidebar && b.history && stacked(w);
+        let height = if stack { (h - 44.) * 0.5 } else { h - 32. };
         let mut right = w - 16.;
-        if b.sidebar {
-            let mut list = col()
-                .key("comment-list")
-                .scroll(ScrollSpec::default())
-                .min_h(0.)
-                .shrink()
-                .gap(20.);
-            let mut any = false;
-            for comment in comments {
-                any = true;
-                list = list.child(self.comment(comment, (rail - 2. * PANEL_PAD).max(1.)));
+        let mut y = 16.;
+        let mut buttons = row()
+            .gap(4.)
+            .center_y()
+            .h(BAR_HEIGHT)
+            .px(corners::CONTROL_INSET)
+            .radius(corners::FLOATING)
+            .fill(self.panel)
+            .border(1., self.line);
+        for (panel, open, rows) in [
+            (Panel::Comments, b.sidebar, reviews.comments),
+            (Panel::History, b.history, reviews.log),
+        ] {
+            if open {
+                root = root.child(
+                    self.panel::<S>(panel, rows, b.size, height)
+                        .absolute(right - rail(w), y),
+                );
+                if stack {
+                    y += height + 12.;
+                } else {
+                    right -= rail(w) + 12.;
+                }
+            } else {
+                buttons = buttons.child(self.panel_button::<S>(panel, false));
             }
-            if !any {
-                list = list.child(label("No comments yet", typeface::CONTROL, self.muted));
-            }
-            let panel = col()
-                .key("comments-panel")
-                .focus_return("comments")
-                .on_escape(|s: &mut S, _| s.act(Action::Comments))
-                .absolute(right - rail, 16.)
-                .size(rail, h - 32.)
-                .padding(PANEL_PAD)
-                .gap(24.)
-                .radius(corners::PANEL)
-                .fill(self.panel)
-                .border(1., self.line)
-                .child(
-                    row()
-                        .center_y()
-                        .child(label("Comments", typeface::HEADING, self.fg).grow(1.))
-                        .child(self.button::<S>(
-                            "close-comments",
-                            "Close comments",
-                            Symbol::Close,
-                            Action::Comments,
-                        )),
-                )
-                .child(list);
-            root = root.child(panel);
-            right -= rail + 12.;
-        } else {
-            root = root.child(
-                el().absolute(right - BAR_HEIGHT, 16.)
-                    .size(BAR_HEIGHT, BAR_HEIGHT)
-                    .center()
-                    .radius(corners::FLOATING)
-                    .fill(self.panel)
-                    .border(1., self.line)
-                    .child(self.button::<S>(
-                        "comments",
-                        "Comments",
-                        Symbol::Comments,
-                        Action::Comments,
-                    )),
-            );
-            right -= BAR_HEIGHT + 10.;
+        }
+        if stack {
+            right -= rail(w) + 12.;
+        }
+        if !b.sidebar || !b.history {
+            let button_width = if !b.sidebar && !b.history {
+                BAR_HEIGHT + BUTTON_SIZE + 4.
+            } else {
+                BAR_HEIGHT
+            };
+            root = root.child(buttons.absolute(right - button_width, 16.).w(button_width));
+            right -= button_width + 10.;
         }
         let width = (right - 16.).min(324.);
         let bar = row()
