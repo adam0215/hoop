@@ -88,13 +88,21 @@ fn title_drag_snaps_and_persists_once_on_release() -> Result<(), &'static str> {
     assert_eq!(project.selected(), Some(id));
     assert_eq!(
         project.frame(id).ok_or("frame")?.bounds.geometry().0,
-        origin
+        CanvasPoint { x: 100., y: 140. }
     );
+    assert_eq!(rt.find("frame-1-0"), Some((300., 350.)));
     rt.pointer_up(222., 173.);
     rt.frame(0.016);
     assert!(
         matches!(host.0.borrow().as_slice(),[Change::Move(frame,p)] if *frame==id && *p==origin)
     );
+    let persisted = rt
+        .state
+        .library
+        .entry(id.project)
+        .and_then(|e| e.project.frame(id))
+        .ok_or("frame")?;
+    assert_eq!(persisted.bounds.geometry().0, origin);
     rt.click("frame-1-0-favorite");
     rt.frame(0.016);
     assert!(
@@ -256,5 +264,79 @@ fn three_large_visible_frames_settle_without_requesting_each_other_again()
     });
     rt.frame(0.016);
     assert!(matches!(host.1.borrow().as_slice(), [request] if request.target == (4096,4096)));
+    Ok(())
+}
+
+#[test]
+fn settings_aborts_preview_and_keeps_attached_comments_with_the_frame() -> Result<(), &'static str>
+{
+    let host = Recorder::default();
+    let mut rt = canvas(&host)?;
+    let id = FrameId {
+        project: ProjectId(1),
+        number: 0,
+    };
+    rt.update(|s, _| {
+        s.library
+            .comment(id, CanvasPoint { x: 50., y: 100. }, None, "Point", 1);
+    });
+    rt.frame(0.016);
+    let pin = rt.find("pin-1").ok_or("pin")?;
+    rt.pointer_down(125., 116.);
+    rt.frame(0.016);
+    rt.pointer_move(222., 173.);
+    rt.frame(0.016);
+    assert_eq!(rt.find("pin-1"), Some((pin.0 + 100., pin.1 + 60.)));
+    rt.update(|s, _| s.act(Action::Settings));
+    rt.frame(0.016);
+    rt.pointer_up(222., 173.);
+    rt.update(|s, _| s.act(Action::Back));
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+    assert_eq!(rt.find("frame-1-0"), Some((200., 290.)));
+    assert_eq!(rt.find("pin-1"), Some(pin));
+    assert!(host.0.borrow().is_empty());
+    Ok(())
+}
+
+#[test]
+fn agent_geometry_commit_during_drag_survives_release() -> Result<(), &'static str> {
+    let host = Recorder::default();
+    let mut rt = canvas(&host)?;
+    let id = FrameId {
+        project: ProjectId(1),
+        number: 0,
+    };
+    let next = Bounds::new(CanvasPoint { x: 150., y: 230. }, 250., 300.).map_err(|_| "bounds")?;
+    rt.pointer_down(125., 116.);
+    rt.frame(0.016);
+    rt.pointer_move(222., 173.);
+    rt.frame(0.016);
+    rt.update(|s, _| {
+        s.agent_update(|library, host| {
+            let edit = Edit::Update {
+                id,
+                name: None,
+                bounds: Some(next),
+                content: None,
+            };
+            if let Some(change) = library.commit(id.project, vec![edit], "Resize", 2) {
+                host.save(change);
+            }
+            None
+        })
+    });
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+    assert_eq!(rt.find("frame-1-0"), Some((275., 380.)));
+    rt.pointer_move(235., 198.);
+    rt.pointer_up(235., 198.);
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+    assert_eq!(rt.find("frame-1-0"), Some((275., 380.)));
+    assert!(matches!(host.0.borrow().as_slice(), [Change::Commit(_)]));
     Ok(())
 }
