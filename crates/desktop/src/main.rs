@@ -121,17 +121,33 @@ fn demo() -> Desktop {
         );
     }
     if let Some(entry) = library.projects.first_mut() {
-        for x in [80., 400., 720.] {
+        for (x, id, name, body) in [
+            (80., LOCAL_USER, "Alma Lind", "Love this direction."),
+            (
+                400.,
+                hoop_core::library::UserId(5),
+                "Adam",
+                "Try a little more space above the title.",
+            ),
+            (
+                720.,
+                LOCAL_USER,
+                "Alma Lind",
+                "Can we bring the smaller type from the first version into this one?",
+            ),
+        ] {
+            if let Some(user) = hoop_core::library::User::new(name) {
+                library.users.insert(id, user);
+            }
             let point = CanvasPoint { x, y: 140. };
             if let Ok(b) = Bounds::new(point, 280., 400.)
                 && let Ok(frame) = entry.project.execute(Command::Create(b))
-                && frame.number == 0
             {
                 entry.comments.push(Comment {
-                    author: Some(LOCAL_USER),
+                    author: Some(id),
                     frame,
                     point: CanvasPoint { x: 24., y: 18. },
-                    text: "Try a little more space above the title.".into(),
+                    text: body.into(),
                 });
             }
         }

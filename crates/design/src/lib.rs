@@ -182,6 +182,7 @@ impl From<Surface<'_>> for El {
     }
 }
 
+mod accents;
 mod corners;
 mod icons;
 mod typography;

@@ -4,7 +4,7 @@ use hoop_core::library::{Change, Details, LOCAL_USER, Library, Sort};
 use hoop_core::{Camera, Command, ProjectId, ThreadId};
 use hoop_design::{
     Cx, Theme, Tile,
-    board::{Board, Gesture, Motion, Navigation, PAD},
+    board::{Board, CommentRow, Gesture, Motion, Navigation, PAD},
     chrome::{Action, Chrome, Controls, Home, Page, ProjectRow, TextEdit},
 };
 
@@ -107,10 +107,16 @@ impl Desktop {
                             sidebar: self.comments,
                         },
                         surface,
-                        entry
-                            .comments
-                            .iter()
-                            .map(|c| (c.frame.number, c.text.as_str())),
+                        entry.comments.iter().map(|c| CommentRow {
+                            frame: c.frame.number,
+                            body: &c.text,
+                            author: c.author.and_then(|id| {
+                                self.library
+                                    .users
+                                    .get(&id)
+                                    .map(|user| (id, user.name.as_str(), user.initials.as_str()))
+                            }),
+                        }),
                     );
                 }
                 self.home(chrome, size)

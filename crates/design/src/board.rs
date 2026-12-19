@@ -69,12 +69,61 @@ pub struct Board<'a> {
     pub sidebar: bool,
 }
 
+const PANEL_PAD: f32 = 18.;
+const BUBBLE_X: f32 = 14.;
+
+pub struct CommentRow<'a> {
+    pub frame: u64,
+    pub body: &'a str,
+    pub author: Option<(hoop_domain::UserId, &'a str, &'a str)>,
+}
+
 impl Chrome {
+    fn comment(&self, comment: CommentRow<'_>, width: f32) -> rune::El {
+        let (name, initials, (fill, ink)) = match comment.author {
+            Some((id, name, initials)) => (name, initials, crate::accents::avatar(id)),
+            None => ("Unknown author", "?", (self.line, self.fg)),
+        };
+        let avatar = el()
+            .size(2. * corners::AVATAR, 2. * corners::AVATAR)
+            .radius(corners::AVATAR)
+            .fill(fill)
+            .center()
+            .label(name.to_owned())
+            .child(label(initials, typeface::TOOLBAR, ink));
+        let header = row().gap(10.).center_y().child(avatar).child(label(
+            &format!("Frame {}", comment.frame + 1),
+            typeface::CAPTION,
+            self.muted,
+        ));
+        let limit = (width - 2. * BUBBLE_X).max(1.);
+        let (natural, height) = rune::text::measure(comment.body, &[], typeface::BODY, Some(limit));
+        let wrapped = height > typeface::BODY.line_height + 0.5;
+        let bubble = el()
+            .w(if wrapped {
+                width
+            } else {
+                (natural.ceil() + 2. * BUBBLE_X).clamp(38., width.max(38.))
+            })
+            .px(BUBBLE_X)
+            .py(corners::BUBBLE_PADDING)
+            .fill(self.bg)
+            .corners(corners::bubble(wrapped))
+            .child(
+                rune::text(comment.body.to_owned())
+                    .w_full()
+                    .wrap()
+                    .color(self.fg)
+                    .font(typeface::BODY),
+            );
+        col().gap(5.).child(header).child(bubble)
+    }
+
     pub fn board<'a, S: Navigation>(
         &self,
         b: Board<'_>,
         surface: Surface<'_>,
-        comments: impl Iterator<Item = (u64, &'a str)>,
+        comments: impl Iterator<Item = CommentRow<'a>>,
     ) -> Page {
         let (w, h) = b.size;
         let stage = el()
@@ -144,23 +193,9 @@ impl Chrome {
                 .shrink()
                 .gap(20.);
             let mut any = false;
-            for (frame, body) in comments {
+            for comment in comments {
                 any = true;
-                list = list.child(
-                    col()
-                        .gap(6.)
-                        .child(label(
-                            &format!("Frame {}", frame + 1),
-                            typeface::CAPTION,
-                            self.muted,
-                        ))
-                        .child(
-                            rune::text(body.to_owned())
-                                .wrap()
-                                .color(self.fg)
-                                .font(typeface::BODY),
-                        ),
-                );
+                list = list.child(self.comment(comment, (rail - 2. * PANEL_PAD).max(1.)));
             }
             if !any {
                 list = list.child(label("No comments yet", typeface::CONTROL, self.muted));
@@ -171,7 +206,7 @@ impl Chrome {
                 .on_escape(|s: &mut S, _| s.act(Action::Comments))
                 .absolute(right - rail, 16.)
                 .size(rail, h - 32.)
-                .padding(18.)
+                .padding(PANEL_PAD)
                 .gap(24.)
                 .radius(corners::PANEL)
                 .fill(self.panel)
