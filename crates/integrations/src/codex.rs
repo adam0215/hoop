@@ -5,6 +5,7 @@ use std::process::Command;
 #[derive(Default)]
 pub struct Codex {
     session: Option<Session>,
+    simulated: bool,
 }
 
 fn command(proxy: bool) -> Command {
@@ -155,15 +156,37 @@ fn send(conn: &mut Session, id: &str, text: &str) -> Result<String, Error> {
 }
 
 impl Codex {
+    /// Use the repository simulator exclusively, including after a disconnection.
+    /// No account, proxy, or installed Codex executable is consulted.
+    pub fn simulator() -> Self {
+        Self {
+            session: None,
+            simulated: true,
+        }
+    }
+
+    fn connect(&self) -> Result<Session, Error> {
+        if self.simulated {
+            let mut cmd = Command::new("python3");
+            cmd.args([
+                "-B",
+                concat!(env!("CARGO_MANIFEST_DIR"), "/simulator/codex"),
+                "app-server",
+                "--stdio",
+            ]);
+            return Session::connect(cmd, false);
+        }
+        // Fall back only during discovery, never after an ambiguous acknowledgement.
+        match Session::connect(command(true), true) {
+            Ok(proxy) => Ok(proxy),
+            Err(Error::Offline) => Session::connect(command(false), false),
+            Err(e) => Err(e),
+        }
+    }
+
     fn run<T>(&mut self, f: impl FnOnce(&mut Session) -> Result<T, Error>) -> Result<T, Error> {
         if self.session.is_none() {
-            // Fall back only during discovery. Never replay a request after
-            // the daemon accepted it or after an ambiguous acknowledgment.
-            self.session = Some(match Session::connect(command(true), true) {
-                Ok(proxy) => proxy,
-                Err(Error::Offline) => Session::connect(command(false), false)?,
-                Err(e) => return Err(e),
-            });
+            self.session = Some(self.connect()?);
         }
         let result = f(self.session.as_mut().ok_or(Error::Offline)?);
         if matches!(result, Err(Error::Offline)) {

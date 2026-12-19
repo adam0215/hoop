@@ -16,12 +16,17 @@ mod bridge;
 mod threads;
 struct Local {
     bridge: Option<bridge::Bridge>,
+    simulated: bool,
     updates: Option<Sender<Change>>,
     writer: Option<thread::JoinHandle<()>>,
 }
 impl Host for Local {
     fn start(&mut self, wake: rune::Waker) {
-        self.bridge = Some(bridge::Bridge::start(wake, self.updates.is_some()));
+        self.bridge = Some(bridge::Bridge::start(
+            wake,
+            self.updates.is_some(),
+            self.simulated,
+        ));
     }
     fn poll(&mut self) -> Option<hoop_ui::desktop::Update> {
         self.bridge.as_mut()?.poll()
@@ -95,7 +100,7 @@ fn database() -> std::io::Result<PathBuf> {
     Ok(dir.join("hoop.sqlite"))
 }
 
-fn open(path: PathBuf) -> Result<Desktop, Box<dyn std::error::Error>> {
+fn open(path: PathBuf, simulated: bool) -> Result<Desktop, Box<dyn std::error::Error>> {
     let (tx, rx) = channel();
     let (ready, start) = channel();
     let writer = thread::spawn(move || {
@@ -122,6 +127,7 @@ fn open(path: PathBuf) -> Result<Desktop, Box<dyn std::error::Error>> {
         library,
         Box::new(Local {
             bridge: None,
+            simulated,
             updates: Some(tx),
             writer: Some(writer),
         }),
@@ -207,6 +213,7 @@ fn demo() -> Desktop {
         library,
         Box::new(Local {
             bridge: None,
+            simulated: false,
             updates: None,
             writer: None,
         }),
@@ -223,10 +230,16 @@ fn chrono_now() -> i64 {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let demo_mode = env::args().any(|a| a == "--demo");
+    let simulated = env::args().any(|a| a == "--simulate-codex");
     let desktop = if demo_mode {
         demo()
     } else {
-        open(database()?)?
+        let path = if simulated {
+            PathBuf::from(":memory:")
+        } else {
+            database()?
+        };
+        open(path, simulated)?
     };
     let mut spec =
         AppSpec::without_init("Hoop", (1080., 800.), |s: &Desktop, cx| s.view(cx).into());
@@ -275,7 +288,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .on_key_up_capture(
             |s, e, _| matches!(&e.key,rune::Key::Text(t) if t==" " && s.shortcut(t,false)),
         )
-        .args(env::args().skip(1).filter(|a| a != "--demo"))
+        .args(
+            env::args()
+                .skip(1)
+                .filter(|a| a != "--demo" && a != "--simulate-codex"),
+        )
         .run();
     Ok(())
 }
@@ -326,7 +343,7 @@ mod tests {
             chrono_now()
         ));
         let mut rt = Runtime::new(
-            open(path.clone())?,
+            open(path.clone(), false)?,
             |s, cx| s.view(cx).into(),
             (500., 500.),
             Env::new(false, 1.),
@@ -350,7 +367,7 @@ mod tests {
         click(&mut rt, "settings");
         click(&mut rt, "dark");
         drop(rt);
-        let reopened = open(path.clone())?;
+        let reopened = open(path.clone(), false)?;
         assert_eq!(reopened.route(), Route::Home);
         assert_eq!(
             reopened

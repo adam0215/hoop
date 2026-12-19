@@ -5,6 +5,7 @@ fn fake(mode: &str) -> Result<Codex, Error> {
     cmd.args(["-u", "-c", include_str!("fake.py"), mode]);
     Ok(Codex {
         session: Some(Session::connect(cmd, false)?),
+        simulated: true,
     })
 }
 
@@ -56,6 +57,7 @@ fn disposable_codex_reads_stdio_and_proxy() -> Result<(), Box<dyn std::error::Er
         let mut session = Session::connect(cmd, proxy)?;
         assert!(!account(&mut session)?);
         let mut client = Codex {
+            simulated: false,
             session: Some(session),
         };
         assert!(client.recent(4)?.is_empty());

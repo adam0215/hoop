@@ -68,7 +68,7 @@ pub struct Bridge {
 }
 
 impl Bridge {
-    pub fn start(wake: rune::Waker, serve: bool) -> Self {
+    pub fn start(wake: rune::Waker, serve: bool, simulated: bool) -> Self {
         let (queue, rx) = mpsc::sync_channel::<Job>(MAX_PENDING);
         let (tx, ready) = mpsc::sync_channel(2);
         let notify = wake.clone();
@@ -95,7 +95,12 @@ impl Bridge {
         }
         Self {
             threads: online.then(|| {
-                crate::threads::Worker::start(hoop_integrations::Codex::default(), signal)
+                let provider = if simulated {
+                    hoop_integrations::Codex::simulator()
+                } else {
+                    hoop_integrations::Codex::default()
+                };
+                crate::threads::Worker::start(provider, signal)
             }),
             queue,
             pending: Default::default(),
