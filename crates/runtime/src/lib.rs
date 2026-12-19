@@ -144,7 +144,10 @@ impl Worker {
             .iter()
             .take(128)
             .take_while(|e| {
-                bytes += e.source.len() + e.js.len() + e.preview.png.len() + e.preview.rgba.len();
+                bytes += e.source.capacity()
+                    + e.js.len()
+                    + e.preview.png.capacity()
+                    + e.preview.rgba.capacity();
                 bytes <= 96 << 20
             })
             .count();
@@ -244,6 +247,10 @@ fn paint(
         },
     };
     let tree = usvg::Tree::from_xmltree(&doc, &options, &resolvers).map_err(|e| e.to_string())?;
+    // CSS functions can create filters even in documents without a filter element.
+    if !tree.filters().is_empty() {
+        return Err("Unsupported SVG filter".into());
+    }
     let transform = tiny_skia::Transform::from_scale(
         pixels.width() as f32 / tree.size().width(),
         pixels.height() as f32 / tree.size().height(),
