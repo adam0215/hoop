@@ -70,9 +70,9 @@ pub fn start(send: impl Fn(Request) + Send + Sync + 'static) -> io::Result<()> {
     std::thread::Builder::new()
         .name("Hoop MCP".into())
         .spawn(move || {
-            let mut renderer = Renderer::default();
+            let renderer = Renderer::default();
             for req in server.incoming_requests() {
-                if let Err(e) = http(req, auth.as_deref(), &send, &mut renderer) {
+                if let Err(e) = http(req, auth.as_deref(), &send, &renderer) {
                     eprintln!("Hoop MCP: {e}");
                 }
             }
@@ -84,7 +84,7 @@ fn http(
     mut req: tiny_http::Request,
     auth: Option<&str>,
     send: &impl Fn(Request),
-    renderer: &mut Renderer,
+    renderer: &Renderer,
 ) -> io::Result<()> {
     let header = |name| {
         req.headers()
@@ -147,7 +147,7 @@ fn error(id: Value, code: i32, message: &str) -> Value {
     json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
 }
 
-fn rpc(mut value: Value, send: &impl Fn(Request), renderer: &mut Renderer) -> Option<Value> {
+fn rpc(mut value: Value, send: &impl Fn(Request), renderer: &Renderer) -> Option<Value> {
     if value["jsonrpc"] != "2.0" || !value["method"].is_string() {
         return Some(error(Value::Null, -32600, "Invalid request"));
     }
@@ -180,19 +180,27 @@ fn rpc(mut value: Value, send: &impl Fn(Request), renderer: &mut Renderer) -> Op
     Some(json!({"jsonrpc":"2.0","id":id,"result":result}))
 }
 
-fn call(params: Value, send: &impl Fn(Request), renderer: &mut Renderer) -> Result<Value, String> {
+fn dispatch(params: Value, send: &impl Fn(Request)) -> Result<Output, String> {
     let (response, rx) = channel();
     send(Request {
         params,
         response,
         expires: Instant::now() + WAIT,
     });
-    let Output { data, image, .. } = rx
-        .recv_timeout(WAIT)
-        .map_err(|_| "Hoop did not respond")??;
+    rx.recv_timeout(WAIT).map_err(|_| "Hoop did not respond")?
+}
+
+fn call(params: Value, send: &impl Fn(Request), renderer: &Renderer) -> Result<Value, String> {
+    if params["name"] == "commit_frames" {
+        tools::validate_previews(&params["arguments"], send, renderer)?;
+    }
+    let Output { data, image, .. } = dispatch(params, send)?;
     let mut content = vec![json!({"type":"text","text":data.to_string()})];
     if let Some(image) = image {
         content.push(json!({"type":"image","mimeType":"image/png","data":image.draw(renderer)?}));
     }
     Ok(json!({"content":content,"structuredContent":data}))
 }
+
+#[cfg(test)]
+mod tests;
