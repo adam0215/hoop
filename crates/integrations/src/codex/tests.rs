@@ -2,7 +2,15 @@ use super::*;
 
 fn fake(mode: &str) -> Result<Codex, Error> {
     let mut cmd = Command::new("python3");
-    cmd.args(["-u", "-c", include_str!("fake.py"), mode]);
+    let simulator = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("simulator");
+    cmd.arg("-B")
+        .arg(simulator.join("codex"))
+        .args(["app-server", "--stdio"])
+        .env_remove("HOOP_SIM_LOG")
+        .env(
+            "HOOP_SIM_SCENARIO",
+            simulator.join("scenarios").join(format!("{mode}.json")),
+        );
     Ok(Codex {
         session: Some(Session::connect(cmd, false)?),
     })
@@ -16,7 +24,16 @@ fn private_stdio_handles_account_state_id_checks_and_busy_turns() -> Result<(), 
     assert_eq!(list[0].name, "Design review");
     assert_eq!(client.read("a")?.status, Status::Ready);
     assert_eq!(client.send("a", "Rows\nTwo")?, "turn-1");
+    assert_eq!(client.read("a")?.status, Status::Busy);
     assert_eq!(client.send("a", " "), Err(Error::Rejected));
+    let history = client.session.as_mut().ok_or(Error::Offline)?.call(
+        "thread/turns/list",
+        json!({"threadId":"a","itemsView":"full"}),
+    )?;
+    assert_eq!(
+        history["data"][0]["items"][0]["content"][0]["text"],
+        "Rows\nTwo"
+    );
     assert_eq!(fake("saved-busy")?.read("a")?.status, Status::Busy);
     assert_eq!(fake("signed-out")?.read("a")?.status, Status::SignedOut);
     for (mode, err) in [
@@ -28,6 +45,7 @@ fn private_stdio_handles_account_state_id_checks_and_busy_turns() -> Result<(), 
         ("saved-busy", Error::Busy),
         ("raced", Error::Busy),
         ("disconnected", Error::Unconfirmed),
+        ("blocked", Error::Rejected),
     ] {
         assert_eq!(fake(mode)?.send("a", "Rows\nTwo"), Err(err), "{mode}");
     }
