@@ -22,8 +22,9 @@ Call `Renderer::default().render(source, width, height)` from a background task.
 All clients in the process share a bounded queue and a single rendering thread.
 Oxc strips TypeScript syntax without type checking. A fresh QuickJS heap runs
 one program and is discarded, including any pending promises. Only a string
-crosses back to Rust. The host rasterizes it with resvg. Identical source and
-dimensions share the same reference-counted PNG and straight RGBA pixels.
+crosses back to Rust. The host rasterizes it with resvg. Use `render_at` to rasterize a smaller
+preview without changing design coordinates. Identical source, frame size and
+raster size share the same reference-counted PNG and straight RGBA pixels.
 Resizing can reuse transformed JS. Editing the source bypasses both caches.
 The combined LRU keeps at most 128 entries and 96 MiB of payloads. Clients
 holding a preview reference can retain its pixels after eviction.

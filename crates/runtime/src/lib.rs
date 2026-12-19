@@ -29,6 +29,7 @@ type Output = Result<Arc<Preview>, String>;
 struct Job {
     source: String,
     size: (u32, u32),
+    target: (u32, u32),
     reply: SyncSender<Output>,
 }
 
@@ -48,7 +49,7 @@ impl Default for Renderer {
                 .spawn(move || {
                     let mut worker = Worker::new();
                     for job in rx {
-                        let _ = job.reply.send(worker.run(job.source, job.size));
+                        let _ = job.reply.send(worker.run(job.source, job.size, job.target));
                     }
                 })
                 .map_err(|e| e.to_string())?;
@@ -62,9 +63,18 @@ impl Default for Renderer {
 
 impl Renderer {
     pub fn render(&self, source: &str, width: u32, height: u32) -> Output {
+        self.render_at(source, width, height, (width, height))
+    }
+
+    /// Downsample at rasterization time. The frame program and SVG layout
+    /// always receive the original dimensions, even for a small preview.
+    pub fn render_at(&self, source: &str, width: u32, height: u32, target: (u32, u32)) -> Output {
         if !(1..=8192).contains(&width) || !(1..=8192).contains(&height) || width * height > 1 << 24
         {
             return Err("Invalid frame dimensions (limit 8192 per side and 16 megapixels)".into());
+        }
+        if !(1..=width).contains(&target.0) || !(1..=height).contains(&target.1) {
+            return Err("Invalid preview dimensions".into());
         }
         if source.len() > 65536 {
             return Err("Frame source exceeds 64 KiB".into());
@@ -76,6 +86,7 @@ impl Renderer {
             .send(Job {
                 source: source.into(),
                 size: (width, height),
+                target,
                 reply,
             })
             .map_err(|_| "Preview worker unavailable")?;
@@ -86,6 +97,7 @@ impl Renderer {
 struct Cached {
     source: String,
     size: (u32, u32),
+    target: (u32, u32),
     js: Arc<str>,
     preview: Arc<Preview>,
 }
@@ -136,18 +148,18 @@ impl Worker {
         }
     }
 
-    fn run(&mut self, source: String, size: (u32, u32)) -> Output {
+    fn run(&mut self, source: String, size: (u32, u32), target: (u32, u32)) -> Output {
         if let Some(i) = self
             .recent
             .iter()
-            .position(|e| e.size == size && e.source == source)
+            .position(|e| e.size == size && e.target == target && e.source == source)
             && let Some(entry) = self.recent.remove(i)
         {
             let preview = entry.preview.clone();
             self.recent.push_front(entry);
             return Ok(preview);
         }
-        let mut pixels = tiny_skia::Pixmap::new(size.0, size.1).ok_or("Invalid image size")?;
+        let mut pixels = tiny_skia::Pixmap::new(target.0, target.1).ok_or("Invalid image size")?;
         let js = if source.trim().is_empty() {
             pixels.fill(tiny_skia::Color::WHITE);
             Arc::from("")
@@ -157,7 +169,7 @@ impl Worker {
                 None => Arc::from(compile(&source)?),
             };
             let svg = execute(&js, size)?;
-            paint(&self.fonts, &svg, &mut pixels)?;
+            paint(&self.fonts, &svg, size, &mut pixels)?;
             js
         };
         let png = pixels.encode_png().map_err(|e| e.to_string())?;
@@ -168,6 +180,7 @@ impl Worker {
         self.recent.push_front(Cached {
             source,
             size,
+            target,
             js,
             preview: preview.clone(),
         });
@@ -239,6 +252,7 @@ fn execute(js: &str, (width, height): (u32, u32)) -> Result<String, String> {
 fn paint(
     fonts: &usvg::FontdbResolver,
     svg: &str,
+    size: (u32, u32),
     pixels: &mut tiny_skia::Pixmap,
 ) -> Result<(), String> {
     use usvg::roxmltree::{Document, ParsingOptions};
@@ -279,8 +293,7 @@ fn paint(
     let options = usvg::Options {
         max_depth: 64,
         font_family: "sans-serif".into(),
-        default_size: usvg::Size::from_wh(pixels.width() as f32, pixels.height() as f32)
-            .ok_or("Invalid size")?,
+        default_size: usvg::Size::from_wh(size.0 as f32, size.1 as f32).ok_or("Invalid size")?,
         ..Default::default()
     };
     let resolvers = usvg::Resolvers {

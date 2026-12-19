@@ -4,19 +4,21 @@ use hoop_core::{
     library::{Change, Details, Edit, Entry, Library, Provider},
 };
 use hoop_design::chrome::{Action, Controls};
-use hoop_ui::desktop::{Desktop, Host, Update};
+use hoop_ui::desktop::{Desktop, Host, PreviewRequest, Update};
 use rune::{Env, MagnifyEvent, Runtime, WheelEvent};
 use std::{cell::RefCell, rc::Rc};
 
 #[derive(Default, Clone)]
-struct Recorder(Rc<RefCell<Vec<Change>>>);
+struct Recorder(Rc<RefCell<Vec<Change>>>, Rc<RefCell<Vec<PreviewRequest>>>);
 
 impl Host for Recorder {
     fn start(&mut self, _: rune::Waker) {}
     fn poll(&mut self) -> Option<Update> {
         None
     }
-    fn request(&self, _: &Entry, _: FrameId) {}
+    fn request(&self, _: &Entry, request: PreviewRequest) {
+        self.1.borrow_mut().push(request);
+    }
     fn now(&self) -> i64 {
         1
     }
@@ -202,5 +204,57 @@ fn feedback_moves_between_board_and_panel_without_changing_shortcuts_while_typin
             .comments[1]
             .solved
     );
+    Ok(())
+}
+
+#[test]
+fn three_large_visible_frames_settle_without_requesting_each_other_again()
+-> Result<(), &'static str> {
+    let host = Recorder::default();
+    let mut library = Library::default();
+    library.register("Alma");
+    library.add(host.local_details("Samples".into()), ThreadId(0));
+    let project = ProjectId(1);
+    let mut edits = Vec::new();
+    for x in [0., 4200., 8400.] {
+        edits.push(Edit::Create {
+            name: "Poster".into(),
+            bounds: Bounds::new(CanvasPoint { x, y: 1200. }, 4096., 4096.).map_err(|_| "bounds")?,
+            content: String::new(),
+        });
+    }
+    library
+        .commit(project, edits, "Posters", 1)
+        .ok_or("commit")?;
+    let camera = Camera::default().zoom_at(ScreenPoint { x: 0., y: 0. }, 0.0625);
+    library.move_camera(project, camera);
+    let mut desktop = Desktop::new(library, Box::new(host.clone()));
+    desktop.act(Action::Open(project));
+    let mut rt = Runtime::new(
+        desktop,
+        |s, cx| s.view(cx).into(),
+        (900., 720.),
+        Env::new(true, 1.),
+    );
+    rt.frame(0.);
+    let requests = host.1.take();
+    assert_eq!(requests.len(), 3);
+    for request in requests {
+        let (w, h) = request.target;
+        assert_eq!((w, h), (2048, 2048));
+        let preview = hoop_design::Preview::from_rgba(w, h, vec![0; (w * h * 4) as usize]);
+        rt.update(|s, _| s.preview_ready(request, preview));
+    }
+    rt.frame(0.016);
+    assert!(host.1.borrow().is_empty());
+    // Zooming in should request the original resolution for the remaining frame.
+    rt.update(|s, _| {
+        s.agent_update(|library, _| {
+            library.move_camera(project, Camera::default().pan(0., -1200.));
+            None
+        });
+    });
+    rt.frame(0.016);
+    assert!(matches!(host.1.borrow().as_slice(), [request] if request.target == (4096,4096)));
     Ok(())
 }

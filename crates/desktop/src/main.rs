@@ -26,9 +26,13 @@ impl Host for Local {
     fn poll(&mut self) -> Option<hoop_ui::desktop::Update> {
         self.bridge.as_mut()?.poll()
     }
-    fn request(&self, entry: &hoop_core::library::Entry, id: hoop_core::FrameId) {
+    fn request(
+        &self,
+        entry: &hoop_core::library::Entry,
+        request: hoop_ui::desktop::PreviewRequest,
+    ) {
         if let Some(b) = &self.bridge {
-            b.request(entry, id);
+            b.request(entry, request);
         }
     }
     fn integrated(&self) -> bool {

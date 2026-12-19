@@ -2,34 +2,41 @@
 //! the renderer or an MCP client on the UI thread.
 use hoop_core::{FrameId, library::Entry};
 use hoop_design::Preview;
-use hoop_ui::desktop::{Desktop, Update};
-use std::{cell::RefCell, collections::BTreeMap, sync::mpsc, thread};
+use hoop_ui::desktop::{Desktop, PreviewRequest, Update};
+use std::{cell::RefCell, collections::BTreeSet, sync::mpsc, thread};
+
+const MAX_PENDING: usize = 16;
 
 struct Job {
-    id: FrameId,
-    iteration: u64,
+    request: PreviewRequest,
     source: String,
     width: u32,
     height: u32,
 }
 
 impl Job {
-    fn new(entry: &Entry, id: FrameId) -> Option<Self> {
+    fn new(entry: &Entry, request: PreviewRequest) -> Option<Self> {
+        let id = request.id;
         let meta = entry.meta(id)?;
         let (_, w, h) = entry.project.frame(id)?.bounds.geometry();
         Some(Self {
-            id,
-            iteration: meta.iteration,
+            request,
             source: meta.content.clone(),
             width: w.round() as u32,
             height: h.round() as u32,
         })
     }
     fn render(&self) -> Option<Preview> {
-        match hoop_runtime::Renderer::default().render(&self.source, self.width, self.height) {
-            Ok(p) => Preview::from_rgba(self.width, self.height, p.rgba.clone()),
+        let target = self.request.target;
+        match hoop_runtime::Renderer::default().render_at(
+            &self.source,
+            self.width,
+            self.height,
+            target,
+        ) {
+            Ok(p) => Preview::from_rgba(target.0, target.1, p.rgba.clone()),
             Err(e) => {
-                eprintln!("Hoop: preview {:?}: {e}", self.id);
+                eprintln!("Hoop: preview {:?}: {e}", self.request.id);
                 None
             }
         }
@@ -41,29 +48,33 @@ pub fn preload(s: &mut Desktop) {
         .library
         .projects
         .iter()
-        .flat_map(|e| e.metadata.keys().filter_map(|&id| Job::new(e, id)))
+        .flat_map(|e| {
+            e.metadata
+                .keys()
+                .filter_map(|&id| Job::new(e, PreviewRequest::new(e, id, e.metadata.len())?))
+        })
         .collect();
     for job in jobs {
-        s.preview_ready(job.id, job.iteration, job.render());
+        s.preview_ready(job.request, job.render());
     }
 }
 
 pub struct Bridge {
     pub threads: Option<crate::threads::Worker>,
     queue: mpsc::SyncSender<Job>,
-    pending: RefCell<BTreeMap<FrameId, u64>>,
-    ready: mpsc::Receiver<(FrameId, u64, Option<Preview>)>,
+    pending: RefCell<BTreeSet<FrameId>>,
+    ready: mpsc::Receiver<(PreviewRequest, Option<Preview>)>,
     requests: mpsc::Receiver<hoop_server::Request>,
 }
 
 impl Bridge {
     pub fn start(wake: rune::Waker, serve: bool) -> Self {
-        let (queue, rx) = mpsc::sync_channel::<Job>(16);
+        let (queue, rx) = mpsc::sync_channel::<Job>(MAX_PENDING);
         let (tx, ready) = mpsc::sync_channel(2);
         let notify = wake.clone();
         thread::spawn(move || {
             for job in rx {
-                if tx.send((job.id, job.iteration, job.render())).is_err() {
+                if tx.send((job.request, job.render())).is_err() {
                     break;
                 }
                 notify();
@@ -92,25 +103,25 @@ impl Bridge {
             requests,
         }
     }
-    pub fn request(&self, entry: &Entry, id: FrameId) {
-        let Some(meta) = entry.meta(id) else { return };
+    pub fn request(&self, entry: &Entry, request: PreviewRequest) {
+        // At most one in-flight job per frame. Completion wakes the UI,
+        // which will request a newer iteration or raster size if necessary.
         let mut pending = self.pending.borrow_mut();
-        if pending.get(&id) != Some(&meta.iteration)
-            && let Some(job) = Job::new(entry, id)
+        if pending.len() < MAX_PENDING
+            && !pending.contains(&request.id)
+            && let Some(job) = Job::new(entry, request)
             && self.queue.try_send(job).is_ok()
         {
-            pending.insert(id, meta.iteration);
+            pending.insert(request.id);
         }
     }
     pub fn poll(&mut self) -> Option<Update> {
         if let Some(response) = self.threads.as_ref().and_then(|w| w.poll()) {
             return Some(Box::new(move |s| s.thread_response(response)));
         }
-        if let Ok((id, iteration, preview)) = self.ready.try_recv() {
-            if self.pending.get_mut().get(&id) == Some(&iteration) {
-                self.pending.get_mut().remove(&id);
-            }
-            return Some(Box::new(move |s| s.preview_ready(id, iteration, preview)));
+        if let Ok((request, preview)) = self.ready.try_recv() {
+            self.pending.get_mut().remove(&request.id);
+            return Some(Box::new(move |s| s.preview_ready(request, preview)));
         }
         let request = self.requests.try_recv().ok()?;
         Some(Box::new(move |s| {
