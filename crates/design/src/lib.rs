@@ -193,3 +193,4 @@ pub const SERIF: &[u8] = include_bytes!("../assets/GeistSerif.ttf");
 pub mod chrome;
 
 pub mod board;
+pub mod gestures;

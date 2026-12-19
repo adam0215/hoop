@@ -42,3 +42,12 @@ mod tests {
         }
     }
 }
+
+/// Kanel and Lingon use the stronger half of the palette on a canvas.
+pub(crate) fn alignment(dark: bool) -> Color {
+    Color::srgb(if dark { LIGHT[6].0 } else { DARK[6].0 })
+}
+
+pub(crate) fn favorite(dark: bool) -> Color {
+    Color::srgb(if dark { LIGHT[5].0 } else { DARK[5].0 })
+}
