@@ -258,7 +258,7 @@ fn projects(lib: &Library) -> Value {
         .map(|e| {
             json!({
                 "project": e.project.id().0, "thread": e.project.thread().0, "name": e.details.name,
-                "created": e.details.created, "external_thread": e.details.external_thread
+                "provider": format!("{:?}", e.details.provider).to_lowercase(), "created": e.details.created, "external_thread": e.details.external_thread
             })
         })
         .collect::<Vec<_>>();
@@ -373,6 +373,7 @@ pub(super) fn run(
             let thread = if v.get("thread").is_some() {
                 lib.projects
                     .iter()
+                    .filter(|e| e.details.provider == hoop_core::library::Provider::Local)
                     .map(|e| e.project.thread())
                     .find(|t| Some(t.0) == v["thread"].as_u64())
                     .ok_or("Unknown thread")?
@@ -437,7 +438,9 @@ pub(super) fn run(
     };
     let change = change.ok_or("Rejected change: check IDs, geometry, edits and local profile")?;
     let result = match &change {
-        Change::Create(id, t, _) => json!({"project":id.0,"thread":t.0}),
+        Change::Create(id, t, _) | Change::Link(id, t, _, _) => {
+            json!({"project":id.0,"thread":t.0})
+        }
         Change::Comment(c) => json!({"comment":c.id}),
         Change::Commit(rows) => {
             let revisions = rows
