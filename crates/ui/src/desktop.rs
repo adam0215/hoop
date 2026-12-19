@@ -14,7 +14,7 @@ use hoop_core::library::{Change, Details, LOCAL_USER, Library, Sort};
 use hoop_core::{Camera, ProjectId, ThreadId};
 use hoop_design::{
     Cx, Theme, Tile,
-    board::{Board, Gesture, Motion, Navigation, PAD},
+    board::{Board, Gesture, Motion, Navigation, PAD, Panel},
     chrome::{Action, Chrome, Controls, Home, Page, ProjectRow, TextEdit},
 };
 
@@ -50,12 +50,10 @@ pub struct Desktop {
     connections: threads::Connections,
     route: Route,
     return_to: Route,
-    panels: BTreeMap<ProjectId, (bool, bool)>,
     search: TextEdit,
     name: TextEdit,
     sort: Sort,
     menu: bool,
-    comments: bool,
     base: Camera,
     drag: Camera,
     motion: Motion,
@@ -81,12 +79,10 @@ impl Desktop {
             connections: Default::default(),
             route,
             return_to: Route::Home,
-            panels: BTreeMap::new(),
             search: TextEdit::new(""),
             name: TextEdit::new(""),
             sort: Sort::Newest,
             menu: false,
-            comments: false,
             base: Camera::default(),
             drag: Camera::default(),
             motion: Motion::default(),
@@ -207,8 +203,7 @@ impl Desktop {
                             size,
                             thread: self.thread_view(entry),
                             motion: &self.motion,
-                            sidebar: self.comments,
-                            history: self.sidebar.history,
+                            panel: self.panel(),
                             space: self.gestures.space,
                         },
                         surface,
@@ -223,7 +218,7 @@ impl Desktop {
     }
 
     fn available(&self, size: (f32, f32)) -> (f32, f32) {
-        let inset = hoop_design::board::panel_inset(size.0, self.comments, self.sidebar.history);
+        let inset = hoop_design::board::panel_inset(size.0, self.panel());
         ((size.0 - inset).max(1.), size.1)
     }
 
@@ -280,10 +275,6 @@ impl Controls for Desktop {
             return;
         }
         if matches!(action, Action::Open(_) | Action::Back | Action::Settings) {
-            if let Route::Canvas(id) = self.route {
-                self.panels
-                    .insert(id, (self.comments, self.sidebar.history));
-            }
             self.cancel_draft();
             self.gestures = Default::default();
         }
@@ -295,8 +286,6 @@ impl Controls for Desktop {
                     self.route = Route::Canvas(id);
                     self.base = e.camera;
                     self.motion.reset();
-                    (self.comments, self.sidebar.history) =
-                        self.panels.get(&id).copied().unwrap_or_default();
                 }
             }
             Action::Back => {
@@ -348,11 +337,7 @@ impl Controls for Desktop {
                     self.act(Action::Open(id));
                 }
             }
-            Action::Comments => {
-                if matches!(self.route, Route::Canvas(_)) {
-                    self.comments = !self.comments;
-                }
-            }
+            Action::Comments => self.toggle_panel(Panel::Comments),
         }
         if matches!(action, Action::Open(_) | Action::Back | Action::Settings) {
             self.watch_thread();

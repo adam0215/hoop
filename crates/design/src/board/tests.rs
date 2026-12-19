@@ -4,12 +4,12 @@ use hoop_domain::{FrameId, ProjectId, UserId};
 use rune::{Env, Runtime};
 
 #[test]
-fn narrow_windows_stack_panels_in_one_rail() {
-    assert_eq!(panel_inset(1440., false, false), 0.);
-    assert_eq!(panel_inset(1440., true, false), 344.);
-    assert_eq!(panel_inset(1440., false, true), 344.);
-    assert_eq!(panel_inset(1440., true, true), 672.);
-    assert_eq!(panel_inset(900., true, true), 344.);
+fn either_panel_uses_a_single_rail_at_every_width() {
+    for w in [900., 1440.] {
+        assert_eq!(panel_inset(w, None), 0.);
+        assert_eq!(panel_inset(w, Some(Panel::Comments)), 344.);
+        assert_eq!(panel_inset(w, Some(Panel::History)), 344.);
+    }
 }
 
 struct State {
