@@ -1,5 +1,5 @@
 use crate::Previews;
-use alloc::{boxed::Box, format, string::String};
+use alloc::{boxed::Box, collections::BTreeMap, format, string::String};
 use hoop_core::library::{Change, Details, LOCAL_USER, Library, Sort};
 use hoop_core::{Camera, Command, ProjectId, ThreadId};
 use hoop_design::{
@@ -26,6 +26,8 @@ pub struct Desktop {
     pub library: Library,
     host: Box<dyn Host>,
     route: Route,
+    return_to: Route,
+    panels: BTreeMap<ProjectId, bool>,
     search: TextEdit,
     name: TextEdit,
     sort: Sort,
@@ -49,6 +51,8 @@ impl Desktop {
             library,
             host,
             route,
+            return_to: Route::Home,
+            panels: BTreeMap::new(),
             search: TextEdit::new(""),
             name: TextEdit::new(""),
             sort: Sort::Newest,
@@ -171,11 +175,22 @@ impl Controls for Desktop {
                     self.route = Route::Canvas(id);
                     self.base = e.camera;
                     self.motion.reset();
-                    self.comments = false;
+                    self.comments = self.panels.get(&id).copied().unwrap_or(false);
                 }
             }
-            Action::Back => self.route = Route::Home,
-            Action::Settings => self.route = Route::Settings,
+            Action::Back => {
+                self.route = if self.route == Route::Settings {
+                    self.return_to
+                } else {
+                    Route::Home
+                };
+            }
+            Action::Settings => {
+                if self.route != Route::Settings {
+                    self.return_to = self.route;
+                    self.route = Route::Settings;
+                }
+            }
             Action::Appearance(a) => {
                 self.library.appearance = a;
                 self.host.save(Change::Appearance(a));
@@ -202,7 +217,12 @@ impl Controls for Desktop {
                     self.act(Action::Open(id));
                 }
             }
-            Action::Comments => self.comments = !self.comments,
+            Action::Comments => {
+                if let Route::Canvas(id) = self.route {
+                    self.comments = !self.comments;
+                    self.panels.insert(id, self.comments);
+                }
+            }
         }
     }
 }

@@ -324,6 +324,26 @@ mod tests {
         assert_eq!(rt.state.route(), Route::Home);
     }
     #[test]
+    fn settings_return_to_the_active_project_and_panels_are_project_local() {
+        let mut rt = runtime();
+        click(&mut rt, "project-1");
+        click(&mut rt, "comments");
+        rt.update(|s, _| s.act(Action::Settings));
+        rt.frame(0.016);
+        click(&mut rt, "dark");
+        click(&mut rt, "back");
+        assert_eq!(rt.state.route(), Route::Canvas(ProjectId(1)));
+        assert!(rt.find("comments-panel").is_some());
+        click(&mut rt, "back");
+        click(&mut rt, "project-2");
+        assert!(rt.find("comments-panel").is_none());
+        click(&mut rt, "back");
+        click(&mut rt, "project-1");
+        assert!(rt.find("comments-panel").is_some());
+        assert_eq!(rt.state.library.appearance, Appearance::Dark);
+    }
+
+    #[test]
     fn create_pan_and_reopen() {
         let mut rt = runtime();
         click(&mut rt, "new");
