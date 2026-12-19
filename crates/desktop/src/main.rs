@@ -233,12 +233,16 @@ fn arrow_key(event: &rune::KeyEvent) -> Option<Arrow> {
     if mods.cmd || mods.ctrl || mods.alt || mods.logo {
         return None;
     }
-    match event.key {
-        rune::Key::Left => Some(Arrow::Left),
-        rune::Key::Right => Some(Arrow::Right),
-        rune::Key::Up => Some(Arrow::Up),
-        rune::Key::Down => Some(Arrow::Down),
-        _ => None,
+    if let rune::Key::Left = event.key {
+        Some(Arrow::Left)
+    } else if let rune::Key::Right = event.key {
+        Some(Arrow::Right)
+    } else if let rune::Key::Up = event.key {
+        Some(Arrow::Up)
+    } else if let rune::Key::Down = event.key {
+        Some(Arrow::Down)
+    } else {
+        None
     }
 }
 
