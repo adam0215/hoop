@@ -191,6 +191,7 @@ fn dispatch(params: Value, send: &impl Fn(Request)) -> Result<Output, String> {
 }
 
 fn call(params: Value, send: &impl Fn(Request), renderer: &Renderer) -> Result<Value, String> {
+    tools::check_arguments(&params)?;
     if params["name"] == "commit_frames" {
         tools::validate_previews(&params["arguments"], send, renderer)?;
     }

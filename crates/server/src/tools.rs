@@ -132,6 +132,34 @@ pub(super) fn list() -> Vec<Value> {
     tools
 }
 
+// Fail closed on misspelled arguments, particularly a mistyped frame ID
+// which would otherwise turn an update into creation.
+pub(super) fn check_arguments(params: &Value) -> Result<(), String> {
+    static TOOLS: std::sync::LazyLock<Vec<Value>> = std::sync::LazyLock::new(list);
+    let schema = &TOOLS
+        .iter()
+        .find(|t| t["name"] == params["name"])
+        .ok_or("Unknown tool")?["inputSchema"];
+    let args = &params["arguments"];
+    check_object(args, schema)?;
+    if let Some(edits) = args["edits"].as_array() {
+        for edit in edits {
+            check_object(edit, &schema["properties"]["edits"]["items"])?;
+        }
+    }
+    Ok(())
+}
+
+fn check_object(v: &Value, schema: &Value) -> Result<(), String> {
+    let obj = v.as_object().ok_or("Expected an object")?;
+    for key in obj.keys() {
+        if schema["properties"].get(key).is_none() {
+            return Err(format!("Unknown argument {key}"));
+        }
+    }
+    Ok(())
+}
+
 fn int(v: &Value, key: &str) -> Result<u64, String> {
     v[key]
         .as_u64()

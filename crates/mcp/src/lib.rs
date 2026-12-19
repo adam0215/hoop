@@ -52,6 +52,8 @@ pub fn dispatch_with_save(
         let frame = *project.frame(id).ok_or(Error::UnknownFrame)?;
         let name = project.frame_name(id).ok_or(Error::UnknownFrame)?;
         save(Change::FrameCreated(frame, name.into()));
+    } else if let Command::Move(id, origin) = command {
+        save(Change::Move(id, origin));
     }
     Ok(id)
 }
