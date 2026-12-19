@@ -73,7 +73,7 @@ const PANEL_PAD: f32 = 18.;
 const BUBBLE_X: f32 = 14.;
 const MIN_BUBBLE_WIDTH: f32 = 176.;
 const AVATAR_OVERLAP: f32 = 4.;
-const CUTOUT_RADIUS: f32 = corners::AVATAR + 6.;
+const CUTOUT_RADIUS: f32 = corners::AVATAR + 4.;
 
 fn single_line_width(text_width: f32, available: f32) -> f32 {
     (text_width.ceil() + 2. * BUBBLE_X)
