@@ -76,7 +76,7 @@ const PANEL_PAD: f32 = 18.;
 const BUBBLE_X: f32 = 14.;
 const MIN_BUBBLE_WIDTH: f32 = 176.;
 const AVATAR_OVERLAP: f32 = 4.;
-mod notch;
+pub(crate) mod notch;
 mod review;
 pub use review::SidebarControls;
 
@@ -298,7 +298,12 @@ impl Chrome {
                 .cursor(review::expand_cursor(expanded))
                 .on_press(move |s: &mut S| s.expand_comment(id));
         }
-        let mut card = col().w_full().hover_group().child(header).child(bubble);
+        let mut card = col()
+            .key(format!("review-{id}"))
+            .w_full()
+            .hover_group()
+            .child(header)
+            .child(bubble);
         if solved {
             card = card.child(
                 row()
@@ -430,6 +435,7 @@ impl Chrome {
         let mut right = w - 16.;
         let mut y = 16.;
         let mut buttons = row()
+            .key("panel-buttons")
             .gap(4.)
             .center_y()
             .h(BAR_HEIGHT)
@@ -469,6 +475,7 @@ impl Chrome {
         }
         let width = (right - 16.).min(324.);
         let bar = row()
+            .key("project-title")
             .absolute(16., 16.)
             .h(BAR_HEIGHT)
             .center_y()

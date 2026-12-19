@@ -222,24 +222,24 @@ impl Chrome {
                     .child(label(initials, ty::TOOLBAR, ink)),
             ));
             let scale = open.scale;
-            let width = ((open.size.0 - 2. * EDGE) / scale).clamp(112., 286.);
+            let (x, y) = (open.screen.origin.x as f32, open.screen.origin.y as f32);
+            let right = (open.size.0 - x - EDGE) / scale;
+            let left_space = (x - EDGE) / scale;
+            let left = right < 286. && left_space > right;
+            let width = right.max(left_space).clamp(112., 286.);
             let inner = width - 2. * INSET;
             let (_, body) = rune::text::measure(pin.text, &[], ty::BODY, Some(inner));
             let header = 2. * INSET + 36.;
+            let below = (open.size.1 - y - EDGE) / scale;
+            let top = (y - 74.) / scale;
+            let above = below < header + body.ceil() && top > below;
             let h = (header + body.ceil())
-                .min((open.size.1 - 100.) / scale)
+                .min(below.max(top))
                 .max(header + ty::BODY.line_height);
-            let mut anchor = open.screen;
-            anchor.width = 0.;
-            anchor.height = 0.;
-            let (x, y) = place(
-                anchor,
-                open.size,
-                (width * scale, h * scale),
-                (radius - 4.) * scale,
-            );
-            let dx = radius + (x - anchor.origin.x as f32) / scale;
-            let dy = radius + (y - anchor.origin.y as f32) / scale;
+            let dx = if left { radius - width } else { radius };
+            let dy = if above { radius - h } else { radius };
+            let background =
+                crate::board::notch::corner(width, h, left, above, self.panel, self.line);
             let details = col()
                 .min_w(0.)
                 .grow(1.)
@@ -250,14 +250,14 @@ impl Chrome {
                 .absolute(dx, dy)
                 .size(width, h)
                 .padding(INSET)
-                .radius(corners::PANEL)
-                .fill(self.panel)
-                .border(1., self.line)
+                .child(background)
                 .hit()
                 .child(
                     row()
                         .center_y()
                         .h(32.)
+                        .pl(if !left && !above { 9. } else { 0. })
+                        .pr(if left && !above { 9. } else { 0. })
                         .child(details)
                         .child(self.review_actions::<S>(id, pin.solved, true)),
                 )
