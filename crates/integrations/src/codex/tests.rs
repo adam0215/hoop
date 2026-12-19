@@ -100,3 +100,14 @@ fn disposable_codex_reads_stdio_and_proxy() -> Result<(), Box<dyn std::error::Er
     result?;
     Ok(())
 }
+
+#[test]
+fn simulator_protocol_contract() -> std::io::Result<()> {
+    let simulator = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("simulator");
+    let status = Command::new("python3")
+        .arg("-B")
+        .arg(simulator.join("test_simulator.py"))
+        .status()?;
+    assert!(status.success());
+    Ok(())
+}
