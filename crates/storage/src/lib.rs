@@ -36,4 +36,4 @@ mod tests {
 }
 
 mod library;
-pub use library::{date, local_project};
+pub use library::{date, local_project, time};
