@@ -1,3 +1,4 @@
+use crate::typography as typeface;
 use crate::{
     Surface,
     chrome::{Action, Chrome, Controls, Page, label},
@@ -145,17 +146,21 @@ impl Chrome {
                 list = list.child(
                     col()
                         .gap(6.)
-                        .child(label(&format!("Frame {}", frame + 1), 13., self.muted))
+                        .child(label(
+                            &format!("Frame {}", frame + 1),
+                            typeface::CAPTION,
+                            self.muted,
+                        ))
                         .child(
                             rune::text(body.to_owned())
                                 .wrap()
                                 .color(self.fg)
-                                .font(super::chrome::font(16.)),
+                                .font(typeface::BODY),
                         ),
                 );
             }
             if !any {
-                list = list.child(label("No comments yet", 15., self.muted));
+                list = list.child(label("No comments yet", typeface::CONTROL, self.muted));
             }
             let panel = col()
                 .key("comments-panel")
@@ -171,7 +176,7 @@ impl Chrome {
                 .child(
                     row()
                         .center_y()
-                        .child(label("Comments", 23., self.fg).grow(1.))
+                        .child(label("Comments", typeface::HEADING, self.fg).grow(1.))
                         .child(self.button::<S>(
                             "close-comments",
                             "Close comments",
@@ -212,7 +217,7 @@ impl Chrome {
             .child(self.button::<S>("back", "Back to projects", Symbol::Back, Action::Back));
         let bar = if width > 100. {
             bar.max_w(width)
-                .child(label(b.name, 16., self.fg).shrink().min_w(0.))
+                .child(label(b.name, typeface::BODY, self.fg).shrink().min_w(0.))
                 .child(el().w(8.))
         } else {
             bar

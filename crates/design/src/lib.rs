@@ -12,6 +12,8 @@ impl Theme {
     pub fn new(dark: bool) -> Self {
         let mut kit = Kit::neutral(dark);
         let palette = chrome::Chrome::new(dark);
+        kit.ty.ui_medium = typography::TOOLBAR;
+        kit.ty.small_medium = typography::FRAME_LABEL;
         kit.c.bg_deep = palette.bg;
         kit.c.bg_base = palette.panel;
         kit.c.border_base = palette.line;
@@ -179,6 +181,7 @@ impl From<Surface<'_>> for El {
 }
 
 mod icons;
+mod typography;
 pub const SERIF: &[u8] = include_bytes!("../assets/GeistSerif.ttf");
 pub mod chrome;
 

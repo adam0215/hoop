@@ -1,5 +1,6 @@
 //! Shared chrome. Keep Rune builders and typography inside hoop-design.
 use crate::icons::Symbol;
+use crate::typography as typeface;
 use hoop_domain::{Appearance, ProjectId, Provider, Sort};
 pub use rune::TextEdit;
 use rune::{Align, Color, Cursor, El, ScrollSpec, TextStyle, col, el, row, text, text_input};
@@ -57,17 +58,9 @@ pub struct Chrome {
     claude: Color,
 }
 
-pub(crate) fn font(size: f32) -> TextStyle {
-    TextStyle::new(size, 400.)
+pub(crate) fn label(value: &str, style: TextStyle, color: Color) -> El {
+    text(value.to_owned()).font(style).color(color).truncate()
 }
-pub(crate) fn label(value: &str, size: f32, color: Color) -> El {
-    text(value.to_owned())
-        .font(font(size))
-        .color(color)
-        .truncate()
-}
-
-const SORT_SIZE: f32 = 14.;
 
 fn sort_label(sort: Sort) -> &'static str {
     match sort {
@@ -119,7 +112,7 @@ impl Chrome {
 
     fn header<S: Controls>(&self, width: f32, home: bool) -> El {
         let start = if home {
-            text("Hoop").font(font(24.)).color(self.fg)
+            text("Hoop").font(typeface::HEADING).color(self.fg)
         } else {
             self.button::<S>("back", "Back to projects", Symbol::Back, Action::Back)
         };
@@ -144,6 +137,11 @@ impl Chrome {
     }
 
     fn option<S: Controls>(&self, key: &str, name: &str, active: bool, action: Action) -> El {
+        let style = if matches!(action, Action::Sort(_)) {
+            typeface::MENU
+        } else {
+            typeface::CONTROL
+        };
         let mut item = row()
             .key(key.to_owned())
             .w_full()
@@ -158,18 +156,7 @@ impl Chrome {
             .label(name.to_owned())
             .cursor(Cursor::Pointer)
             .on_press(move |s: &mut S| s.act(action))
-            .child(
-                label(
-                    name,
-                    if matches!(action, Action::Sort(_)) {
-                        SORT_SIZE
-                    } else {
-                        15.
-                    },
-                    self.fg,
-                )
-                .grow(1.),
-            );
+            .child(label(name, style, self.fg).grow(1.));
         if active {
             item = item.child(Symbol::Selected.draw(16., self.fg));
         }
@@ -195,7 +182,7 @@ impl Chrome {
             .w(width)
             .h(60.)
             .center()
-            .child(text("Projects").font(font(46.)).color(self.fg));
+            .child(text("Projects").font(typeface::DISPLAY).color(self.fg));
         root = root.child(heading);
         let mut search = row()
             .absolute(left, y + 90.)
@@ -206,7 +193,7 @@ impl Chrome {
             .center_y()
             .child(Symbol::Search.draw(16., self.muted))
             .child(
-                text_input(home.search, font(15.))
+                text_input(home.search, typeface::CONTROL)
                     .single_line()
                     .key("search")
                     .label("Search projects")
@@ -236,7 +223,7 @@ impl Chrome {
             .h(34.)
             .center_y()
             .on_press(|s: &mut S| s.act(Action::ToggleSort))
-            .child(label(sort_label(home.sort), SORT_SIZE, self.muted))
+            .child(label(sort_label(home.sort), typeface::MENU, self.muted))
             .child(Symbol::Sort.draw(14., self.muted));
         root = root.child(search.child(sort));
         let mut list = col()
@@ -271,8 +258,8 @@ impl Chrome {
                 .min_w(0.)
                 .grow(1.)
                 .gap(4.)
-                .child(label(project.name, 16., self.fg).w_full())
-                .child(meta.child(label(project.date, 12., self.muted)));
+                .child(label(project.name, typeface::BODY, self.fg).w_full())
+                .child(meta.child(label(project.date, typeface::METADATA, self.muted)));
             let item = row()
                 .key(format!("project-{}", id.0))
                 .role("button")
@@ -307,9 +294,9 @@ impl Chrome {
                     .cursor(Cursor::Pointer)
                     .on_press(|s: &mut S| s.act(Action::New))
                     .child(Symbol::Create.draw(16., self.fg))
-                    .child(label("Create a project", 16., self.fg))
+                    .child(label("Create a project", typeface::BODY, self.fg))
             } else {
-                label("No matching projects", 15., self.muted)
+                label("No matching projects", typeface::CONTROL, self.muted)
             };
             list = list.child(row().center().w_full().h(110.).child(empty));
         }
@@ -347,7 +334,7 @@ impl Chrome {
     pub fn settings<S: Controls>(&self, size: (f32, f32), mode: Appearance) -> Page {
         let mut group = col()
             .gap(4.)
-            .child(label("Appearance", 16., self.muted).h(32.));
+            .child(label("Appearance", typeface::BODY, self.muted).h(32.));
         for (key, title, value) in [
             ("system", "System", Appearance::System),
             ("light", "Light", Appearance::Light),
@@ -360,7 +347,7 @@ impl Chrome {
     }
 
     pub fn new_project<S: Controls>(&self, size: (f32, f32), name: &TextEdit) -> Page {
-        let input = text_input(name, font(18.))
+        let input = text_input(name, typeface::LARGE_INPUT)
             .key("title")
             .autofocus()
             .label("Project name")
@@ -390,7 +377,7 @@ impl Chrome {
             })
             .radius(9.)
             .on_press(|s: &mut S| s.act(Action::Create))
-            .child(label("Create project", 16., self.bg));
+            .child(label("Create project", typeface::BODY, self.bg));
         self.detail::<S>(
             size,
             "New project",
@@ -411,7 +398,11 @@ impl Chrome {
                         .absolute((w - width) * 0.5, (h * 0.21).clamp(72., 200.))
                         .w(width)
                         .gap(34.)
-                        .child(row().center().h(56.).child(label(title, 40., self.fg)))
+                        .child(row().center().h(56.).child(label(
+                            title,
+                            typeface::PAGE_TITLE,
+                            self.fg,
+                        )))
                         .child(content),
                 ),
         )
