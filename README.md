@@ -41,3 +41,13 @@ Send JSON-RPC 2.0 POST requests with `Content-Type: application/json`. Hoop nego
 The HTTP worker validates rendered content off the UI thread. The desktop applies accepted operations through the same live library and background writer as local edits. Success acknowledges application to the open library. The database writer flushes asynchronously. A request may contain up to 2 MiB of JSON and each commit supports up to 64 edits.
 
 Run `cargo test -p hoop-server` for transport and workflow tests. Run `scripts/check` for workspace checks.
+
+## Review a design
+
+Open a project, then ask the connected agent to create variants with `commit_frames`. [Frame programs](crates/runtime/README.md) are JS or TS function bodies returning SVG. A commit can edit several designs. Each affected frame advances by one iteration. Moving or favoriting a frame leaves that count unchanged.
+
+- Scroll a mouse wheel to zoom around the pointer. Pan with two fingers or by holding Space and dragging. Pinch to zoom.
+- Drag a title to move its frame. Orange guides show when edges snap. Click the heart to favorite and the info button to inspect the frame.
+- Click the artwork for point feedback or drag a region. Enter sends, Shift+Enter inserts a line break and Escape dismisses the draft.
+- Press C to toggle canvas comments and B to toggle the review panel. Click a frame name in Comments or Activity to center it. Hover a pin or comment to resolve, reopen or delete. Deletion is immediate.
+- Click the settings gear or use Command+Comma on macOS. Back returns to the previous screen.
