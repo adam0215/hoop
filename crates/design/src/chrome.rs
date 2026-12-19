@@ -296,12 +296,12 @@ impl Chrome {
         }
         root = root.child(list);
         if home.menu {
-            root = root.child(
-                el().absolute(0., 0.)
-                    .size(w, h)
-                    .on_press(|s: &mut S| s.act(Action::CloseMenu)),
-            );
             let mut menu = col()
+                .key("sort-menu")
+                .role("menu")
+                .label("Sort projects")
+                .modal(true, |s: &mut S| s.act(Action::CloseMenu))
+                .focus_return("sort")
                 .absolute(left + width - 174., y + 128.)
                 .w(174.)
                 .padding(5.)
@@ -343,6 +343,7 @@ impl Chrome {
     pub fn new_project<S: Controls>(&self, size: (f32, f32), name: &TextEdit) -> Page {
         let input = text_input(name, font(18.))
             .key("title")
+            .autofocus()
             .label("Project name")
             .single_line()
             .w_full()
@@ -384,6 +385,7 @@ impl Chrome {
             el().w_full()
                 .h_full()
                 .fill(self.bg)
+                .on_escape(|s: &mut S, _| s.act(Action::Back))
                 .child(self.header::<S>(w, false))
                 .child(
                     col()

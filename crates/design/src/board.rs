@@ -95,7 +95,7 @@ impl Chrome {
     ) -> Page {
         let (w, h) = b.size;
         let camera = b.camera.pan(PAD.into(), PAD.into());
-        let mut step = 24. * camera.scale();
+        let mut step = 24. * camera.scale().clamp(0.0625, 16.);
         while step < 16. {
             step *= 2.;
         }
@@ -200,6 +200,8 @@ impl Chrome {
             }
             let panel = col()
                 .key("comments-panel")
+                .focus_return("comments")
+                .on_escape(|s: &mut S, _| s.act(Action::Comments))
                 .absolute(right - rail, 16.)
                 .size(rail, h - 32.)
                 .padding(18.)
@@ -239,8 +241,11 @@ impl Chrome {
             right -= 54.;
         }
         let width = (right - 16.).min(324.);
+        let dock = row()
+            .absolute(16., 16.)
+            .w((right - 16.).max(44.))
+            .justify_end();
         let bar = row()
-            .absolute((right - width).max(8.), 16.)
             .h(44.)
             .center_y()
             .gap(4.)
@@ -251,12 +256,14 @@ impl Chrome {
             .child(self.button::<S>("back", "Back to projects", Symbol::Back, Action::Back));
         if width > 100. {
             root = root.child(
-                bar.max_w(width)
-                    .child(label(b.name, 16., self.fg).shrink().min_w(0.))
-                    .child(el().w(8.)),
+                dock.child(
+                    bar.max_w(width)
+                        .child(label(b.name, 16., self.fg).shrink().min_w(0.))
+                        .child(el().w(8.)),
+                ),
             );
         } else {
-            root = root.child(bar);
+            root = root.child(dock.child(bar));
         }
         Page(root)
     }
