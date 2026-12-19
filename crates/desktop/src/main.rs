@@ -13,6 +13,7 @@ use std::{
 };
 
 mod bridge;
+mod threads;
 struct Local {
     bridge: Option<bridge::Bridge>,
     updates: Option<Sender<Change>>,
@@ -29,6 +30,15 @@ impl Host for Local {
         if let Some(b) = &self.bridge {
             b.request(entry, id);
         }
+    }
+    fn integrated(&self) -> bool {
+        self.bridge.as_ref().is_some_and(|b| b.threads.is_some())
+    }
+    fn thread_request(&self, request: hoop_ui::desktop::threads::Request) -> bool {
+        self.bridge
+            .as_ref()
+            .and_then(|b| b.threads.as_ref())
+            .is_some_and(|w| w.request(request))
     }
     fn now(&self) -> i64 {
         chrono_now()

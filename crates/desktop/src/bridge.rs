@@ -49,6 +49,7 @@ pub fn preload(s: &mut Desktop) {
 }
 
 pub struct Bridge {
+    pub threads: Option<crate::threads::Worker>,
     queue: mpsc::SyncSender<Job>,
     pending: RefCell<BTreeMap<FrameId, u64>>,
     ready: mpsc::Receiver<(FrameId, u64, Option<Preview>)>,
@@ -69,6 +70,8 @@ impl Bridge {
             }
         });
         let (send, requests) = mpsc::sync_channel(32);
+        let signal = wake.clone();
+        let mut online = serve;
         if serve
             && let Err(e) = hoop_server::start(move |request| {
                 if send.send(request).is_ok() {
@@ -76,9 +79,13 @@ impl Bridge {
                 }
             })
         {
+            online = false;
             eprintln!("Hoop: cannot start local MCP server: {e}");
         }
         Self {
+            threads: online.then(|| {
+                crate::threads::Worker::start(hoop_integrations::Codex::default(), signal)
+            }),
             queue,
             pending: Default::default(),
             ready,
@@ -96,6 +103,9 @@ impl Bridge {
         }
     }
     pub fn poll(&mut self) -> Option<Update> {
+        if let Some(response) = self.threads.as_ref().and_then(|w| w.poll()) {
+            return Some(Box::new(move |s| s.thread_response(response)));
+        }
         if let Ok((id, iteration, preview)) = self.ready.try_recv() {
             if self.pending.get_mut().get(&id) == Some(&iteration) {
                 self.pending.get_mut().remove(&id);

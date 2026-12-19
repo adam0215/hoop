@@ -5,6 +5,7 @@ use hoop_design::{Preview, Waker};
 mod feedback;
 mod gestures;
 mod sidebar;
+pub mod threads;
 pub type Update = Box<dyn FnOnce(&mut Desktop)>;
 use alloc::{boxed::Box, collections::BTreeMap, format, string::String};
 use hoop_core::library::{Change, Details, LOCAL_USER, Library, Sort};
@@ -16,6 +17,12 @@ use hoop_design::{
 };
 
 pub trait Host {
+    fn integrated(&self) -> bool {
+        false
+    }
+    fn thread_request(&self, _request: threads::Request) -> bool {
+        false
+    }
     fn now(&self) -> i64;
     fn date(&self, unix: i64) -> String;
     fn time(&self, unix: i64) -> String;
@@ -38,6 +45,7 @@ pub enum Route {
 pub struct Desktop {
     pub library: Library,
     host: Box<dyn Host>,
+    connections: threads::Connections,
     route: Route,
     return_to: Route,
     panels: BTreeMap<ProjectId, (bool, bool)>,
@@ -68,6 +76,7 @@ impl Desktop {
         Self {
             library,
             host,
+            connections: Default::default(),
             route,
             return_to: Route::Home,
             panels: BTreeMap::new(),
@@ -206,6 +215,7 @@ impl Desktop {
                         Board {
                             name: &entry.details.name,
                             size,
+                            thread: self.thread_view(entry),
                             motion: &self.motion,
                             sidebar: self.comments,
                             history: self.sidebar.history,
@@ -255,6 +265,7 @@ impl Desktop {
                 name: &e.details.name,
                 date: &e.details.date,
                 provider: e.details.provider,
+                thread: self.thread_title(e),
             }),
         )
     }
@@ -323,7 +334,11 @@ impl Controls for Desktop {
             }
             Action::Sort(sort) => self.sort = sort,
             Action::ToggleSort => self.menu = !menu,
-            Action::Register | Action::CloseMenu => {}
+            Action::Register | Action::CloseMenu => self.close_threads(),
+            Action::Threads | Action::Choose(_) | Action::Unlink | Action::Ask(..) => {
+                self.thread_action(action)
+            }
+            Action::Lookup(id) => self.lookup(id),
             Action::ClearSearch => self.search = TextEdit::new(""),
             Action::New => {
                 self.name = TextEdit::new("");
@@ -348,6 +363,9 @@ impl Controls for Desktop {
                     self.comments = !self.comments;
                 }
             }
+        }
+        if matches!(action, Action::Open(_) | Action::Back | Action::Settings) {
+            self.watch_thread();
         }
     }
 }

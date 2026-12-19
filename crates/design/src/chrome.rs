@@ -20,6 +20,11 @@ pub enum Action {
     Create,
     Comments,
     CloseMenu,
+    Threads,
+    Lookup(ProjectId),
+    Choose(usize),
+    Unlink,
+    Ask(ProjectId, u64),
 }
 
 pub trait Controls: 'static {
@@ -40,6 +45,7 @@ pub struct ProjectRow<'a> {
     pub name: &'a str,
     pub date: &'a str,
     pub provider: Provider,
+    pub thread: &'a str,
 }
 
 pub struct Home<'a> {
@@ -145,7 +151,13 @@ impl Chrome {
         bar
     }
 
-    fn option<S: Controls>(&self, key: &str, name: &str, active: bool, action: Action) -> El {
+    pub(crate) fn option<S: Controls>(
+        &self,
+        key: &str,
+        name: &str,
+        active: bool,
+        action: Action,
+    ) -> El {
         let (style, radius) = if matches!(action, Action::Sort(_)) {
             (typeface::MENU, corners::MENU_ITEM)
         } else {
@@ -264,7 +276,18 @@ impl Chrome {
                 Provider::Local => None,
             };
             if let Some((icon, color)) = mark {
-                meta = meta.child(icon.draw(13., color));
+                let mut mark = el().size(16., 16.).center().child(icon.draw(13., color));
+                if project.provider == Provider::Codex {
+                    mark = mark
+                        .key(format!("thread-{}", id.0))
+                        .help(project.thread.to_owned())
+                        .on_hover_change(move |s: &mut S, inside, _| {
+                            if inside {
+                                s.act(Action::Lookup(id))
+                            }
+                        });
+                }
+                meta = meta.child(mark);
             }
             let info = col()
                 .min_w(0.)

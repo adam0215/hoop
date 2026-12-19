@@ -21,6 +21,7 @@ pub enum Symbol {
     Selected,
     Create,
     ChatGpt,
+    Send,
     Claude,
 }
 
@@ -53,6 +54,7 @@ impl Symbol {
             Self::Selected => asset!("check"),
             Self::Create => asset!("plus"),
             Self::ChatGpt => asset!("chatgpt"),
+            Self::Send => asset!("send"),
             Self::Claude => asset!("claude"),
         }
     }
