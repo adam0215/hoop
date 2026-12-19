@@ -51,6 +51,7 @@ pub struct Home<'a> {
 
 #[derive(Clone, Copy)]
 pub struct Chrome {
+    pub(crate) dark: bool,
     pub(crate) bg: Color,
     pub(crate) fg: Color,
     pub(crate) muted: Color,
@@ -80,6 +81,7 @@ impl Chrome {
         let color = |d, l| Color::srgb(if dark { d } else { l });
         let muted = color(0xaaa49c, 0x726b62);
         Self {
+            dark,
             // Let the row background show through, including on hover.
             claude: Color::srgb(0xd97757).alpha(0.75),
             openai: if dark {

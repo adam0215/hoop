@@ -81,7 +81,7 @@ pub struct CommentRow<'a> {
 impl Chrome {
     fn comment(&self, comment: CommentRow<'_>, width: f32) -> rune::El {
         let (name, initials, (fill, ink)) = match comment.author {
-            Some((id, name, initials)) => (name, initials, crate::accents::avatar(id)),
+            Some((id, name, initials)) => (name, initials, crate::accents::avatar(id, self.dark)),
             None => ("Unknown author", "?", (self.line, self.fg)),
         };
         let avatar = el()

@@ -1,21 +1,33 @@
-//! Sommaräng. Each fill travels with its own contrasting ink.
+//! Skogsbryn. Each fill travels with its own contrasting ink.
 use hoop_domain::UserId;
 use rune::Color;
 
-const MEADOW: [(u32, u32); 8] = [
-    (0xe58d77, 0x492018), // Vallmo
-    (0xeab566, 0x4f300c), // Ringblomma
-    (0xe7d472, 0x484011), // Smörblomma
-    (0xb2c880, 0x293c16), // Lind
-    (0x82bb9c, 0x153b2f), // Salvia
-    (0x92b8df, 0x1e354f), // Klint
-    (0xb7a1d8, 0x3d2858), // Lupin
-    (0xdc9eb6, 0x562338), // Malva
+const LIGHT: [(u32, u32); 8] = [
+    (0xdce2ae, 0x3e4b20), // Mossa
+    (0xbfd9b7, 0x26492f), // Ormbunke
+    (0xa9d2c6, 0x194941), // Gran
+    (0xbbcfdc, 0x293f54), // Enbär
+    (0xd5c4de, 0x493457), // Slån
+    (0xedb6bb, 0x672936), // Lingon
+    (0xedb89a, 0x622f1b), // Kanel
+    (0xefd18c, 0x563a10), // Bärnsten
 ];
 
-pub fn avatar(id: UserId) -> (Color, Color) {
-    let index = id.0.saturating_sub(1) as usize % MEADOW.len();
-    let (fill, ink) = MEADOW[index];
+const DARK: [(u32, u32); 8] = [
+    (0x576439, 0xf9f6ce), // Mossa
+    (0x385a43, 0xd7f4c8), // Ormbunke
+    (0x254c47, 0xc8ebd9), // Gran
+    (0x3c5060, 0xd4ebf5), // Enbär
+    (0x50425a, 0xf1ddf7), // Slån
+    (0x7b3943, 0xffe1dc), // Lingon
+    (0x894c32, 0xffe6c7), // Kanel
+    (0x805b24, 0xfff0c1), // Bärnsten
+];
+
+pub fn avatar(id: UserId, dark: bool) -> (Color, Color) {
+    let palette = if dark { &DARK } else { &LIGHT };
+    let index = id.0.saturating_sub(1) as usize % palette.len();
+    let (fill, ink) = palette[index];
     (Color::srgb(fill), Color::srgb(ink))
 }
 
@@ -23,7 +35,7 @@ pub fn avatar(id: UserId) -> (Color, Color) {
 mod tests {
     #[test]
     fn avatar_text_has_sufficient_contrast() {
-        for (fill, ink) in super::MEADOW {
+        for (fill, ink) in super::LIGHT.into_iter().chain(super::DARK) {
             let a = rune::Color::srgb(fill).luminance();
             let b = rune::Color::srgb(ink).luminance();
             assert!((a.max(b) + 0.05) / (a.min(b) + 0.05) >= 4.5);
