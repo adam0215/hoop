@@ -44,3 +44,35 @@ impl<'a> Scene<'a> {
             .map(|f| f.id)
     }
 }
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Appearance {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+impl Appearance {
+    pub fn dark(self, system: bool) -> bool {
+        match self {
+            Self::System => system,
+            Self::Light => false,
+            Self::Dark => true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Provider {
+    Codex,
+    Claude,
+    Local,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Sort {
+    #[default]
+    Newest,
+    Oldest,
+    Name,
+}

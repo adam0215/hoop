@@ -1,0 +1,398 @@
+//! Shared chrome. Keep Rune builders and typography inside hoop-design.
+use crate::icons::Symbol;
+use hoop_domain::{Appearance, ProjectId, Provider, Sort};
+pub use rune::TextEdit;
+use rune::{Align, Color, Cursor, El, ScrollSpec, TextStyle, col, el, row, text, text_input};
+
+#[derive(Clone, Copy)]
+pub enum Action {
+    Open(ProjectId),
+    Back,
+    Settings,
+    Appearance(Appearance),
+    ToggleSort,
+    Sort(Sort),
+    ClearSearch,
+    New,
+    Create,
+    Comments,
+    CloseMenu,
+}
+
+pub trait Controls: 'static {
+    fn act(&mut self, action: Action);
+    fn search(&mut self) -> &mut TextEdit;
+    fn name(&mut self) -> &mut TextEdit;
+}
+
+pub struct Page(pub(crate) El);
+impl From<Page> for El {
+    fn from(p: Page) -> Self {
+        p.0
+    }
+}
+
+pub struct ProjectRow<'a> {
+    pub id: ProjectId,
+    pub name: &'a str,
+    pub date: &'a str,
+    pub provider: Provider,
+}
+
+pub struct Home<'a> {
+    pub search: &'a TextEdit,
+    pub sort: Sort,
+    pub menu: bool,
+    pub empty: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct Chrome {
+    pub(crate) bg: Color,
+    pub(crate) fg: Color,
+    pub(crate) muted: Color,
+    pub(crate) line: Color,
+    pub(crate) hover: Color,
+    pub(crate) panel: Color,
+    pub(crate) dark: bool,
+}
+
+pub(crate) fn font(size: f32) -> TextStyle {
+    TextStyle::new(size, 400.)
+}
+pub(crate) fn label(value: &str, size: f32, color: Color) -> El {
+    text(value.to_owned())
+        .font(font(size))
+        .color(color)
+        .truncate()
+}
+
+fn sort_label(sort: Sort) -> &'static str {
+    match sort {
+        Sort::Name => "Name",
+        Sort::Newest => "Newest first",
+        Sort::Oldest => "Oldest first",
+    }
+}
+
+impl Chrome {
+    pub fn new(dark: bool) -> Self {
+        let color = |d, l| Color::srgb(if dark { d } else { l });
+        Self {
+            dark,
+            bg: color(0x121212, 0xfaf9f6),
+            fg: color(0xfaf9f6, 0x191918),
+            muted: color(0xaaa9a5, 0x696964),
+            line: color(0x2a2a29, 0xe5e3dd),
+            hover: color(0x222221, 0xefeee9),
+            panel: color(0x1b1b1a, 0xffffff),
+        }
+    }
+
+    pub(crate) fn button<S: Controls>(
+        &self,
+        key: &'static str,
+        title: &'static str,
+        symbol: Symbol,
+        action: Action,
+    ) -> El {
+        el().key(key)
+            .label(title)
+            .role("button")
+            .focusable(true)
+            .cursor(Cursor::Pointer)
+            .size(36., 36.)
+            .radius(9.)
+            .hover_fill(self.hover)
+            .center()
+            .child(symbol.draw(18., self.fg))
+            .on_press(move |s: &mut S| s.act(action))
+    }
+
+    fn header<S: Controls>(&self, width: f32, home: bool) -> El {
+        let start = if home {
+            text("Hoop").font(font(24.)).color(self.fg)
+        } else {
+            self.button::<S>("back", "Back to projects", Symbol::Back, Action::Back)
+        };
+        let mut bar = row()
+            .absolute(24., 20.)
+            .w(width - 48.)
+            .center_y()
+            .child(start)
+            .child(el().grow(1.));
+        if home {
+            bar = bar
+                .gap(4.)
+                .child(self.button::<S>("new", "New project", Symbol::Create, Action::New))
+                .child(self.button::<S>(
+                    "settings",
+                    "Settings",
+                    Symbol::Settings,
+                    Action::Settings,
+                ));
+        }
+        bar
+    }
+
+    fn option<S: Controls>(&self, key: &str, name: &str, active: bool, action: Action) -> El {
+        let mut item = row()
+            .key(key.to_owned())
+            .w_full()
+            .h(38.)
+            .center_y()
+            .px(12.)
+            .gap(8.)
+            .hover_fill(self.hover)
+            .radius(7.)
+            .role("button")
+            .focusable(true)
+            .label(name.to_owned())
+            .cursor(Cursor::Pointer)
+            .on_press(move |s: &mut S| s.act(action))
+            .child(label(name, 15., self.fg).grow(1.));
+        if active {
+            item = item.child(Symbol::Selected.draw(16., self.fg));
+        }
+        item
+    }
+
+    pub fn home<'a, S: Controls>(
+        &self,
+        (w, h): (f32, f32),
+        home: Home<'_>,
+        rows: impl Iterator<Item = ProjectRow<'a>>,
+    ) -> Page {
+        let width = (w - 56.).clamp(240., 500.);
+        let left = (w - width) * 0.5;
+        let y = (h * 0.19).clamp(76., 200.);
+        let mut root = el()
+            .w_full()
+            .h_full()
+            .fill(self.bg)
+            .child(self.header::<S>(w, true));
+        let heading = row()
+            .absolute(left, y)
+            .w(width)
+            .h(60.)
+            .center()
+            .child(text("Projects").font(font(46.)).color(self.fg));
+        root = root.child(heading);
+        let mut search = row()
+            .absolute(left, y + 90.)
+            .w(width)
+            .px(12.)
+            .h(38.)
+            .gap(8.)
+            .center_y()
+            .child(Symbol::Search.draw(16., self.muted))
+            .child(
+                text_input(home.search, font(15.))
+                    .single_line()
+                    .key("search")
+                    .label("Search projects")
+                    .placeholder("Search projects", self.muted)
+                    .color(self.fg)
+                    .grow(1.)
+                    .min_w(0.)
+                    .h(34.)
+                    .align_y(Align::Center)
+                    .on_edit(S::search),
+            );
+        if !home.search.text.is_empty() {
+            search = search.child(self.button::<S>(
+                "clear",
+                "Clear search",
+                Symbol::Close,
+                Action::ClearSearch,
+            ));
+        }
+        let sort = row()
+            .key("sort")
+            .role("button")
+            .label("Sort projects")
+            .cursor(Cursor::Pointer)
+            .focusable(true)
+            .gap(6.)
+            .h(34.)
+            .center_y()
+            .on_press(|s: &mut S| s.act(Action::ToggleSort))
+            .child(label(sort_label(home.sort), 14., self.muted))
+            .child(Symbol::Sort.draw(14., self.muted));
+        root = root.child(search.child(sort));
+        let mut list = col()
+            .absolute(left, y + 142.)
+            .w(width)
+            .h((h - y - 172.).max(60.))
+            .key("projects")
+            .scroll(ScrollSpec::default());
+        let mut any = false;
+        for project in rows {
+            if any {
+                list = list.child(
+                    row()
+                        .w_full()
+                        .px(12.)
+                        .h(1.)
+                        .child(el().w_full().h(1.).fill(self.line)),
+                );
+            }
+            any = true;
+            let id = project.id;
+            let mut meta = row().gap(7.).h(18.).center_y();
+            let mark = match project.provider {
+                Provider::Codex => Some(Symbol::ChatGpt),
+                Provider::Claude => Some(Symbol::Claude),
+                Provider::Local => None,
+            };
+            if let Some(icon) = mark {
+                meta = meta.child(icon.draw(13., self.fg));
+            }
+            let info = col()
+                .min_w(0.)
+                .grow(1.)
+                .gap(4.)
+                .child(label(project.name, 16., self.fg).w_full())
+                .child(meta.child(label(project.date, 12., self.muted)));
+            let item = row()
+                .key(format!("project-{}", id.0))
+                .role("button")
+                .label(project.name.to_owned())
+                .cursor(Cursor::Pointer)
+                .focusable(true)
+                .w_full()
+                .h(76.)
+                .gap(8.)
+                .px(12.)
+                .radius(10.)
+                .hover_fill(self.hover)
+                .center_y()
+                .on_press(move |s: &mut S| s.act(Action::Open(id)))
+                .child(info)
+                .child(Symbol::Open.draw(16., self.muted));
+            list = list.child(item);
+        }
+        if !any {
+            let empty = if home.empty {
+                row()
+                    .gap(8.)
+                    .center_y()
+                    .radius(8.)
+                    .hover_fill(self.hover)
+                    .px(12.)
+                    .h(38.)
+                    .key("start")
+                    .role("button")
+                    .label("Create a project")
+                    .focusable(true)
+                    .cursor(Cursor::Pointer)
+                    .on_press(|s: &mut S| s.act(Action::New))
+                    .child(Symbol::Create.draw(16., self.fg))
+                    .child(label("Create a project", 16., self.fg))
+            } else {
+                label("No matching projects", 15., self.muted)
+            };
+            list = list.child(row().center().w_full().h(110.).child(empty));
+        }
+        root = root.child(list);
+        if home.menu {
+            root = root.child(
+                el().absolute(0., 0.)
+                    .size(w, h)
+                    .on_press(|s: &mut S| s.act(Action::CloseMenu)),
+            );
+            let mut menu = col()
+                .absolute(left + width - 174., y + 128.)
+                .w(174.)
+                .padding(5.)
+                .radius(12.)
+                .border(1., self.line)
+                .fill(self.panel);
+            for (key, sort) in [
+                ("newest", Sort::Newest),
+                ("oldest", Sort::Oldest),
+                ("name", Sort::Name),
+            ] {
+                menu = menu.child(self.option::<S>(
+                    key,
+                    sort_label(sort),
+                    home.sort == sort,
+                    Action::Sort(sort),
+                ));
+            }
+            root = root.child(menu);
+        }
+        Page(root)
+    }
+
+    pub fn settings<S: Controls>(&self, size: (f32, f32), mode: Appearance) -> Page {
+        let mut group = col()
+            .gap(4.)
+            .child(label("Appearance", 16., self.muted).h(32.));
+        for (key, title, value) in [
+            ("system", "System", Appearance::System),
+            ("light", "Light", Appearance::Light),
+            ("dark", "Dark", Appearance::Dark),
+        ] {
+            group =
+                group.child(self.option::<S>(key, title, mode == value, Action::Appearance(value)));
+        }
+        self.detail::<S>(size, "Settings", group)
+    }
+
+    pub fn new_project<S: Controls>(&self, size: (f32, f32), name: &TextEdit) -> Page {
+        let input = text_input(name, font(18.))
+            .key("title")
+            .label("Project name")
+            .single_line()
+            .w_full()
+            .h(46.)
+            .px(12.)
+            .align_y(Align::Center)
+            .border(1., self.line)
+            .radius(9.)
+            .color(self.fg)
+            .placeholder("Project name", self.muted)
+            .on_edit(S::name)
+            .on_submit(|s: &mut S, _| s.act(Action::Create));
+        let submit = el()
+            .key("create")
+            .role("button")
+            .label("Create project")
+            .focusable(true)
+            .h(42.)
+            .center()
+            .cursor(Cursor::Pointer)
+            .fill(if name.text.trim().is_empty() {
+                self.muted
+            } else {
+                self.fg
+            })
+            .radius(9.)
+            .on_press(|s: &mut S| s.act(Action::Create))
+            .child(label("Create project", 16., self.bg));
+        self.detail::<S>(
+            size,
+            "New project",
+            col().gap(16.).child(input).child(submit),
+        )
+    }
+
+    fn detail<S: Controls>(&self, (w, h): (f32, f32), title: &str, content: El) -> Page {
+        let width = (w - 64.).clamp(220., 388.);
+        Page(
+            el().w_full()
+                .h_full()
+                .fill(self.bg)
+                .child(self.header::<S>(w, false))
+                .child(
+                    col()
+                        .absolute((w - width) * 0.5, (h * 0.21).clamp(72., 200.))
+                        .w(width)
+                        .gap(34.)
+                        .child(row().center().h(56.).child(label(title, 40., self.fg)))
+                        .child(content),
+                ),
+        )
+    }
+}

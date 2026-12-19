@@ -2,30 +2,7 @@
 use crate::{Camera, CanvasPoint, FrameId, Project, ProjectId, ThreadId};
 use alloc::{string::String, vec::Vec};
 
-#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Appearance {
-    #[default]
-    System,
-    Light,
-    Dark,
-}
-impl Appearance {
-    pub fn dark(self, system: bool) -> bool {
-        match self {
-            Self::System => system,
-            Self::Light => false,
-            Self::Dark => true,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Provider {
-    Codex,
-    Claude,
-    Local,
-}
-
+pub use hoop_domain::{Appearance, Provider, Sort};
 #[derive(Clone, Debug)]
 pub struct Details {
     pub name: String,
@@ -52,14 +29,6 @@ pub struct Entry {
 pub struct Library {
     pub projects: Vec<Entry>,
     pub appearance: Appearance,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum Sort {
-    #[default]
-    Newest,
-    Oldest,
-    Name,
 }
 
 #[derive(Debug)]

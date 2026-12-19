@@ -12,7 +12,7 @@ allowed = {
     "hoop-mcp": {"hoop-core"},
     "hoop-ui": {"hoop-core", "hoop-design"},
     "hoop-canvas": set(),
-    "hoop-design": {"rune", "rune-kit", "hoop-canvas"},
+    "hoop-design": {"rune", "rune-kit", "hoop-canvas", "hoop-domain"},
     "hoop-storage": {"rusqlite", "hoop-core", "chrono", "sys-locale"},
 }
 

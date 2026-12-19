@@ -174,3 +174,6 @@ impl From<Surface<'_>> for El {
 
 pub mod icons;
 pub const SERIF: &[u8] = include_bytes!("../assets/GeistSerif.ttf");
+pub mod chrome;
+
+pub mod board;

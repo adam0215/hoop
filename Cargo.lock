@@ -152,6 +152,7 @@ name = "hoop-design"
 version = "0.1.0"
 dependencies = [
  "hoop-canvas",
+ "hoop-domain",
  "rune",
  "rune-kit",
 ]
