@@ -22,7 +22,7 @@ impl Theme {
         kit.c.text_muted = palette.muted;
         kit.c.border_focus = palette.fg;
         Self {
-            tokens: Tokens::new(&kit),
+            tokens: Tokens::new(&kit, dark),
             kit,
         }
     }
@@ -54,7 +54,10 @@ mod tests {
     fn selection_is_distinct_in_both_appearances() {
         for dark in [true, false] {
             let theme = Theme::new(dark);
-            assert_ne!(theme.canvas(), theme.selection());
+            let a = theme.canvas().luminance();
+            let b = theme.selection().luminance();
+            assert!((a.max(b) + 0.05) / (a.min(b) + 0.05) >= 3.);
+            assert_ne!(theme.selection(), super::accents::alignment(dark));
         }
     }
 }
@@ -99,12 +102,12 @@ struct Tokens {
 }
 
 impl Tokens {
-    fn new(kit: &Kit) -> Tokens {
+    fn new(kit: &Kit, dark: bool) -> Tokens {
         Tokens {
             canvas: kit.c.bg_deep,
             frame: kit.c.bg_base,
             outline: kit.c.border_base,
-            selection: kit.c.border_focus,
+            selection: accents::selection(dark),
             caption: kit.ty.small_medium,
             caption_color: kit.c.text_muted,
             frame_radius: kit.radius.sm,

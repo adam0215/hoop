@@ -31,6 +31,11 @@ pub fn avatar(id: UserId, dark: bool) -> (Color, Color) {
     (Color::srgb(fill), Color::srgb(ink))
 }
 
+/// Saturated blue keeps the selection distinct from warm snap guides and hearts.
+pub(crate) fn selection(dark: bool) -> Color {
+    Color::srgb(if dark { 0x50baff } else { 0x0068ec })
+}
+
 /// Kanel and Lingon use the stronger half of the palette on a canvas.
 pub(crate) fn alignment(dark: bool) -> Color {
     Color::srgb(if dark { LIGHT[6].0 } else { DARK[6].0 })
