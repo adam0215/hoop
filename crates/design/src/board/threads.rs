@@ -1,0 +1,140 @@
+use super::*;
+use hoop_domain::ProjectId;
+
+pub struct ThreadView<'a> {
+    pub project: ProjectId,
+    pub generation: u64,
+    pub linked: bool,
+    pub title: &'a str,
+    pub status: &'a str,
+    pub action: Option<&'a str>,
+    pub menu: Option<&'a [Choice]>,
+}
+
+pub struct Choice {
+    pub name: String,
+    pub id: String,
+    pub detail: String,
+}
+
+impl Chrome {
+    pub(super) fn connection<S: Controls>(&self, view: &ThreadView<'_>, compact: bool) -> rune::El {
+        let id = view.project;
+        let generation = view.generation;
+        let mut group = row().center_y().gap(4.).child(
+            el().key("threads")
+                .label("Codex threads")
+                .help(view.title.to_owned())
+                .role("button")
+                .focusable(true)
+                .cursor(Cursor::Pointer)
+                .size(BUTTON_SIZE, BUTTON_SIZE)
+                .radius(corners::CONTROL)
+                .hover_fill(self.hover)
+                .center()
+                .on_hover_change(move |s: &mut S, inside, _| {
+                    if inside {
+                        s.act(Action::Lookup(id))
+                    }
+                })
+                .on_press(|s: &mut S| s.act(Action::Threads))
+                .child(Symbol::ChatGpt.draw(17., if view.linked { self.fg } else { self.muted })),
+        );
+        if let Some(action) = view.action {
+            let mut button = row()
+                .key(format!("ask-agent-{}-{generation}", id.0))
+                .label(action.to_owned())
+                .help(format!("Ask Codex to review changes in {}", view.title))
+                .role("button")
+                .focusable(true)
+                .cursor(Cursor::Pointer)
+                .h(BUTTON_SIZE)
+                .px(10.)
+                .center()
+                .radius(corners::CONTROL)
+                .fill(self.fg)
+                .on_press(move |s: &mut S| s.act(Action::Ask(id, generation)));
+            if compact {
+                button = button.child(Symbol::Send.draw(16., self.bg));
+            } else {
+                button = button.child(label(action, typeface::TOOLBAR, self.bg));
+            }
+            group = group.child(button);
+        } else if view.linked && !compact && !view.status.is_empty() {
+            group = group
+                .child(label(view.status, typeface::TOOLBAR, self.muted).max_w(116.))
+                .child(el().w(6.));
+        }
+        group
+    }
+
+    pub(super) fn thread_menu<S: Controls>(
+        &self,
+        view: &ThreadView<'_>,
+        choices: &[Choice],
+        size: (f32, f32),
+    ) -> rune::El {
+        let mut menu = col()
+            .key("thread-menu")
+            .role("menu")
+            .label("Codex threads")
+            .modal(true, |s: &mut S| s.act(Action::CloseMenu))
+            .focus_return("threads")
+            .absolute(16., 16. + BAR_HEIGHT + 6.)
+            .w((size.0 - 32.).clamp(1., 316.))
+            .max_h((size.1 - 88.).max(40.))
+            .scroll(ScrollSpec::default())
+            .padding(corners::MENU_INSET)
+            .radius(corners::FLOATING)
+            .border(1., self.line)
+            .fill(self.panel);
+        let text = if view.linked {
+            view.title
+        } else {
+            "Link a Codex thread"
+        };
+        menu = menu.child(label(text, typeface::BODY, self.fg).mt(8.).px(12.));
+        if !view.status.is_empty() {
+            menu = menu.child(
+                rune::text(view.status.to_owned())
+                    .wrap()
+                    .font(typeface::CAPTION)
+                    .color(self.muted)
+                    .px(12.)
+                    .mt(4.),
+            );
+        }
+        if view.linked {
+            menu =
+                menu.child(self.option::<S>("unlink", "Disconnect thread", false, Action::Unlink));
+        }
+        if !choices.is_empty() {
+            menu = menu.child(
+                label("Recent threads", typeface::METADATA, self.muted)
+                    .px(12.)
+                    .mt(10.),
+            );
+        }
+        for (i, c) in choices.iter().enumerate() {
+            menu = menu.child(
+                col()
+                    .w_full()
+                    .h(52.)
+                    .padding(10.)
+                    .gap(2.)
+                    .key(format!("choose-{i}"))
+                    .role("button")
+                    .focusable(true)
+                    .label(c.name.clone())
+                    .help(c.id.clone())
+                    .radius(corners::MENU_ITEM)
+                    .hover_fill(self.hover)
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |s: &mut S| s.act(Action::Choose(i)))
+                    .child(label(&c.name, typeface::MENU, self.fg).w_full())
+                    .child(label(&c.detail, typeface::METADATA, self.muted).w_full()),
+            );
+        }
+        menu.child(el().h(8.))
+    }
+}

@@ -66,6 +66,7 @@ impl Motion {
 pub struct Board<'a> {
     pub name: &'a str,
     pub size: (f32, f32),
+    pub thread: Option<ThreadView<'a>>,
     pub motion: &'a Motion,
     pub sidebar: bool,
     pub history: bool,
@@ -78,7 +79,9 @@ const MIN_BUBBLE_WIDTH: f32 = 176.;
 const AVATAR_OVERLAP: f32 = 4.;
 pub(crate) mod notch;
 mod review;
+mod threads;
 pub use review::SidebarControls;
+pub use threads::{Choice, ThreadView};
 
 fn single_line_width(text_width: f32, available: f32) -> f32 {
     (text_width.ceil() + 2. * BUBBLE_X)
@@ -483,7 +486,7 @@ impl Chrome {
             root = root.child(buttons.absolute(right - button_width, 16.).w(button_width));
             right -= button_width + 10.;
         }
-        let width = (right - 16.).min(324.);
+        let width = (right - 16.).min(432.);
         let bar = row()
             .key("project-title")
             .absolute(16., 16.)
@@ -502,7 +505,19 @@ impl Chrome {
         } else {
             bar
         };
-        Page(root.child(bar))
+        let mut bar = bar;
+        if let Some(view) = &b.thread
+            && width > 144.
+        {
+            bar = bar.child(self.connection::<S>(view, width < 310.));
+        }
+        root = root.child(bar);
+        if let Some(view) = &b.thread
+            && let Some(choices) = view.menu
+        {
+            root = root.child(self.thread_menu::<S>(view, choices, b.size));
+        }
+        Page(root)
     }
 }
 

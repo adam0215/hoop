@@ -87,3 +87,26 @@ fn twenty_five_variants_share_the_worker_and_reuse_all_previews() -> Result<(), 
     }
     Ok(())
 }
+
+#[test]
+fn thumbnails_keep_design_coordinates_and_do_not_replace_full_res_exports() -> Result<(), String> {
+    let worker = Renderer::default();
+    let source = r#"
+        if (width !== 128 || height !== 64) throw Error();
+        return '<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%"><rect x="64" width="64" height="64" fill="red"/></svg>';
+    "#;
+    let original = worker.render(source, 128, 64)?;
+    let small = worker.render_at(source, 128, 64, (4, 2))?;
+    assert_eq!(small.rgba.len(), 32);
+    assert_eq!(&small.rgba[..8], &[0; 8]);
+    assert_eq!(&small.rgba[8..12], &[255, 0, 0, 255]);
+    assert!(Arc::ptr_eq(&original, &worker.render(source, 128, 64)?));
+    assert!(Arc::ptr_eq(
+        &small,
+        &worker.render_at(source, 128, 64, (4, 2))?
+    ));
+    assert!(worker.render_at(source, 64, 32, (4, 2)).is_err());
+    assert!(worker.render_at(source, 128, 64, (0, 2)).is_err());
+    assert!(worker.render_at(source, 128, 64, (128, 65)).is_err());
+    Ok(())
+}

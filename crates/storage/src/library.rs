@@ -57,6 +57,14 @@ fn day_label(day: chrono::NaiveDate, year: i32, locale: Locale) -> String {
     label
 }
 
+fn provider_name(p: Provider) -> &'static str {
+    match p {
+        Provider::Codex => "codex",
+        Provider::Claude => "claude",
+        Provider::Local => "local",
+    }
+}
+
 pub fn local_project(name: String) -> Details {
     let created = Local::now().timestamp();
     Details {
@@ -307,12 +315,12 @@ impl Store {
                 };
                 db.execute("UPDATE preferences SET appearance=?", [mode])?
             }
+            Change::Link(id, thread, provider, external) => db.execute(
+                "UPDATE projects SET thread_id=?, provider=?, external_thread=? WHERE id=?",
+                params![sql_id(thread.0)?, provider_name(provider), external, sql_id(id.0)?],
+            )?,
             Change::Create(id, thread, d) => {
-                let provider = match d.provider {
-                    Provider::Codex => "codex",
-                    Provider::Claude => "claude",
-                    Provider::Local => "local",
-                };
+                let provider = provider_name(d.provider);
                 db.execute(
                     "INSERT INTO projects(id,thread_id,name,provider,external_thread,created)
                      VALUES(?,?,?,?,?,?)",
@@ -449,6 +457,37 @@ mod tests {
             .comments;
         assert_eq!(comments.first().map(|c| c.author), Some(None));
         assert_eq!(comments.last().map(|c| c.author), Some(Some(LOCAL_USER)));
+        Ok(())
+    }
+
+    #[test]
+    fn links_are_project_specific_and_survive_reopening() -> Result<()> {
+        let store = Store::open(":memory:")?;
+        let mut lib = store.load()?;
+        for name in ["Brand", "Mobile"] {
+            store.save(lib.add(local_project(name.into()), ThreadId(0)))?;
+        }
+        for id in [ProjectId(1), ProjectId(2)] {
+            store.save(
+                lib.link(id, Provider::Codex, "thread-a")
+                    .ok_or(Error::InvalidQuery)?,
+            )?;
+        }
+        let mut saved = store.load()?;
+        assert_eq!(
+            saved.projects[0].project.thread(),
+            saved.projects[1].project.thread()
+        );
+        assert_ne!(saved.projects[0].project.thread(), ThreadId(0));
+        store.save(
+            saved
+                .link(ProjectId(1), Provider::Local, "")
+                .ok_or(Error::InvalidQuery)?,
+        )?;
+        let saved = store.load()?;
+        assert_eq!(saved.projects[0].project.thread(), ThreadId(0));
+        assert_eq!(saved.projects[1].details.external_thread, "thread-a");
+        assert_eq!(saved.projects[1].details.provider, Provider::Codex);
         Ok(())
     }
 

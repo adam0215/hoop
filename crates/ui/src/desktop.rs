@@ -1,10 +1,13 @@
 use crate::Previews;
 use core::cell::Cell;
 use hoop_core::{FrameId, library::Entry};
-use hoop_design::{Preview, Waker};
+use hoop_design::Waker;
 mod feedback;
 mod gestures;
+mod previews;
+pub use previews::PreviewRequest;
 mod sidebar;
+pub mod threads;
 pub type Update = Box<dyn FnOnce(&mut Desktop)>;
 use alloc::{boxed::Box, collections::BTreeMap, format, string::String};
 use hoop_core::library::{Change, Details, LOCAL_USER, Library, Sort};
@@ -16,12 +19,18 @@ use hoop_design::{
 };
 
 pub trait Host {
+    fn integrated(&self) -> bool {
+        false
+    }
+    fn thread_request(&self, _request: threads::Request) -> bool {
+        false
+    }
     fn now(&self) -> i64;
     fn date(&self, unix: i64) -> String;
     fn time(&self, unix: i64) -> String;
     fn start(&mut self, wake: Waker);
     fn poll(&mut self) -> Option<Update>;
-    fn request(&self, entry: &Entry, id: FrameId);
+    fn request(&self, entry: &Entry, request: PreviewRequest);
     fn save(&mut self, change: Change);
     fn local_details(&self, name: String) -> Details;
 }
@@ -38,6 +47,7 @@ pub enum Route {
 pub struct Desktop {
     pub library: Library,
     host: Box<dyn Host>,
+    connections: threads::Connections,
     route: Route,
     return_to: Route,
     panels: BTreeMap<ProjectId, (bool, bool)>,
@@ -53,7 +63,7 @@ pub struct Desktop {
     gestures: gestures::Gestures,
     feedback: feedback::Feedback,
     size: Cell<(f32, f32)>,
-    versions: BTreeMap<FrameId, (u64, bool)>,
+    versions: BTreeMap<FrameId, (PreviewRequest, bool)>,
     previews: Previews,
     themes: [Theme; 2],
 }
@@ -68,6 +78,7 @@ impl Desktop {
         Self {
             library,
             host,
+            connections: Default::default(),
             route,
             return_to: Route::Home,
             panels: BTreeMap::new(),
@@ -131,34 +142,6 @@ impl Desktop {
         }
     }
 
-    pub fn preview_ready(&mut self, id: FrameId, iteration: u64, preview: Option<Preview>) {
-        if self
-            .library
-            .entry(id.project)
-            .and_then(|e| e.meta(id))
-            .is_some_and(|m| m.iteration == iteration)
-        {
-            let loaded = preview.is_some_and(|p| self.previews.insert(id, p, 128 * 1024 * 1024));
-            self.versions.insert(id, (iteration, loaded));
-        }
-    }
-
-    fn preview(&self, entry: &Entry, id: FrameId) -> Option<&Preview> {
-        let meta = entry.meta(id)?;
-        if let Some(&(iteration, loaded)) = self.versions.get(&id)
-            && iteration == meta.iteration
-        {
-            if !loaded {
-                return None;
-            }
-            if let Some(image) = self.previews.get(id) {
-                return Some(image);
-            }
-        }
-        self.host.request(entry, id);
-        None
-    }
-
     pub fn route(&self) -> Route {
         self.route
     }
@@ -181,13 +164,28 @@ impl Desktop {
                     if let Ok(viewport) =
                         padded.viewport((size.0 + 2. * PAD).into(), (size.1 + 2. * PAD).into())
                     {
-                        for (frame, rect) in entry.project.scene().visible(viewport) {
+                        let visible: alloc::vec::Vec<_> =
+                            entry.project.scene().visible(viewport).collect();
+                        let count = visible.len();
+                        let candidates = previews::candidates(
+                            &visible,
+                            entry.project.selected(),
+                            self.available(size),
+                        );
+                        for (frame, rect) in visible {
                             let tile = Tile {
                                 key: format!("frame-{}-{}", id.0, frame.number),
                                 label: entry.project.frame_name(frame).unwrap_or_default().into(),
                                 rect,
                                 selected: entry.project.selected() == Some(frame),
-                                preview: self.preview(entry, frame),
+                                preview: if candidates
+                                    .as_ref()
+                                    .is_none_or(|ids| ids.contains(&frame))
+                                {
+                                    self.preview(entry, frame, count)
+                                } else {
+                                    None
+                                },
                             };
                             surface = surface.variant::<Self>(
                                 tile,
@@ -206,6 +204,7 @@ impl Desktop {
                         Board {
                             name: &entry.details.name,
                             size,
+                            thread: self.thread_view(entry),
                             motion: &self.motion,
                             sidebar: self.comments,
                             history: self.sidebar.history,
@@ -255,6 +254,7 @@ impl Desktop {
                 name: &e.details.name,
                 date: &e.details.date,
                 provider: e.details.provider,
+                thread: self.thread_title(e),
             }),
         )
     }
@@ -323,7 +323,11 @@ impl Controls for Desktop {
             }
             Action::Sort(sort) => self.sort = sort,
             Action::ToggleSort => self.menu = !menu,
-            Action::Register | Action::CloseMenu => {}
+            Action::Register | Action::CloseMenu => self.close_threads(),
+            Action::Threads | Action::Choose(_) | Action::Unlink | Action::Ask(..) => {
+                self.thread_action(action)
+            }
+            Action::Lookup(id) => self.lookup(id),
             Action::ClearSearch => self.search = TextEdit::new(""),
             Action::New => {
                 self.name = TextEdit::new("");
@@ -348,6 +352,9 @@ impl Controls for Desktop {
                     self.comments = !self.comments;
                 }
             }
+        }
+        if matches!(action, Action::Open(_) | Action::Back | Action::Settings) {
+            self.watch_thread();
         }
     }
 }

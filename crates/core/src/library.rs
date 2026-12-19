@@ -24,7 +24,7 @@ pub struct User {
 impl User {
     pub fn new(name: &str) -> Option<Self> {
         let name = name.trim();
-        if name.is_empty() || name.contains('\0') {
+        if name.is_empty() {
             return None;
         }
         let initials = name
@@ -133,11 +133,12 @@ pub enum Change {
     Appearance(Appearance),
     Camera(ProjectId, Camera),
     Create(ProjectId, ThreadId, Details),
+    Link(ProjectId, ThreadId, Provider, String),
 }
 
 impl Library {
     pub fn register(&mut self, name: &str) -> Option<Change> {
-        if self.users.contains_key(&LOCAL_USER) {
+        if name.contains('\0') || self.users.contains_key(&LOCAL_USER) {
             return None;
         }
         let user = User::new(name)?;
@@ -185,6 +186,41 @@ impl Library {
             comments: Vec::new(),
         });
         Change::Create(id, thread, details)
+    }
+
+    /// Only a local user selection may bind a project to an external conversation.
+    pub fn link(&mut self, id: ProjectId, provider: Provider, external: &str) -> Option<Change> {
+        if (provider == Provider::Local) != external.is_empty()
+            || external.len() > 256
+            || external
+                .chars()
+                .any(|c| c.is_control() || c.is_whitespace())
+        {
+            return None;
+        }
+        let thread = if provider == Provider::Local {
+            ThreadId(0)
+        } else if let Some(other) = self
+            .projects
+            .iter()
+            .find(|e| e.details.provider == provider && e.details.external_thread == external)
+        {
+            other.project.thread()
+        } else {
+            ThreadId(
+                self.projects
+                    .iter()
+                    .map(|e| e.project.thread().0)
+                    .max()
+                    .unwrap_or(0)
+                    .checked_add(1)?,
+            )
+        };
+        let e = self.entry_mut(id)?;
+        e.details.provider = provider;
+        e.details.external_thread = external.into();
+        e.project.thread = thread;
+        Some(Change::Link(id, thread, provider, external.into()))
     }
 
     pub fn entry(&self, id: ProjectId) -> Option<&Entry> {

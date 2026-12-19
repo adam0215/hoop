@@ -17,8 +17,9 @@ struct Previews {
 }
 
 impl Previews {
+    const MAX_ENTRIES: usize = 512;
+
     fn insert(&mut self, id: FrameId, preview: Preview, limit: u64) -> bool {
-        const MAX_ENTRIES: usize = 512;
         let size = preview.byte_len();
         if size > limit {
             return false;
@@ -27,7 +28,7 @@ impl Previews {
             self.bytes -= old.byte_len();
             self.order.retain(|key| *key != id);
         }
-        while self.bytes > limit - size || self.entries.len() >= MAX_ENTRIES {
+        while self.bytes > limit - size || self.entries.len() >= Self::MAX_ENTRIES {
             let Some(key) = self.order.pop_front() else {
                 return false;
             };
