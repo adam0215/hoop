@@ -7,7 +7,7 @@ use crate::{
 };
 use hoop_canvas::{Camera, ScreenPoint};
 use hoop_domain::{FrameId, UserId};
-use rune::{Cursor, Live, Phase, ScrollSpec, col, el, row};
+use rune::{Cursor, Live, ScrollSpec, col, el, row};
 
 pub enum Gesture {
     Start,
@@ -69,6 +69,7 @@ pub struct Board<'a> {
     pub motion: &'a Motion,
     pub sidebar: bool,
     pub history: bool,
+    pub space: bool,
 }
 
 const PANEL_PAD: f32 = 18.;
@@ -405,7 +406,7 @@ impl Chrome {
             .child(list)
     }
 
-    pub fn board<S: Navigation + SidebarControls>(
+    pub fn board<S: crate::gestures::Interaction>(
         &self,
         b: Board<'_>,
         surface: Surface<'_>,
@@ -421,53 +422,7 @@ impl Chrome {
             .live_offset(&b.motion.offset)
             .child(surface.0.fill(rune::Color::TRANSPARENT));
         let mut root = el().w_full().h_full().fill(self.bg).clip_soft(0.);
-        let field = el()
-            .key("canvas")
-            .absolute(0., 0.)
-            .size(w, h)
-            .cursor(Cursor::Grab)
-            .on_drag(move |s: &mut S, d, tx| {
-                let event = match d.phase {
-                    Phase::Down => Gesture::Start,
-                    Phase::Move | Phase::Up => Gesture::Drag(d.dx.into(), d.dy.into()),
-                };
-                if s.navigate(event, (w, h)) {
-                    tx.live_only();
-                }
-            })
-            .on_wheel(move |s: &mut S, e, tx| {
-                let gesture = if e.mods.cmd || e.mods.ctrl {
-                    Gesture::Zoom(
-                        ScreenPoint {
-                            x: e.x.into(),
-                            y: e.y.into(),
-                        },
-                        (e.dy as f64 * 0.004).exp(),
-                    )
-                } else {
-                    Gesture::Pan(e.dx.into(), e.dy.into())
-                };
-                if s.navigate(gesture, (w, h)) {
-                    tx.live_only();
-                }
-                true
-            })
-            .on_magnify(move |s: &mut S, e, tx| {
-                if s.navigate(
-                    Gesture::Zoom(
-                        ScreenPoint {
-                            x: e.x.into(),
-                            y: e.y.into(),
-                        },
-                        1. + e.delta as f64,
-                    ),
-                    (w, h),
-                ) {
-                    tx.live_only();
-                }
-                true
-            })
-            .child(stage);
+        let field = crate::gestures::field::<S>(b.size, self.dark, b.space, stage);
         root = root.child(field);
         let stack = b.sidebar && b.history && stacked(w);
         let height = if stack { (h - 44.) * 0.5 } else { h - 32. };

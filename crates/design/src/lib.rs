@@ -59,7 +59,7 @@ mod tests {
     }
 }
 
-pub use rune::{Cx,Waker};
+pub use rune::{Cx, Waker};
 pub mod feedback;
 
 /// Keep Rune builders and visual literals in this crate.

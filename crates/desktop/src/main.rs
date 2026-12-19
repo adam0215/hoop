@@ -1,6 +1,6 @@
 //! Native composition root. The optional demo never reads or writes real projects.
-use hoop_core::library::{Appearance, Change, Comment, Details, LOCAL_USER, Library, Provider};
-use hoop_core::{Bounds, CanvasPoint, Command, ProjectId, ThreadId};
+use hoop_core::library::{Appearance, Change, Details, Edit, Library, Provider};
+use hoop_core::{Bounds, CanvasPoint, FrameId, ProjectId, ThreadId};
 use hoop_design::chrome::{Action, Controls};
 use hoop_storage::{Store, date, local_project};
 use hoop_ui::desktop::{Desktop, Host};
@@ -14,17 +14,31 @@ use std::{
 
 mod bridge;
 struct Local {
-    bridge:Option<bridge::Bridge>,
+    bridge: Option<bridge::Bridge>,
     updates: Option<Sender<Change>>,
     writer: Option<thread::JoinHandle<()>>,
 }
 impl Host for Local {
-    fn start(&mut self,wake:rune::Waker){self.bridge=Some(bridge::Bridge::start(wake,self.updates.is_some()));}
-    fn poll(&mut self)->Option<hoop_ui::desktop::Update>{self.bridge.as_mut()?.poll()}
-    fn request(&self,entry:&hoop_core::library::Entry,id:hoop_core::FrameId){if let Some(b)=&self.bridge{b.request(entry,id);}}
-    fn now(&self)->i64{chrono_now()}
-    fn date(&self,unix:i64)->String{date(unix)}
-    fn time(&self,unix:i64)->String{hoop_storage::time(unix)}
+    fn start(&mut self, wake: rune::Waker) {
+        self.bridge = Some(bridge::Bridge::start(wake, self.updates.is_some()));
+    }
+    fn poll(&mut self) -> Option<hoop_ui::desktop::Update> {
+        self.bridge.as_mut()?.poll()
+    }
+    fn request(&self, entry: &hoop_core::library::Entry, id: hoop_core::FrameId) {
+        if let Some(b) = &self.bridge {
+            b.request(entry, id);
+        }
+    }
+    fn now(&self) -> i64 {
+        chrono_now()
+    }
+    fn date(&self, unix: i64) -> String {
+        date(unix)
+    }
+    fn time(&self, unix: i64) -> String {
+        hoop_storage::time(unix)
+    }
     fn save(&mut self, change: Change) {
         if let Some(tx) = &self.updates
             && tx.send(change).is_err()
@@ -93,7 +107,7 @@ fn open(path: PathBuf) -> Result<Desktop, Box<dyn std::error::Error>> {
     Ok(Desktop::new(
         library,
         Box::new(Local {
-            bridge:None,
+            bridge: None,
             updates: Some(tx),
             writer: Some(writer),
         }),
@@ -129,57 +143,62 @@ fn demo() -> Desktop {
             ThreadId(n as u64 + 1),
         );
     }
-    if let Some(entry) = library.projects.first_mut() {
-        for (x, id, name, variant, body) in [
-            (
-                80.,
-                LOCAL_USER,
-                "Alma Lind",
-                Some("Editorial grid"),
-                "Love this direction.",
-            ),
-            (
+    let id = ProjectId(1);
+    let edits = ["Radial study", "Waveform", "Soft geometry"]
+        .iter()
+        .enumerate()
+        .filter_map(|(i, name)| {
+            let bounds = Bounds::new(
+                CanvasPoint {
+                    x: 80. + 320. * i as f64,
+                    y: 180.,
+                },
+                280.,
                 400.,
-                hoop_core::library::UserId(5),
-                "Adam",
-                Some("Full-bleed cover"),
-                "Try a little more space above the title.",
-            ),
-            (
-                720.,
-                LOCAL_USER,
-                "Alma Lind",
-                None,
-                "Can we bring the smaller type from the first version into this one?",
-            ),
-        ] {
-            if let Some(user) = hoop_core::library::User::new(name) {
-                library.users.insert(id, user);
-            }
-            let point = CanvasPoint { x, y: 140. };
-            if let Ok(b) = Bounds::new(point, 280., 400.)
-                && let Ok(frame) = entry.project.execute(Command::Create {
-                    bounds: b,
-                    name: variant,
-                })
-            {
-                entry.comments.push(Comment {
-                    author: Some(id),
-                    frame,
-                    point: CanvasPoint { x: 24., y: 18. },
-                    text: body.into(),
-                });
-            }
-        }
+            )
+            .ok()?;
+            Some(Edit::Create {
+                name: (*name).into(),
+                bounds,
+                content: include_str!("forma.ts").replace("INDEX", &i.to_string()),
+            })
+        })
+        .collect();
+    library.commit(
+        id,
+        edits,
+        "Explore three cover directions",
+        chrono_now() - 86000,
+    );
+    for (number, body) in [
+        "Love this direction.",
+        "Try a little more space above the title.",
+        "Can we bring the smaller type from the first version into this one?",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        library.comment(
+            FrameId {
+                project: id,
+                number: number as u64,
+            },
+            CanvasPoint { x: 32., y: 100. },
+            None,
+            body,
+            chrono_now() - 3600 * (3 - number as i64),
+        );
     }
-    Desktop::new(
+    let mut desktop = Desktop::new(
         library,
         Box::new(Local {
-            bridge:None,
+            bridge: None,
             updates: None,
             writer: None,
         }),
-    )
+    );
+    bridge::preload(&mut desktop);
+    desktop
 }
 fn chrono_now() -> i64 {
     std::time::SystemTime::now()
@@ -197,10 +216,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let mut spec =
         AppSpec::without_init("Hoop", (1080., 800.), |s: &Desktop, cx| s.view(cx).into());
-    spec.setup=Some(Desktop::start);
-    spec.poll=Some(|s,now,tx|{
-        let changed=s.poll();
-        if s.tick_gestures(now){tx.animated();true}else{changed}
+    spec.setup = Some(Desktop::start);
+    spec.poll = Some(|s, now, tx| {
+        let changed = s.poll();
+        if s.tick_gestures(now) {
+            tx.animated();
+            true
+        } else {
+            changed
+        }
     });
     spec.fonts = &[hoop_design::SERIF];
     spec.families = ("Geist Serif", "ui-monospace");
@@ -216,6 +240,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("sort", |s| s.act(Action::ToggleSort)),
     ];
     spec.with_state(desktop)
+        .on_key_capture(|s, e, _| match &e.key {
+            rune::Key::Text(t) if e.mods.cmd && t == "," => {
+                s.act(Action::Settings);
+                true
+            }
+            rune::Key::Text(t) if !e.mods.ctrl && !e.mods.cmd && !e.mods.alt => s.shortcut(t, true),
+            _ => false,
+        })
+        .on_key_up_capture(
+            |s, e, _| matches!(&e.key,rune::Key::Text(t) if t==" " && s.shortcut(t,false)),
+        )
         .args(env::args().skip(1).filter(|a| a != "--demo"))
         .run();
     Ok(())
@@ -224,6 +259,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hoop_core::library::LOCAL_USER;
     use hoop_core::{Camera, ScreenPoint};
     use hoop_design::board::{Gesture, Navigation};
     use hoop_ui::desktop::Route;
