@@ -29,7 +29,7 @@ Check `/mcp` in Codex and ask it to list Hoop projects. See [Codex MCP configura
 
 ## Send a review request
 
-With the Codex CLI available on PATH, select the chain icon beside a project title and choose one of the 20 most recent threads. Hover over the chain icon to see its cached title. Use the same menu to disconnect or switch threads. Linking and sending require a local user action. MCP can inspect the project association.
+With the Codex CLI available on PATH, select the chain icon beside a project title and choose one of the ten most recent threads. The menu shows five threads first. Choose **View more** to see up to five more. Hover over the chain icon to see its cached title. Use the same menu to disconnect or switch threads. Linking and sending require a local user action. MCP can inspect the project association.
 
 **Ask Codex to review** appears for a verified idle thread when Hoop’s MCP listener is running. It submits a fixed request naming the project number. The agent still needs Hoop configured in Codex to read the comments and their annotated frames. A receipt means the turn was accepted. Check Codex before retrying an uncertain delivery. Keep Hoop open during the review. See the [local integration](crates/integrations/README.md) for transport requirements and limitations.
 
@@ -50,7 +50,7 @@ Send JSON-RPC 2.0 POST requests with `Content-Type: application/json`. Hoop nego
 
 | Task | Tools |
 | --- | --- |
-| Discover projects and register the local reviewer | `list_projects`, `create_project`, `register_user`, `set_appearance` |
+| Discover projects and register the local reviewer | `list_projects`, `create_project`, `open_project`, `register_user`, `set_appearance` |
 | Inspect or arrange designs | `list_frames`, `get_frame`, `move_frame`, `set_camera`, `focus_frame`, `set_favorite` |
 | Submit one batch and inspect history | `commit_frames`, `list_changes` |
 | Review and resolve feedback | `list_comments`, `get_annotated_frame`, `add_comment`, `solve_comment`, `delete_comment` |
@@ -61,7 +61,7 @@ Run `cargo test -p hoop-server` for transport and workflow tests. Run `scripts/c
 
 ## Review a design
 
-A connected agent can start with `create_project` and use the returned project ID in `commit_frames` to add variants. The new project appears immediately in Projects. Open it and select the chain icon to link a conversation for future reviews. You can also ask the agent to add variants to an existing project. [Frame programs](crates/runtime/README.md) are JS or TS function bodies returning SVG. A commit can edit several designs. Each affected frame advances by one iteration. Moving or favoriting a frame leaves that count unchanged.
+A connected agent can start with `create_project` and use the returned project ID in `commit_frames` to add variants. The new project appears immediately in Projects. The agent can call `open_project` with that ID before or after creating variants. Hoop confirms the project name and ID once it is open and keeps its camera and panel selection. Select the chain icon to link a conversation for future reviews. You can also ask the agent to add variants to an existing project. [Frame programs](crates/runtime/README.md) are JS or TS function bodies returning SVG. A commit can edit several designs. Each affected frame advances by one iteration. Moving or favoriting a frame leaves that count unchanged.
 
 - Scroll a mouse wheel to zoom around the pointer. Pan with two fingers or by holding Space and dragging. Pinch to zoom.
 - Drag a title to move its frame. Orange guides show when edges snap. Click the heart to favorite and the info button to inspect the frame.

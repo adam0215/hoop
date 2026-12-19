@@ -133,13 +133,14 @@ impl Bridge {
         }
         let request = self.requests.try_recv().ok()?;
         Some(Box::new(move |s| {
-            s.agent_update(|library, host| {
+            let reply = s.agent_update(|library, host| {
                 request.apply(
                     library,
                     |change| host.save(change),
                     hoop_storage::local_project,
                 )
             });
+            reply.finish(|destination| s.show_destination(destination));
         }))
     }
 }

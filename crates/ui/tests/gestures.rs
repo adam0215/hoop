@@ -200,7 +200,6 @@ fn feedback_moves_between_board_and_panel_without_changing_shortcuts_while_typin
             if let Some(change) = library.solve(2, true) {
                 host.save(change);
             }
-            None
         })
     });
     rt.frame(0.016);
@@ -259,7 +258,6 @@ fn three_large_visible_frames_settle_without_requesting_each_other_again()
     rt.update(|s, _| {
         s.agent_update(|library, _| {
             library.move_camera(project, Camera::default().pan(0., -1200.));
-            None
         });
     });
     rt.frame(0.016);
@@ -324,7 +322,6 @@ fn agent_geometry_commit_during_drag_survives_release() -> Result<(), &'static s
             if let Some(change) = library.commit(id.project, vec![edit], "Resize", 2) {
                 host.save(change);
             }
-            None
         })
     });
     rt.frame(0.016);
@@ -338,5 +335,50 @@ fn agent_geometry_commit_during_drag_survives_release() -> Result<(), &'static s
     rt.frame(0.016);
     assert_eq!(rt.find("frame-1-0"), Some((275., 380.)));
     assert!(matches!(host.0.borrow().as_slice(), [Change::Commit(_)]));
+    Ok(())
+}
+
+#[test]
+fn agent_opens_empty_projects_without_losing_camera_panels_or_drafts() -> Result<(), &'static str> {
+    use hoop_core::library::Destination;
+    use hoop_ui::desktop::Route;
+    let host = Recorder::default();
+    let mut rt = canvas(&host)?;
+    let first = ProjectId(1);
+    let empty = ProjectId(2);
+    let camera = Camera::default().pan(120., -80.);
+    rt.update(|s, _| {
+        s.act(Action::Comments);
+        s.agent_update(|library, host| {
+            library.add(host.local_details("New project".into()), ThreadId(0));
+            library.move_camera(empty, camera);
+        });
+    });
+    rt.frame(0.016);
+    assert!(rt.find("comments-panel").is_some());
+    rt.update(|s, _| {
+        assert_eq!(s.show_destination(Destination::Project(empty)), Ok(()));
+    });
+    rt.frame(0.016);
+    assert_eq!(rt.state.route(), Route::Canvas(empty));
+    assert_eq!(
+        rt.state.library.entry(empty).map(|e| e.camera),
+        Some(camera)
+    );
+    assert!(rt.find("comments-panel").is_none());
+    rt.update(|s, _| {
+        s.act(Action::Settings);
+        assert!(s.show_destination(Destination::Project(first)).is_ok());
+    });
+    rt.frame(0.016);
+    assert!(rt.find("comments-panel").is_some());
+    rt.update(|s, _| {
+        s.act(Action::Back);
+        s.act(Action::New);
+        s.name().text = "Unfinished title".into();
+        assert!(s.show_destination(Destination::Project(first)).is_err());
+        assert_eq!(s.name().text, "Unfinished title");
+    });
+    assert_eq!(rt.state.route(), Route::New);
     Ok(())
 }

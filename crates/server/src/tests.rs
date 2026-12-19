@@ -22,7 +22,8 @@ fn review_from_creation_to_resolution() -> Result<(), String> {
             &mut state.borrow_mut(),
             |change| saved.borrow_mut().push(change),
             details,
-        );
+        )
+        .finish(|_| Ok(()));
     };
     let renderer = Renderer::default();
     let invoke =
@@ -168,5 +169,46 @@ fn real_streamable_http_handshake_and_guards() -> io::Result<()> {
     );
     let tools = exchange(auth, json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}))?;
     assert!(tools.contains("get_annotated_frame"));
+    assert!(tools.contains("open_project"));
+    Ok(())
+}
+
+#[test]
+fn opening_an_empty_project_requires_desktop_confirmation() -> Result<(), String> {
+    use std::cell::Cell;
+    let state = RefCell::new(Library::default());
+    let allow = Cell::new(false);
+    let visits = Cell::new(0);
+    let apply = |r: Request| {
+        let reply = r.apply(&mut state.borrow_mut(), |_| {}, details);
+        reply.finish(|destination| {
+            assert_eq!(destination, Destination::Project(hoop_core::ProjectId(1)));
+            visits.set(visits.get() + 1);
+            if allow.get() {
+                Ok(())
+            } else {
+                Err("unsaved draft")
+            }
+        });
+    };
+    let renderer = Renderer::default();
+    let invoke =
+        |name: &str, args: Value| call(json!({"name":name,"arguments":args}), &apply, &renderer);
+    invoke("create_project", json!({"name":"Covers"}))?;
+    assert!(invoke("open_project", json!({"project":1})).is_err());
+    invoke("register_user", json!({"name":"Alma"}))?;
+    assert!(invoke("open_project", json!({"project":2})).is_err());
+    assert_eq!(visits.get(), 0);
+    assert_eq!(
+        invoke("open_project", json!({"project":1})),
+        Err("unsaved draft".into())
+    );
+    allow.set(true);
+    let answer = invoke("open_project", json!({"project":1}))?;
+    assert_eq!(
+        answer["structuredContent"],
+        json!({"project":1,"name":"Covers","opened":true})
+    );
+    assert_eq!(visits.get(), 2);
     Ok(())
 }

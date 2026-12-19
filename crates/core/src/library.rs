@@ -120,6 +120,13 @@ pub struct Library {
     pub appearance: Appearance,
 }
 
+/// Transient navigation on the running desktop, never a database mutation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Destination {
+    Project(ProjectId),
+    Frame(FrameId),
+}
+
 #[derive(Debug)]
 pub enum Change {
     Comment(Comment),
