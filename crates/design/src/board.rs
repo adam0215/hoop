@@ -196,11 +196,15 @@ impl Chrome {
                     .hover_fill(self.hover)
                     .on_press(focus)
                     .child(row().w_full().center_y().gap(8.).child(name).child(time))
-                    .child(label(
-                        &format!("Iteration {iteration}"),
-                        typeface::TOOLBAR,
-                        self.muted,
-                    ))
+                    .child(
+                        row()
+                            .center_y()
+                            .gap(4.)
+                            .label(format!("Iteration {iteration}"))
+                            .help("Iteration")
+                            .child(Symbol::Iteration.draw(14., self.muted))
+                            .child(label(&iteration.to_string(), typeface::TOOLBAR, self.muted)),
+                    )
                     .child(
                         rune::text(item.body.to_owned())
                             .font(typeface::MENU)
