@@ -74,6 +74,8 @@ const BUBBLE_X: f32 = 14.;
 const MIN_BUBBLE_WIDTH: f32 = 176.;
 const AVATAR_OVERLAP: f32 = 4.;
 mod notch;
+mod review;
+pub use review::SidebarControls;
 
 fn single_line_width(text_width: f32, available: f32) -> f32 {
     (text_width.ceil() + 2. * BUBBLE_X)
