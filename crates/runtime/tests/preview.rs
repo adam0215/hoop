@@ -50,7 +50,8 @@ fn rejects_bad_inputs_and_recovers_after_interrupt() -> Result<(), String> {
         "return '<svg/>'",
         r#"return '<svg xmlns="http://www.w3.org/2000/svg"><image href="/file"/></svg>'"#,
         "return 'x'.repeat(1024*1024+1)",
-        "return new ArrayBuffer(64*1024*1024)",
+        r#"return '<svg xmlns="http://www.w3.org/2000/svg"><rect width="8" height="8" style="filter:blur(3px)"/></svg>'"#,
+        r#"new ArrayBuffer(64*1024*1024); return '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>'"#,
     ] {
         assert!(worker.render(invalid, 8, 8).is_err(), "{invalid}");
     }
