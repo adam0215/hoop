@@ -67,7 +67,7 @@ fn rejects_bad_inputs_and_recovers_after_interrupt() -> Result<(), String> {
 fn renders_text_with_default_family() -> Result<(), String> {
     let source = r#"return '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="40"><text y="20">Hoop</text></svg>';"#;
     let preview = Renderer::default().render(source, 128, 40)?;
-    assert!(preview.rgba.chunks_exact(4).any(|p| p[3] != 0));
+    assert!(preview.rgba.as_chunks::<4>().0.iter().any(|p| p[3] != 0));
     Ok(())
 }
 
