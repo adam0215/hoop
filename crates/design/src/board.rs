@@ -71,6 +71,8 @@ pub struct Board<'a> {
 
 const PANEL_PAD: f32 = 18.;
 const BUBBLE_X: f32 = 14.;
+const AVATAR_OVERLAP: f32 = 4.;
+const CUTOUT_RADIUS: f32 = corners::AVATAR + 2.;
 
 pub struct CommentRow<'a> {
     pub frame_name: &'a str,
@@ -91,32 +93,50 @@ impl Chrome {
             .center()
             .label(name.to_owned())
             .child(label(initials, typeface::TOOLBAR, ink));
-        let header = row().w_full().gap(10.).center_y().child(avatar).child(
-            label(comment.frame_name, typeface::CAPTION, self.muted)
-                .min_w(0.)
-                .grow(1.),
-        );
+        let header = row()
+            .w_full()
+            .pl(BUBBLE_X)
+            .gap(10.)
+            .center_y()
+            .child(avatar)
+            .child(
+                label(comment.frame_name, typeface::CAPTION, self.muted)
+                    .min_w(0.)
+                    .grow(1.),
+            );
         let limit = (width - 2. * BUBBLE_X).max(1.);
         let (natural, height) = rune::text::measure(comment.body, &[], typeface::BODY, Some(limit));
         let wrapped = height > typeface::BODY.line_height + 0.5;
+        // Mask only the fill so Rune can cut the hole without a layer for the text.
+        let background = el()
+            .absolute(0., 0.)
+            .w_full()
+            .h_full()
+            .fill(self.bg)
+            .corners(corners::bubble(wrapped))
+            .cutout_circle(
+                [BUBBLE_X + corners::AVATAR, AVATAR_OVERLAP - corners::AVATAR],
+                CUTOUT_RADIUS,
+                CUTOUT_RADIUS,
+            );
         let bubble = el()
+            .mt(-AVATAR_OVERLAP)
             .w(if wrapped {
                 width
             } else {
-                (natural.ceil() + 2. * BUBBLE_X).clamp(38., width.max(38.))
+                (natural.ceil().max(2. * corners::AVATAR) + 2. * BUBBLE_X).min(width)
             })
-            .px(BUBBLE_X)
-            .py(corners::BUBBLE_PADDING)
-            .fill(self.bg)
-            .corners(corners::bubble(wrapped))
+            .child(background)
             .child(
                 rune::text(comment.body.to_owned())
+                    .px(BUBBLE_X)
+                    .py(corners::BUBBLE_PADDING)
                     .w_full()
                     .wrap()
                     .color(self.fg)
                     .font(typeface::BODY),
             );
-        col().gap(5.).child(header).child(bubble)
+        col().child(header).child(bubble)
     }
 
     pub fn board<'a, S: Navigation>(
