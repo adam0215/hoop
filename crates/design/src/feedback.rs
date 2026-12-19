@@ -404,6 +404,7 @@ mod editor_tests {
         }
         assert_eq!(height(&rt), Some(3. * ty::BODY.line_height));
         rt.key(key(Key::Enter, false));
+        rt.frame(0.016);
         assert!(rt.state.submitted);
     }
     impl crate::chrome::Controls for State {
@@ -427,10 +428,11 @@ mod editor_tests {
     #[test]
     fn pin_stays_open_for_actions_and_retracts_on_leave() {
         let size = (680., 420.);
-        let theme = crate::Theme::new(true);
         let mut rt = Runtime::new(
             State::default(),
             move |s, _| {
+                let theme = crate::Theme::new(true);
+                let size = (680., 420.);
                 let rect = ScreenRect {
                     origin: ScreenPoint { x: 250., y: 180. },
                     width: 0.,
