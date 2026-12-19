@@ -397,6 +397,7 @@ impl Chrome {
             .fill(self.panel)
             .border(1., self.line)
             .hit()
+            .on_hover(|_: &mut S| {})
             .child(
                 row()
                     .center_y()
@@ -489,7 +490,7 @@ impl Chrome {
 }
 
 #[cfg(test)]
-mod tests {
+mod width_tests {
     use super::single_line_width;
 
     #[test]
@@ -500,3 +501,6 @@ mod tests {
         assert_eq!(single_line_width(180., 280.), 208.);
     }
 }
+
+#[cfg(test)]
+mod tests;
