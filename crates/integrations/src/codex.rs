@@ -121,9 +121,12 @@ fn send(conn: &mut Session, id: &str, text: &str) -> Result<String, Error> {
                 "threadId":id, "input":[{"type":"text","text":text}]
             }),
         )
-        .map_err(|e| match e {
-            Error::Offline | Error::Timeout => Error::Unconfirmed,
-            other => other,
+        .map_err(|e| {
+            if matches!(e, Error::Offline | Error::Timeout) {
+                Error::Unconfirmed
+            } else {
+                e
+            }
         })?;
     match ack["turn"]["status"].as_str() {
         Some("inProgress" | "completed") => ack["turn"]["id"]
@@ -184,3 +187,6 @@ impl Integration for Codex {
         self.run(|conn| send(conn, id, text))
     }
 }
+
+#[cfg(test)]
+mod tests;

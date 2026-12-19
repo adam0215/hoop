@@ -42,6 +42,7 @@ impl Session {
         let (inbound, replies) = mpsc::sync_channel(8);
         let stdin = child.stdin.take().ok_or(Error::Offline)?;
         let stdout = child.stdout.take().ok_or(Error::Offline)?;
+        let response = out.clone();
         let mut session = Self {
             child,
             out,
@@ -54,7 +55,7 @@ impl Session {
                 if proxy {
                     websocket(stdin, stdout, requests, inbound)
                 } else {
-                    stdio(stdin, stdout, requests, inbound)
+                    stdio(stdin, stdout, requests, inbound, response)
                 }
             })
             .map_err(|_| Error::Offline)?;
@@ -139,30 +140,16 @@ fn stdio(
     stdout: ChildStdout,
     requests: Receiver<Value>,
     inbound: SyncSender<Value>,
+    response: SyncSender<Value>,
 ) {
-    let (writer, queue) = mpsc::sync_channel::<Value>(8);
-    let response = writer.clone();
     if thread::Builder::new()
         .name("Hoop Codex writer".into())
         .spawn(move || {
-            for msg in queue {
+            for msg in requests {
                 if writeln!(stdin, "{msg}")
                     .and_then(|_| stdin.flush())
                     .is_err()
                 {
-                    break;
-                }
-            }
-        })
-        .is_err()
-    {
-        return;
-    }
-    if thread::Builder::new()
-        .name("Hoop Codex queue".into())
-        .spawn(move || {
-            for request in requests {
-                if writer.send(request).is_err() {
                     break;
                 }
             }
@@ -249,10 +236,7 @@ fn websocket(
         .name("Hoop Codex proxy".into())
         .spawn(move || {
             let mut buf = [0; 8192];
-            loop {
-                let Ok(n @ 1..) = stdout.read(&mut buf) else {
-                    break;
-                };
+            while let Ok(n @ 1..) = stdout.read(&mut buf) {
                 if data.send(Event::Bytes(buf[..n].to_vec())).is_err() {
                     return;
                 }
