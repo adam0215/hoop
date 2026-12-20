@@ -89,6 +89,7 @@ fn bubble_disclosure_and_header_actions_are_independent() -> Result<(), &'static
                     time: "15:27".into(),
                     kind: ReviewKind::Comment {
                         id: 12,
+                        iteration: 3,
                         solved: state.solved,
                         expanded: state.expanded,
                         author: Some((UserId(1), "Lou Reed", "LR")),
@@ -115,6 +116,11 @@ fn bubble_disclosure_and_header_actions_are_independent() -> Result<(), &'static
     );
     rt.poll = Some(|s, now, tx| s.tips.tick(now, tx));
     rt.frame(0.);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("v3"))
+    );
     let (x, y) = rt.find("comment-12").ok_or("missing bubble")?;
     rt.pointer_move(x, y);
     rt.frame(0.016);
