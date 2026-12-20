@@ -104,6 +104,12 @@ pages on cold starts. It keeps a list of page ranges in
 `Hoop/launch-pages.bin` under the OS cache directory. Set
 `RUNE_IMAGE_PAGES=off` to disable both recording and prefetching.
 
+On Linux/X11, Hoop creates Xlib's standard private `~/.compose-cache`
+directory if absent. Xlib can then reuse its compiled keyboard composition
+table across launches and other X11 apps. A custom `XCOMPOSECACHE` or
+`XCOMPOSEFILE` takes precedence. Hoop does not modify existing permissions.
+MCP and preview workers start after Rune submits the first native frame.
+
 On Linux, Hoop skips Vulkan discovery when no known GPU device is present
 and no adapter, driver or rendering mode is configured. Set
 `RUNE_CPU_FIRST=auto` to request Rune's usual device discovery, for example

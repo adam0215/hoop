@@ -39,6 +39,7 @@ pub fn prepare() -> impl FnOnce() -> CpuFirst {
             let _ = tx.send(software_only(configured, |path| {
                 std::path::Path::new(path).try_exists()
             }));
+            prepare_compose_cache();
             prime_preferences();
         });
         rx
@@ -49,6 +50,28 @@ pub fn prepare() -> impl FnOnce() -> CpuFirst {
             return CpuFirst::Only;
         }
         CpuFirst::Auto
+    }
+}
+
+// Xlib parses the entire locale Compose file on every X11 launch unless
+// its standard per-user cache directory exists. Only provision the directory.
+// Xlib controls the cache format, invalidation and keyboard behavior.
+#[cfg(target_os = "linux")]
+fn prepare_compose_cache() {
+    use std::os::unix::fs::DirBuilderExt;
+
+    if env::var_os("DISPLAY").is_some()
+        && env::var_os("WAYLAND_DISPLAY").is_none()
+        && env::var_os("XCOMPOSECACHE").is_none()
+        && env::var_os("XCOMPOSEFILE").is_none()
+        && let Some(home) = env::var_os("HOME").map(PathBuf::from)
+        && home.is_absolute()
+    {
+        // Never change permissions on an existing path. Read-only homes
+        // continue to use Xlib's normal uncached behavior.
+        let _ = std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(home.join(".compose-cache"));
     }
 }
 

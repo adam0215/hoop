@@ -121,6 +121,9 @@ impl Desktop {
     }
 
     pub fn start(&mut self, wake: Waker) {
+        if self.restore_failed {
+            return;
+        }
         self.host.start(wake);
         if self.host.integrated() {
             self.connected();

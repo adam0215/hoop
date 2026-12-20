@@ -390,7 +390,10 @@ fn main() {
     });
     let mut spec =
         AppSpec::without_init("Hoop", (1080., 800.), |s: &Desktop, cx| s.view(cx).into());
-    spec.setup = Some(Desktop::start);
+    // Scripted runtimes can skip on_ready entirely.
+    if !args.is_empty() {
+        spec.setup = Some(Desktop::start);
+    }
     spec.poll = Some(poll_desktop);
     spec.fonts = &[hoop_design::SERIF];
     spec.families = ("Geist Serif", "ui-monospace");
@@ -455,6 +458,22 @@ fn main() {
         )
         .cpu_first(renderer())
         .args(args);
+    let app = if preload {
+        app
+    } else {
+        // Leave the launch turn to the index and first frame. Starting MCP
+        // and the preview/provider threads competes with CPU painting on Linux.
+        let mut handle = Some(app.handle());
+        app.on_ready(move |_| {
+            if let Some(handle) = handle.take() {
+                let signal = handle.clone();
+                handle.update_if(move |s, _| {
+                    s.start(Arc::new(move || signal.wake()));
+                    false
+                });
+            }
+        })
+    };
     app.on_quit(|_, _| {
         // Report after launch so diagnostic I/O cannot slow first paint.
         let marks = rune::marks::marks();
