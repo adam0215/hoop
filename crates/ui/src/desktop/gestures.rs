@@ -22,25 +22,26 @@ pub enum Arrow {
     Down,
 }
 
+#[derive(Clone, Copy)]
+enum DragTarget {
+    Background,
+    Hand,
+    Title(FrameId),
+    Artwork(FrameId),
+}
+
 #[derive(Default)]
 pub(super) struct Gestures {
     pub space: bool,
-    hand: bool,
+    target: Option<DragTarget>,
     pub pan_start: Option<Camera>,
     placement: Option<Placement>,
-    info: Option<FrameId>,
+    pub(super) info: Option<FrameId>,
     flight: Option<Flight>,
     hint_until: Option<f64>,
 }
 
 impl Gestures {
-    pub fn interrupt(&mut self) -> bool {
-        self.flight = None;
-        self.pan_start = None;
-        let hinted = self.hint_until.take().is_some();
-        self.placement.take().is_some() || hinted
-    }
-
     pub fn reconcile(&mut self, library: &Library) {
         if let Some(p) = &self.placement
             && library
@@ -80,19 +81,34 @@ impl Gestures {
 }
 
 impl Desktop {
+    pub(super) fn interrupt_gesture(&mut self) -> bool {
+        let selecting = self.drafting() && !self.composing();
+        if selecting {
+            self.cancel_draft();
+        }
+        let gestures = &mut self.gestures;
+        gestures.flight = None;
+        gestures.pan_start = None;
+        gestures.target = None;
+        let hinted = gestures.hint_until.take().is_some();
+        gestures.placement.take().is_some() || hinted || selecting
+    }
+
     pub fn space(&mut self, held: bool) {
         self.gestures.space = held;
     }
 
     pub fn focus_frame(&mut self, id: FrameId, available: (f32, f32)) {
+        let camera = self.library.tabs.active().camera;
         if self.route == Route::Canvas(id.project)
             && let Some(entry) = self.library.entry_mut(id.project)
             && let Some(frame) = entry.project.frame(id)
         {
-            self.gestures.interrupt();
-            self.gestures.flight = Some(Flight::new(entry.camera, frame.bounds, available));
-            self.gestures.info = None;
+            let flight = Flight::new(camera, frame.bounds, available);
             let _ = entry.project.execute(Command::Select(id));
+            self.interrupt_gesture();
+            self.gestures.flight = Some(flight);
+            self.gestures.info = None;
         }
     }
 
@@ -141,13 +157,9 @@ impl Desktop {
             return false;
         };
         let (camera, done) = flight.at(now);
-        // Keep the live transform relative to the geometry last culled.
-        self.base = camera;
-        self.motion.reset();
-        if let Some(change) = self.library.move_camera(id, camera)
-            && done
-        {
-            self.host.save(change);
+        self.move_camera(id, camera);
+        self.reset_motion();
+        if done {
             self.gestures.flight = None;
         }
         true
@@ -215,7 +227,12 @@ impl Desktop {
         // Clicks must never nudge a frame into alignment.
         let moved = !d.cancelled() && dx * dx + dy * dy >= 4.;
         if moved {
-            let origin = placement.drag(entry.project.scene().0, entry.camera.scale(), dx, dy);
+            let origin = placement.drag(
+                entry.project.scene().0,
+                self.library.camera(entry).scale(),
+                dx,
+                dy,
+            );
             placement.current = placement.start.moved(origin).unwrap_or(placement.start);
         } else {
             *placement = Placement::new(id, placement.start);
@@ -233,12 +250,54 @@ impl Desktop {
             self.gestures.placement = None;
         }
     }
+
+    pub(super) fn background(&mut self) {
+        if let Route::Canvas(id) = self.route
+            && let Some(entry) = self.library.entry_mut(id)
+        {
+            entry.project.clear_selection();
+        }
+        self.gestures.info = None;
+        self.cancel_draft();
+    }
+
+    fn pan_drag(&mut self, d: &Drag, size: (f32, f32)) -> bool {
+        if matches!(d.phase, Phase::Down) {
+            let live = self.navigate(Gesture::Start, size);
+            self.gestures.target = Some(if !self.gestures.space {
+                DragTarget::Background
+            } else {
+                DragTarget::Hand
+            });
+            return live;
+        }
+        if self.gestures.pan_start.is_none() {
+            return false;
+        }
+        let released = matches!(d.phase, Phase::Up);
+        if matches!(self.gestures.target, Some(DragTarget::Background)) {
+            if d.dx * d.dx + d.dy * d.dy < 4. {
+                if released {
+                    self.interrupt_gesture();
+                    if !d.cancelled() {
+                        self.background();
+                    }
+                }
+                return false;
+            }
+            self.gestures.target = Some(DragTarget::Hand);
+        }
+        let live = self.navigate(Gesture::Drag(d.dx.into(), d.dy.into()), size);
+        if released {
+            self.interrupt_gesture();
+        }
+        live
+    }
 }
 
 impl Interaction for Desktop {
-    fn background(&mut self) {
-        self.gestures.info = None;
-        self.cancel_draft();
+    fn canvas_drag(&mut self, d: &Drag, size: (f32, f32)) -> bool {
+        self.pan_drag(d, size)
     }
 
     fn frame_drag(&mut self, id: FrameId, header: bool, d: &Drag, size: (f32, f32)) -> bool {
@@ -246,22 +305,38 @@ impl Interaction for Desktop {
             return false;
         }
         if matches!(d.phase, Phase::Down) {
-            self.gestures.interrupt();
-            self.gestures.hand = self.gestures.space;
-            if self.gestures.hand {
-                return self.navigate(Gesture::Start, size);
+            if self.gestures.space {
+                return self.pan_drag(d, size);
             }
+            self.interrupt_gesture();
             self.background();
+            self.gestures.target = Some(if header {
+                DragTarget::Title(id)
+            } else {
+                DragTarget::Artwork(id)
+            });
             if let Some(e) = self.library.entry_mut(id.project) {
                 let _ = e.project.execute(Command::Select(id));
             }
         }
-        if self.gestures.hand {
-            return self.navigate(Gesture::Drag(d.dx.into(), d.dy.into()), size);
+        // Rune can retain capture across two tabs showing the same frame.
+        // Only finish gestures started in the current view.
+        let target = self.gestures.target;
+        if matches!(target, Some(DragTarget::Hand)) {
+            return self.pan_drag(d, size);
         }
-        if header {
-            self.reposition(id, d);
-        } else if d.cancelled() {
+        if matches!(d.phase, Phase::Up) {
+            self.gestures.target = None;
+        }
+        match target {
+            Some(DragTarget::Title(frame)) if frame == id => {
+                self.reposition(id, d);
+                return false;
+            }
+            Some(DragTarget::Artwork(frame)) if frame == id => {}
+            _ => return false,
+        }
+        if d.cancelled() {
             self.cancel_draft();
         } else {
             let [x, y] = d.window;
@@ -279,6 +354,7 @@ impl Interaction for Desktop {
     }
 
     fn toggle_info(&mut self, id: FrameId) {
+        self.reset_motion();
         self.gestures.hint_until = None;
         self.gestures.info = (self.gestures.info != Some(id)).then_some(id);
     }

@@ -41,6 +41,14 @@ pub(crate) fn alignment(dark: bool) -> Color {
     Color::srgb(if dark { LIGHT[6].0 } else { DARK[6].0 })
 }
 
+pub(crate) fn linked(dark: bool) -> Color {
+    Color::srgb(if dark { 0x92d6a0 } else { 0x247345 })
+}
+
+pub(crate) fn destructive(dark: bool) -> Color {
+    Color::srgb(if dark { 0xff807b } else { 0xbf3131 })
+}
+
 pub(crate) fn favorite(dark: bool) -> Color {
     Color::srgb(if dark { LIGHT[5].0 } else { DARK[5].0 })
 }

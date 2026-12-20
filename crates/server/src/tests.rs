@@ -59,6 +59,15 @@ fn review_from_creation_to_resolution() -> Result<(), String> {
         .is_err()
     );
     assert_eq!(state.borrow().projects[0].log.len(), 2);
+    {
+        let project = &mut state.borrow_mut().projects[0].project;
+        let id = project.scene().0[0].id;
+        project
+            .execute(hoop_core::Command::Select(id))
+            .map_err(|_| "select")?;
+    }
+    invoke("clear_selection", json!({"project":1}))?;
+    assert_eq!(state.borrow().projects[0].project.selected(), None);
     let frame = invoke("get_frame", json!({"project":1,"frame":0}))?;
     let original = &frame["structuredContent"];
     assert!(
@@ -303,7 +312,7 @@ fn recovery_reads_unsaved_designs_but_blocks_changes_and_navigation() -> Result<
     assert_eq!(result["structuredContent"]["saving_failed"], true);
     let session = recover("list_tabs", json!({}))?;
     assert_eq!(session["structuredContent"]["saving_failed"], true);
-    assert_eq!(session["structuredContent"]["active_tab"], 1);
+    assert_eq!(session["structuredContent"]["active_tab"], 0);
     for (name, args) in [
         ("open_tab", json!({})),
         ("close_tab", json!({"tab":1})),
@@ -361,8 +370,22 @@ fn tab_tools_validate_before_saving_and_preserve_ids() -> Result<(), String> {
     assert!(invoke("reorder_tabs", json!({"tabs":[1,1,3]})).is_err());
     assert_eq!(invoke("list_tabs", json!({}))?["tabs"][0]["tab"], 2);
     invoke("reorder_tabs", json!({"tabs":[3,2,1]}))?;
+    // Both tabs now show Ink. Only the active view should follow set_camera.
+    invoke("set_camera", json!({"project":2,"x":90,"y":30,"zoom":2}))?;
     invoke("select_tab", json!({"tab":2}))?;
+    assert_eq!(
+        invoke("list_frames", json!({"project":2}))?["camera"]["zoom"],
+        1.0
+    );
     assert_eq!(invoke("close_tab", json!({"tab":2}))?["active_tab"], 1);
+    assert_eq!(
+        invoke("list_frames", json!({"project":2}))?["camera"]["zoom"],
+        2.0
+    );
+    let home = invoke("select_tab", json!({"tab":0}))?;
+    assert_eq!(home["active_tab"], 0);
+    assert_eq!(home["tabs"].as_array().map(Vec::len), Some(2));
+    assert!(invoke("close_tab", json!({"tab":0})).is_err());
     for args in [
         json!({"replace_tab":99}),
         json!({"open_in_new_tab":true,"replace_tab":1}),
@@ -381,7 +404,7 @@ fn tab_tools_validate_before_saving_and_preserve_ids() -> Result<(), String> {
         .is_err()
     );
     assert_eq!(state.borrow().projects.len(), 2);
-    assert_eq!(saved.borrow().len(), 3);
+    assert_eq!(saved.borrow().len(), 4);
     Ok(())
 }
 

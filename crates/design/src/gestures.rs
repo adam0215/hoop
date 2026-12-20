@@ -1,5 +1,6 @@
 //! Native canvas input and frame chrome. Rune supplies precision and notch
 //! flags directly from the OS, so wheel routing does not depend on speed.
+use crate::tooltip::Tooltip;
 use crate::{
     Surface, Tile, accents,
     board::{Gesture, Navigation, PAD, SidebarControls},
@@ -16,7 +17,7 @@ mod guides;
 pub use guides::{AxisGuides, Measurement};
 
 pub trait Interaction: Navigation + SidebarControls {
-    fn background(&mut self);
+    fn canvas_drag(&mut self, event: &Drag, size: (f32, f32)) -> bool;
     fn frame_drag(&mut self, id: FrameId, header: bool, event: &Drag, size: (f32, f32)) -> bool;
     fn toggle_info(&mut self, id: FrameId);
     fn toggle_favorite(&mut self, id: FrameId);
@@ -51,20 +52,20 @@ pub(crate) fn field<S: Interaction>(size: (f32, f32), dark: bool, space: bool, s
             crate::feedback::cursor(dark, false)
         })
         .on_drag(move |s: &mut S, d, tx| {
-            if matches!(d.phase, Phase::Down) {
-                s.background();
-                s.navigate(Gesture::Start, size);
-            } else if s.navigate(Gesture::Drag(d.dx.into(), d.dy.into()), size) {
+            tx.instant();
+            if s.canvas_drag(d, size) {
                 tx.live_only();
             }
         })
         .on_wheel(move |s: &mut S, e, tx| {
+            tx.instant();
             if s.navigate(wheel(e), size) {
                 tx.live_only();
             }
             true
         })
         .on_magnify(move |s: &mut S, e, tx| {
+            tx.instant();
             let focus = ScreenPoint {
                 x: e.x.into(),
                 y: e.y.into(),
@@ -123,6 +124,7 @@ impl Surface<'_> {
                 crate::feedback::cursor(c.dark, true)
             })
             .on_drag(move |s: &mut S, d, tx| {
+                tx.instant();
                 if s.frame_drag(id, false, d, size) {
                     tx.live_only();
                 }
@@ -139,7 +141,8 @@ impl Surface<'_> {
         };
         let thickness = if tile.selected { 2. } else { 1. };
         world = world.child(
-            el().absolute(x - thickness, y - thickness)
+            el().key(format!("{key}-outline"))
+                .absolute(x - thickness, y - thickness)
                 .size(w + 2. * thickness, h + 2. * thickness)
                 .radius(corners::FRAME + thickness)
                 .border(thickness, edge),
@@ -155,6 +158,7 @@ impl Surface<'_> {
             .label(format!("Move {}", tile.label))
             .cursor(Cursor::Grab)
             .on_drag(move |s: &mut S, d, tx| {
+                tx.instant();
                 if s.frame_drag(id, true, d, size) {
                     tx.live_only();
                 }
@@ -167,7 +171,6 @@ impl Surface<'_> {
                     .absolute(x + w - offset, y - 38.)
                     .role("button")
                     .label(title.to_owned())
-                    .help(title)
                     .focusable(true)
                     .cursor(Cursor::Pointer)
                     .size(28., 28.)
@@ -176,18 +179,17 @@ impl Surface<'_> {
                     .hover_fill(c.hover)
             };
             let info = control(56., "info", "Frame details")
+                .tip::<S>("Frame details", rune::Side::Bottom)
                 .child(Symbol::Info.draw(16., c.muted))
                 .on_press(move |s: &mut S| s.toggle_info(id));
-            let (action, icon, color) = if favorite {
-                (
-                    "Remove favorite",
-                    Symbol::FavoriteFilled,
-                    accents::favorite(c.dark),
-                )
+            let action = crate::tooltip::favorite_label(favorite);
+            let (icon, color) = if favorite {
+                (Symbol::FavoriteFilled, accents::favorite(c.dark))
             } else {
-                ("Favorite", Symbol::Favorite, c.muted)
+                (Symbol::Favorite, c.muted)
             };
             let heart = control(28., "favorite", action)
+                .live_tip::<S>(crate::tooltip::Subject::Favorite(id), rune::Side::Bottom)
                 .child(icon.draw(16., color))
                 .on_press(move |s: &mut S| s.toggle_favorite(id));
             world = world.child(info).child(heart);

@@ -43,11 +43,11 @@ For Codex, use the current conversation’s `CODEX_THREAD_ID` or the full ID fro
 
 Run `set_thread` with `project` and `thread` to change the link on an existing project. Pass `{"project": 1, "thread": null}` to disconnect it. A null `threadId` also clears the whole link. New manual projects and calls to `create_project` that omit `thread` start unlinked. Both tools and `list_projects` return the same object or `null`. Numeric thread IDs are no longer accepted.
 
-## Send a review request
+## Ask Codex to fix unresolved comments
 
-With the Codex CLI on PATH or bundled in ChatGPT for Mac, select the chain icon beside a project title and choose one of the ten most recent threads. The menu shows five threads first. Choose **View more** to see up to five more. Hover over the chain icon to see its cached title. Use the same menu to disconnect or switch threads. Choosing a thread or changing its link through MCP never sends a message. Sending a review request requires a click in Hoop.
+With the Codex CLI on PATH or bundled in ChatGPT for Mac, select the chain icon beside a project title and choose one of the ten most recent threads. The menu shows five threads first. Choose **View more** to see up to five more. Hover over the chain icon to see its cached title. When linked, the menu shows the current thread. Use the red unlink button before choosing a different thread. Choosing a thread or changing its link through MCP never sends a message. Sending a review request requires a click in Hoop.
 
-**Ask Codex to review** appears for a verified idle thread when Hoop’s MCP listener is running. It submits a fixed request naming the project number. The agent still needs Hoop configured in Codex to read the comments and their annotated frames. **Request sent** means Codex accepted the turn. **Queued** means the Codex session that already has the thread open can pick up the request. Click **Not sent** to see a rejection and dismiss it. If delivery is uncertain, Hoop keeps a warning on the project for this session. Check Codex and acknowledge the warning in the thread menu before sending another request. Keep Hoop open during the review. See the [local integration](crates/integrations/README.md) for transport requirements and limitations.
+**Ask Codex to fix** appears for a verified idle thread when Hoop’s MCP listener is running. It asks Codex to fix unresolved comments in this project and mark verified fixes solved. The agent still needs Hoop configured in Codex to read the comments and their annotated frames. **Request sent** means Codex accepted the turn. **Queued** means the Codex session that already has the thread open can pick up the request. Click **Not sent** to see a rejection and dismiss it. If delivery is uncertain, Hoop keeps a warning on the project for this session. Check Codex and acknowledge the warning in the thread menu before sending another request. Keep Hoop open during the review. See the [local integration](crates/integrations/README.md) for transport requirements and limitations.
 
 ## Simulate a review
 
@@ -58,7 +58,7 @@ HOOP_SIM_SCENARIO="$PWD/crates/integrations/simulator/scenarios/review.json" \
   cargo run -p hoop -- --simulate-codex
 ```
 
-This starts an empty, in-memory Hoop workspace with the real local MCP endpoint. Closing the window discards its projects. The integration launches only the bundled simulator, even if it disconnects. Choose a sample thread and press **Ask Codex to review**. The simulator accepts messages and advances turn state. A separate scripted agent can watch the optional `HOOP_SIM_LOG` trace and act through MCP. See the [simulator guide](crates/integrations/simulator/README.md) for scenarios, timing, event logs and failure injection. Use synthetic data for traces. Run `cargo test -p hoop-integrations` to exercise the protocol.
+This starts an empty, in-memory Hoop workspace with the real local MCP endpoint. Closing the window discards its projects. The integration launches only the bundled simulator, even if it disconnects. Choose a sample thread and press **Ask Codex to fix**. The simulator accepts messages and advances turn state. A separate scripted agent can watch the optional `HOOP_SIM_LOG` trace and act through MCP. See the [simulator guide](crates/integrations/simulator/README.md) for scenarios, timing, event logs and failure injection. Use synthetic data for traces. Run `cargo test -p hoop-integrations` to exercise the protocol.
 
 ## Protocol
 
@@ -68,9 +68,11 @@ Send JSON-RPC 2.0 POST requests with `Content-Type: application/json`. Hoop nego
 | --- | --- |
 | Manage window tabs | `list_tabs`, `open_tab`, `select_tab`, `close_tab`, `move_tab`, `reorder_tabs` |
 | Discover projects and register the local reviewer | `list_projects`, `create_project`, `open_project`, `set_thread`, `register_user`, `set_appearance` |
-| Inspect or arrange designs | `list_frames`, `get_frame`, `move_frame`, `set_camera`, `focus_frame`, `set_favorite` |
+| Inspect or arrange designs | `list_frames`, `get_frame`, `move_frame`, `set_camera`, `focus_frame`, `clear_selection`, `set_favorite` |
 | Submit one batch and inspect history | `commit_frames`, `list_changes` |
 | Review and resolve feedback | `list_comments`, `get_annotated_frame`, `add_comment`, `solve_comment`, `delete_comment` |
+
+The canvas hides solved comments. `get_annotated_frame` includes them so the numbered annotations still match the comment history.
 
 The HTTP worker validates rendered content off the UI thread. The desktop applies accepted operations through the same live library and background writer as local edits. Success acknowledges application to the open library. The database writer flushes asynchronously. Only one Hoop instance can own a database at a time. If a save fails, Hoop shows a persistent warning and blocks further MCP changes. Read-only queries still return the live snapshot with `saving_failed: true` so you can copy unsaved work before closing. A request may contain up to 2 MiB of JSON and each commit supports up to 64 edits.
 
@@ -78,16 +80,16 @@ Run `cargo test -p hoop-server` for transport and workflow tests. Run `scripts/c
 
 ## Review a design
 
-Use **+** to open Projects in a new tab. Drag a tab to reorder it, hover to close it or choose a hidden tab from **+N** to swap it into the last visible slot. Hoop saves open tabs, their order and the active tab in the local database. On restart only the active project loads previews initially. Closing the last one returns to Projects. Tabs for the same project share its camera, selection and edits. The desktop builds one canvas and retains decoded previews for up to three recently used projects within a shared 128 MiB budget. Hovering over a sleeping tab requests up to four previews from its viewport.
+The grid button opens Projects and keeps your tabs open. Use **+** to open a blank tab. To create a project, click the plus beside Settings, type a name and press Enter or click the checkmark. Escape cancels. Drag a tab to reorder it, hover to close it or choose a hidden tab from **+N** to swap it into the last visible slot. Hoop saves open tabs, their order and the active tab in the local database. On restart only the active project loads previews initially. Closing the last one returns to Projects. Each tab saves its own pan and zoom. A new view starts at the last camera position set in the project. Tabs share selection and edits. The desktop builds one canvas and retains decoded previews for up to three recently used projects within a shared 128 MiB budget. Hovering over a sleeping tab requests up to four previews from its viewport.
 
-Both `open_project` and `create_project` accept `open_in_new_tab` (true for a new tab, false to replace the active tab) or `replace_tab` (a specific ID from `list_tabs`). With no options, creation leaves navigation unchanged and opening prefers an existing tab, then replaces the active tab.
+Projects has the reserved ID 0 in `active_tab` and `select_tab`. It stays outside the ordered list. Both `open_project` and `create_project` accept `open_in_new_tab` (true for a new tab, false to replace the active tab) or `replace_tab` (a specific ID from `list_tabs`). With no options, creation leaves navigation unchanged and opening prefers an existing tab, then replaces the active tab.
 
 A connected agent can start with `create_project` and use the returned project ID in `commit_frames` to add variants. The new project appears immediately in Projects. The agent can call `open_project` with that ID before or after creating variants. Hoop confirms the project name and ID once it is open and keeps its camera and panel selection. Select the chain icon to link a conversation for future reviews. You can also ask the agent to add variants to an existing project. [Frame programs](crates/runtime/README.md) are JS or TS function bodies returning SVG. A commit can edit several designs. Each affected frame advances by one iteration. Moving or favoriting a frame leaves that count unchanged.
 
 - Scroll a mouse wheel to zoom around the pointer. Pan with two fingers or by holding Space and dragging. Pinch to zoom.
-- Drag a title to move its frame. Orange guides show matching edges and equal gaps between frames. Use the arrow keys to move a selected frame by one canvas pixel, or hold Shift to move by eight. Exact matches show the same guides briefly. Click the heart to favorite and the info button to inspect the frame.
+- Drag a title to move its frame. Click empty canvas to clear the selection. Orange guides show matching edges and equal gaps between frames. Use the arrow keys to move a selected frame by one canvas pixel, or hold Shift to move by eight. Exact matches show the same guides briefly. Click the heart to favorite and the info button to inspect the frame.
 - Click the artwork for point feedback or drag a region. Enter sends, Shift+Enter inserts a line break and Escape dismisses the draft.
-- Press C to toggle canvas comments and B to toggle Comments. Opening Activity replaces Comments and vice versa. Close the active panel to use the full canvas. Click a frame name in Comments or Activity to center it. Hover a pin or comment to resolve, reopen or delete. Deletion is immediate.
+- Press C to toggle canvas comments and B to toggle Comments. Opening Activity replaces Comments and vice versa. Close the active panel to use the full canvas. Click a frame name in Comments or Activity to center it. Hover a pin or comment to resolve or delete. Solved comments only appear in the panel, where you can reopen them. Deletion is immediate.
 - Open settings from the Projects screen or use Command+Comma on macOS. Back returns to the previous screen.
 
 ## Measure desktop startup
@@ -96,8 +98,7 @@ Build with `cargo build --locked --release -p hoop`. Run
 `HOOP_STARTUP_TRACE=1 target/release/hoop` and quit normally to print
 Rune's launch milestones in milliseconds from entry to `main`. On macOS,
 use `frame.first.on_display` when Metal supplies it. The CPU path records
-`frame.first.cpu`. Check `window.shown` as well. These timings exclude the
-OS work before `main`. Use Instruments' App Launch template on the signed
+`frame.first.cpu`. Check `window.shown` as well. The `Hoop startup` lines exclude OS work before `main`. When the OS supplies a process start time, the `Hoop process` lines include it. Use Instruments' App Launch template on the signed
 Mac app to include process creation and dynamic linking.
 
 Compare fresh processes with the same window size and database. Record the
@@ -112,7 +113,7 @@ snapshot arguments load the full state before applying scripted actions.
 Check three startup cases separately: a new database, Projects with saved
 projects, and a saved canvas with several tabs. Compare like-for-like data
 using disposable copies. The first open upgrades older databases to schema
-version 3. External IDs survive the upgrade. Local projects become unlinked.
+version 4. Each existing tab inherits its project’s saved camera. External IDs survive the upgrade.
 Keep a backup for use with older builds.
 
 For foreground launches of a bundled macOS app, Hoop requests interactive

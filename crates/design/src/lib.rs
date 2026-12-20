@@ -139,6 +139,11 @@ pub struct Tile<'a> {
 
 impl Surface<'_> {
     #[must_use]
+    pub fn on_background_press<M>(self, action: impl IntoPressHandler<M>) -> Self {
+        Self(self.0.on_background_press(action), self.1)
+    }
+
+    #[must_use]
     pub fn tile<M>(self, tile: Tile<'_>, action: impl IntoPressHandler<M>) -> Self {
         let tokens = self.1;
         let r = tile.rect;
@@ -199,3 +204,5 @@ pub mod board;
 pub mod gestures;
 
 pub mod tabs;
+
+pub mod tooltip;

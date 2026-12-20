@@ -132,6 +132,7 @@ pub struct Entry {
     pub log: Vec<Log>,
     pub project: Project,
     pub details: Details,
+    /// Seed for future tabs. Use Library::camera for the currently displayed view.
     pub camera: Camera,
     pub comments: Vec<Comment>,
 }
@@ -267,9 +268,33 @@ impl Library {
         let index = self.project_index(id)?;
         self.projects.get_mut(index)
     }
+    pub fn apply_tab(
+        &mut self,
+        command: crate::tabs::Command<'_>,
+    ) -> Result<crate::tabs::Tab, &'static str> {
+        use crate::tabs::Command::{New, Replace};
+        let camera = if let New(Some(id)) | Replace(_, Some(id)) = command {
+            self.entry(id).ok_or("Unknown project")?.camera
+        } else {
+            Camera::default()
+        };
+        self.tabs.apply(command, camera)
+    }
+
+    /// The project remembers the last movement, even when another view is selected.
+    pub fn camera(&self, entry: &Entry) -> Camera {
+        let tab = self.tabs.active();
+        if tab.project == Some(entry.project.id()) {
+            tab.camera
+        } else {
+            entry.camera
+        }
+    }
+
     pub fn move_camera(&mut self, id: ProjectId, camera: Camera) -> Option<Change> {
         let e = self.entry_mut(id)?;
         e.camera = camera;
+        self.tabs.set_camera(id, camera);
         Some(Change::Camera(id, camera))
     }
 }

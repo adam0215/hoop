@@ -1,3 +1,4 @@
+use crate::tooltip::Tooltip;
 use crate::typography as typeface;
 use crate::{
     Surface,
@@ -22,8 +23,7 @@ pub trait Navigation: Controls {
 
 const BAR_HEIGHT: f32 = BUTTON_SIZE + 2. * corners::CONTROL_INSET;
 const TITLE_LEFT: f32 = 16.;
-// The visible stroke of the 18 pt back chevron starts 3 pt left of center.
-pub(crate) const BACK_ICON_LEFT: f32 = TITLE_LEFT + BAR_HEIGHT / 2. - 3.;
+pub(crate) const BACK_CENTER: f32 = TITLE_LEFT + BAR_HEIGHT / 2.;
 
 pub const PAD: f32 = 256.;
 pub struct Motion {
@@ -202,7 +202,8 @@ impl Chrome {
                                 .center_y()
                                 .gap(4.)
                                 .label(format!("Iteration {iteration}"))
-                                .help("Iteration")
+                                .key(format!("iteration-{commit}-{}", frame.number))
+                                .tip::<S>("Iteration", rune::Side::Bottom)
                                 .child(Symbol::Iteration.draw(14., self.muted))
                                 .child(label(
                                     &iteration.to_string(),
@@ -234,8 +235,8 @@ impl Chrome {
             .fill(fill)
             .center()
             .label(name.to_owned())
-            .help(name)
-            .help_above()
+            .key(format!("avatar-{id}"))
+            .tip::<S>(name, rune::Side::Top)
             .child(label(initials, typeface::TOOLBAR, ink));
         let header = row()
             .w_full()
@@ -252,7 +253,7 @@ impl Chrome {
                     .label(format!("Go to {}", item.frame_name))
                     .focusable(true)
                     .cursor(Cursor::Pointer)
-                    .help_when_truncated(item.frame_name)
+                    .tip_if_cut::<S>(item.frame_name, typeface::CAPTION)
                     .on_press(focus),
             )
             .child(time)
@@ -294,7 +295,7 @@ impl Chrome {
                     .w_full()
                     .wrap()
                     .max_lines(if expanded { 0 } else { 3 })
-                    .color(if solved { self.muted } else { self.fg })
+                    .color(self.fg)
                     .font(typeface::BODY),
             );
         if long {
@@ -313,8 +314,13 @@ impl Chrome {
             .key(format!("review-{id}"))
             .w_full()
             .hover_group()
-            .child(header)
-            .child(bubble);
+            .child(
+                col()
+                    .w_full()
+                    .opacity(if solved { 0.5 } else { 1. })
+                    .child(header)
+                    .child(bubble),
+            );
         if solved {
             card = card.child(
                 row()
@@ -348,7 +354,7 @@ impl Chrome {
         })
         .role("button")
         .label(title.clone())
-        .help(title)
+        .tip::<S>(title, rune::Side::Bottom)
         .focusable(true)
         .cursor(Cursor::Pointer)
         .size(BUTTON_SIZE, BUTTON_SIZE)
@@ -500,7 +506,8 @@ impl Chrome {
             };
             let title = label(b.name, typeface::BODY, self.fg)
                 .max_w((width - controls).min(332.))
-                .help_when_truncated(b.name);
+                .key("canvas-project-name")
+                .tip_if_cut::<S>(b.name, typeface::BODY);
             bar.child(title).child(el().w(8.))
         } else {
             bar

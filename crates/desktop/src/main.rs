@@ -189,9 +189,11 @@ fn launch(
                 return;
             }
         };
+        rune::marks::mark("hoop.storage.open");
         let mut published = false;
         let result = store
             .load_staged(|library| {
+                rune::marks::mark("hoop.index.ready");
                 published = ready.send(Ok(library)).is_ok();
             })
             .map_err(|e| e.to_string());
@@ -215,8 +217,10 @@ fn launch(
         }
     });
     move || {
+        rune::marks::mark("hoop.index.wait");
         let mut library = start.recv()??;
-        let restore = if staged && !library.projects.is_empty() {
+        rune::marks::mark("hoop.index.installed");
+        let restore = if staged {
             Some(canvases)
         } else {
             canvases.recv()??.install(&mut library);
@@ -349,6 +353,7 @@ fn arrow_key(event: &rune::KeyEvent) -> Option<Arrow> {
 
 fn poll_desktop(s: &mut Desktop, now: f64, tx: &mut rune::Tx) -> bool {
     let changed = s.poll();
+    let tip = s.tips().tick(now, tx);
     let expired = s.expire_guides(now);
     let flight = s.tick_gestures(now);
     if flight {
@@ -359,7 +364,7 @@ fn poll_desktop(s: &mut Desktop, now: f64, tx: &mut rune::Tx) -> bool {
     if flight || expired {
         tx.instant();
     }
-    changed || flight || expired
+    changed || flight || expired || tip
 }
 
 fn main() {
@@ -367,8 +372,13 @@ fn main() {
     rune::promote_launch_qos();
     if env::var_os("HOOP_STARTUP_TRACE").is_some() {
         rune::marks::mark_at("hoop.main", start);
+        if let Some(age) = rune::process_age()
+            && let Some(process) = std::time::Instant::now().checked_sub(age)
+        {
+            rune::marks::mark_at("hoop.process", process);
+        }
     }
-    let renderer = startup::prepare();
+    startup::prefetch();
     let mut args: Vec<_> = env::args().skip(1).collect();
     let demo_mode = args.iter().any(|a| a == "--demo");
     let simulated = args.iter().any(|a| a == "--simulate-codex");
@@ -387,6 +397,7 @@ fn main() {
             args.is_empty(),
         )
     });
+    let renderer = startup::prepare();
     let mut spec =
         AppSpec::without_init("Hoop", (1080., 800.), |s: &Desktop, cx| s.view(cx).into());
     // Scripted runtimes can skip on_ready entirely.
@@ -398,6 +409,12 @@ fn main() {
     spec.families = ("Geist Serif", "ui-monospace");
     spec.scenes = &[
         ("dark", |s| s.library.appearance = Appearance::Dark),
+        ("empty", |s| {
+            let mut library = Library::default();
+            library.register("Alma Lind");
+            *s = Desktop::new(library, Box::new(Local::default()));
+        }),
+        ("new", |s| s.act(Action::New)),
         ("light", |s| s.library.appearance = Appearance::Light),
         ("settings", |s| s.act(Action::Settings)),
         ("canvas", |s| s.act(Action::Open(ProjectId(1)))),
@@ -477,7 +494,22 @@ fn main() {
         // Report after launch so diagnostic I/O cannot slow first paint.
         let marks = rune::marks::marks();
         if let Some(&(_, start)) = marks.iter().find(|(key, _)| *key == "hoop.main") {
+            let process = marks
+                .iter()
+                .find(|(key, _)| *key == "hoop.process")
+                .map(|(_, time)| *time);
             for (key, time) in marks {
+                if key == "hoop.process" {
+                    continue;
+                }
+                if matches!(
+                    key,
+                    "frame.first.on_display" | "frame.first.cpu" | "window.shown"
+                ) && let Some(origin) = process
+                {
+                    let total = time.saturating_duration_since(origin).as_secs_f64() * 1000.;
+                    eprintln!("Hoop process {total:8.2} ms  {key}");
+                }
                 let ms = time.saturating_duration_since(start).as_secs_f64() * 1000.;
                 eprintln!("Hoop startup {ms:8.2} ms  {key}");
             }
@@ -764,6 +796,40 @@ mod tests {
     }
 
     #[test]
+    fn same_project_tabs_restore_distinct_views_and_seed_the_next_tab()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use hoop_design::tabs::{Action as TabAction, Controls as TabControls};
+        let path = env::temp_dir().join(format!("hoop-views-{}.sqlite", std::process::id()));
+        let mut desktop = open(path.clone(), false)?;
+        desktop.name().text = "Alma".into();
+        desktop.act(Action::Register);
+        desktop.act(Action::New);
+        desktop.name().text = "Posters".into();
+        desktop.act(Action::Create);
+        let id = ProjectId(1);
+        let size = (900., 720.);
+        desktop.navigate(Gesture::Pan(90., -20.), size);
+        let first = desktop.library.tabs.active().camera;
+        desktop.tab_action(TabAction::Add);
+        desktop.act(Action::Open(id));
+        assert_eq!(desktop.library.tabs.active().camera, first);
+        desktop.navigate(Gesture::Zoom(ScreenPoint { x: 120., y: 80. }, 2.), size);
+        let second = desktop.library.tabs.active().camera;
+        assert_ne!(first, second);
+        drop(desktop);
+        let mut restored = open(path.clone(), false)?;
+        assert_eq!(restored.library.tabs.active().camera, second);
+        restored.tab_action(TabAction::Select(1));
+        assert_eq!(restored.library.tabs.active().camera, first);
+        restored.tab_action(TabAction::Add);
+        restored.act(Action::Open(id));
+        assert_eq!(restored.library.tabs.active().camera, second);
+        drop(restored);
+        fs::remove_file(path)?;
+        Ok(())
+    }
+
+    #[test]
     fn tabs_survive_restart_including_agent_reordering() -> Result<(), Box<dyn std::error::Error>> {
         use hoop_core::tabs::Command;
         use hoop_design::tabs::{Action as TabAction, Controls as TabControls};
@@ -785,7 +851,7 @@ mod tests {
         desktop.tab_action(TabAction::Close(4));
         desktop.tab_action(TabAction::Select(2));
         desktop.navigate(Gesture::Pan(22., -18.), (900., 720.));
-        desktop.agent_update(|lib, _| lib.tabs.apply(Command::Order(&[3, 2, 1])))?;
+        desktop.agent_update(|lib, _| lib.apply_tab(Command::Order(&[3, 2, 1])))?;
         let expected = desktop.library.tabs.slots().to_vec();
         drop(desktop);
 

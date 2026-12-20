@@ -79,13 +79,13 @@ pub(super) fn list() -> Vec<Value> {
     );
     add(
         "open_tab",
-        "Open a new Projects tab or a project in a new tab.",
+        "Open a blank tab or a project in a new tab.",
         project.clone(),
         &[],
     );
     add(
         "select_tab",
-        "Activate an existing tab by ID.",
+        "Activate an existing tab by ID or use 0 for Projects.",
         json!({"tab":id}),
         &["tab"],
     );
@@ -115,13 +115,13 @@ pub(super) fn list() -> Vec<Value> {
     );
     add(
         "set_camera",
-        "Set the canvas top-left origin and zoom (0.0625 to 16).",
+        "Set the origin and zoom (0.0625 to 16) for future views and the active tab if it shows this project.",
         json!({"project":id,"x":num,"y":num,"zoom":num}),
         &["project", "x", "y", "zoom"],
     );
     add(
         "list_frames",
-        "Get every frame's position, size, metadata and current project camera.",
+        "Get frame positions, sizes and metadata. The camera belongs to the active tab if it shows this project, otherwise it is the project's last saved view.",
         project.clone(),
         &["project"],
     );
@@ -136,6 +136,12 @@ pub(super) fn list() -> Vec<Value> {
         "Open and center a frame on the desktop.",
         frame.clone(),
         pair,
+    );
+    add(
+        "clear_selection",
+        "Deselect the project's selected frame without moving the camera.",
+        project.clone(),
+        &["project"],
     );
     add(
         "get_annotated_frame",
@@ -390,7 +396,7 @@ fn query(tool: &str, v: &Value, lib: &Library, p: ProjectId) -> Result<Output, S
             ..json!({"project":p.0,"name":e.details.name,"opened":true}).into()
         }),
         "list_frames" => {
-            let camera = e.camera;
+            let camera = lib.camera(e);
             let frames = e
                 .project
                 .scene()
@@ -471,16 +477,13 @@ fn open_target(lib: &Library, v: &Value) -> Result<Option<u64>, String> {
     if new == Some(true) && replace.is_some() {
         return Err("Cannot both create and replace a tab".into());
     }
-    let target = replace.or_else(|| (new == Some(false)).then(|| lib.tabs.active().id));
+    let target = if new == Some(false) {
+        replace.or(lib.tabs.active_slot())
+    } else {
+        replace
+    };
     lib.tabs.check_open(target)?;
     Ok(target)
-}
-
-fn open_command(target: Option<u64>, project: Option<ProjectId>) -> TabCommand<'static> {
-    match target {
-        Some(id) => TabCommand::Replace(id, project),
-        None => TabCommand::New(project),
-    }
 }
 
 fn tabs(lib: &Library) -> Value {
@@ -493,7 +496,7 @@ fn tabs(lib: &Library) -> Value {
             let name = t
                 .project
                 .and_then(|p| lib.entry(p))
-                .map_or("Projects", |e| e.details.name.as_str());
+                .map_or("New Tab", |e| e.details.name.as_str());
             json!({"tab":t.id,"project":t.project.map(|p|p.0),"name":name,"active":t.id==active,
             "hibernated":t.project.is_some_and(|p|!lib.tabs.warm(p))})
         })
@@ -561,11 +564,16 @@ pub(super) fn run(
         let p = project()?;
         let target = open_target(lib, v)?;
         let name = lib.entry(p).ok_or("Unknown project")?.details.name.clone();
-        let tab = hoop_mcp::tab(lib, open_command(target, Some(p)))?;
+        let tab = hoop_mcp::tab(lib, TabCommand::open(p, target))?;
         return Ok(json!({"project":p.0,"name":name,"tab":tab.id,"opened":true}).into());
     }
     let change = match tool {
         "list_projects" => return Ok(projects(lib).into()),
+        "clear_selection" => {
+            let entry = lib.entry_mut(project()?).ok_or("Unknown project")?;
+            hoop_mcp::clear_selection(&mut entry.project);
+            return Ok(ok.into());
+        }
         "register_user" => hoop_mcp::register_user(lib, string(v, "name")?),
         "create_project" => {
             let name = string(v, "name")?.trim();
@@ -641,7 +649,7 @@ pub(super) fn run(
         Change::Create(id, d) => {
             let thread = thread_json(d.thread.as_ref());
             if let Some(target) = created_target {
-                let tab = hoop_mcp::tab(lib, open_command(target, Some(*id)))?;
+                let tab = hoop_mcp::tab(lib, TabCommand::open(*id, target))?;
                 json!({"project":id.0,"thread":thread,"opened":true,"tab":tab.id})
             } else {
                 json!({"project":id.0,"thread":thread})

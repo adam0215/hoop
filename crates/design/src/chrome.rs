@@ -1,6 +1,7 @@
 //! Shared chrome. Keep Rune builders and typography inside hoop-design.
 use crate::corners;
 use crate::icons::Symbol;
+use crate::tooltip::Tooltip;
 use crate::typography as typeface;
 use hoop_domain::{Appearance, ProjectId, Provider, Sort};
 pub use rune::TextEdit;
@@ -30,6 +31,7 @@ pub enum Action {
 }
 
 pub trait Controls: 'static {
+    fn tips(&mut self) -> &mut crate::tooltip::Tips;
     fn act(&mut self, action: Action);
     fn search(&mut self) -> &mut TextEdit;
     fn name(&mut self) -> &mut TextEdit;
@@ -51,10 +53,12 @@ pub struct ProjectRow<'a> {
     pub name: &'a str,
     pub date: &'a str,
     pub provider: Option<Provider>,
-    pub thread_title: &'a str,
 }
 
 pub struct Home<'a> {
+    pub new_tab: bool,
+    pub name_blocked: bool,
+    pub name: Option<&'a TextEdit>,
     pub search: &'a TextEdit,
     pub sort: Sort,
     pub menu: bool,
@@ -140,7 +144,7 @@ impl Chrome {
     ) -> El {
         el().key(key)
             .label(title)
-            .help(title)
+            .tip::<S>(title, rune::Side::Bottom)
             .role("button")
             .focusable(true)
             .cursor(Cursor::Pointer)
@@ -148,11 +152,18 @@ impl Chrome {
             .radius(corners::CONTROL)
             .hover_fill(self.hover)
             .center()
-            .child(symbol.draw(18., self.fg))
+            .child(symbol.draw(
+                18.,
+                if matches!(action, Action::Unlink) {
+                    crate::accents::destructive(self.dark)
+                } else {
+                    self.fg
+                },
+            ))
             .on_press(move |s: &mut S| s.act(action))
     }
 
-    fn header<S: Controls>(&self, width: f32, home: bool) -> El {
+    fn header<S: Controls>(&self, width: f32, home: bool, name: Option<&TextEdit>) -> El {
         let start = if home {
             text("Hoop").font(typeface::HEADING).color(self.fg)
         } else {
@@ -168,7 +179,7 @@ impl Chrome {
         if home {
             bar = bar
                 .gap(4.)
-                .child(self.button::<S>("new", "New project", Symbol::Create, Action::New))
+                .child(self.new_project::<S>(width, name))
                 .child(self.button::<S>(
                     "settings",
                     "Settings",
@@ -188,7 +199,7 @@ impl Chrome {
     ) -> El {
         let (style, radius) = if matches!(
             action,
-            Action::Sort(_) | Action::MoreThreads | Action::Unlink | Action::DismissDelivery(..)
+            Action::Sort(_) | Action::MoreThreads | Action::DismissDelivery(..)
         ) {
             (typeface::MENU, corners::MENU_ITEM)
         } else {
@@ -240,12 +251,11 @@ impl Chrome {
         let id = project.id;
         let mut meta = row().gap(7.).h(18.).center_y();
         if let Some(provider) = project.provider {
-            let mut mark = el()
-                .size(16., 16.)
-                .center()
-                .child(self.provider_mark(provider, 13.))
-                .key(format!("thread-{}", id.0))
-                .help(project.thread_title.to_owned());
+            let mut mark = el().size(16., 16.).center().child(
+                self.provider_mark(provider, 13.)
+                    .key(format!("thread-{}", id.0))
+                    .live_tip::<S>(crate::tooltip::Subject::Thread(id), rune::Side::Bottom),
+            );
             if provider == Provider::Codex {
                 mark = mark.on_hover_change(move |s: &mut S, inside, _| {
                     if inside {
@@ -292,15 +302,42 @@ impl Chrome {
             .w_full()
             .h_full()
             .fill(self.bg)
-            .child(self.header::<S>(w, true));
+            .child(self.header::<S>(w, true, home.name));
+        if home.name.is_some() {
+            root = root.on_escape(|s: &mut S, _| s.act(Action::Back));
+            if home.name_blocked {
+                root = root.child(
+                    label(
+                        "Enter to create · Esc to cancel",
+                        typeface::CAPTION,
+                        self.muted,
+                    )
+                    .key("project-name-hint")
+                    .anchored("project-creator", rune::Side::Bottom, Align::Center, 6.)
+                    .on_mount(|_: &mut S, tx| tx.focus("title", false)),
+                );
+            }
+        }
         let heading = row()
             .key("projects-heading")
             .absolute(left, y)
             .w(width)
             .h(60.)
             .center()
-            .child(text("Projects").font(typeface::DISPLAY).color(self.fg));
+            .child(
+                text(if home.new_tab { "New Tab" } else { "Projects" })
+                    .font(typeface::DISPLAY)
+                    .color(self.fg),
+            );
         root = root.child(heading);
+        if home.empty {
+            return Page(
+                root.child(
+                    self.empty_projects::<S>(width, (h - y - 76.).max(1.))
+                        .absolute(left, y + 66.),
+                ),
+            );
+        }
         let mut search = row()
             .key("projects-filter")
             .absolute(left, y + 90.)
@@ -378,25 +415,7 @@ impl Chrome {
                 );
             list = list.child(content);
         } else {
-            let empty = if home.empty {
-                row()
-                    .gap(8.)
-                    .center_y()
-                    .radius(corners::CONTROL)
-                    .hover_fill(self.hover)
-                    .px(12.)
-                    .h(38.)
-                    .key("start")
-                    .role("button")
-                    .label("Create a project")
-                    .focusable(true)
-                    .cursor(Cursor::Pointer)
-                    .on_press(|s: &mut S| s.act(Action::New))
-                    .child(Symbol::Create.draw(16., self.fg))
-                    .child(label("Create a project", typeface::BODY, self.fg))
-            } else {
-                label("No matching projects", typeface::CONTROL, self.muted)
-            };
+            let empty = label("No matching projects", typeface::CONTROL, self.muted);
             list = list.child(row().center().w_full().h(110.).child(empty));
         }
         root = root.child(list);
@@ -519,43 +538,175 @@ impl Chrome {
         )
     }
 
-    pub fn new_project<S: Controls>(&self, size: (f32, f32), name: &TextEdit) -> Page {
-        let input = text_input(name, typeface::LARGE_INPUT)
-            .key("title")
-            .autofocus()
-            .label("Project name")
-            .single_line()
-            .w_full()
-            .h(46.)
-            .px(12.)
-            .align_y(Align::Center)
-            .border(1., self.line)
-            .radius(corners::CONTROL)
-            .color(self.fg)
-            .placeholder("Project name", self.muted)
-            .on_edit(S::name)
-            .on_submit(|s: &mut S, _| s.act(Action::Create));
+    fn new_project<S: Controls>(&self, width: f32, name: Option<&TextEdit>) -> El {
+        let expanded = (width - 164.).clamp(BUTTON_SIZE, 300.);
+        // The flexible spacer keeps this control's right edge beside Settings.
+        let control = row()
+            .key("project-creator")
+            .h(BUTTON_SIZE)
+            .animated_width(
+                if name.is_some() {
+                    expanded
+                } else {
+                    BUTTON_SIZE
+                },
+                rune::Spring::new(0.23, 0.),
+            )
+            .center_y()
+            // Only the width animates. Don't cross-fade the old plus over the check.
+            .child_exit(rune::Transition::none())
+            .clip_rounded(corners::FLOATING);
+        let Some(name) = name else {
+            return control.child(self.button::<S>(
+                "new",
+                "New project",
+                Symbol::Create,
+                Action::New,
+            ));
+        };
+        let ready = !name.text.trim().is_empty();
+        let face = BUTTON_SIZE - 2. * corners::MENU_INSET;
+        let accent = if self.dark { Color::WHITE } else { self.fg };
         let submit = el()
             .key("create")
             .role("button")
             .label("Create project")
-            .focusable(true)
-            .h(42.)
+            .transition(rune::Transition::none())
+            .size(BUTTON_SIZE, BUTTON_SIZE)
             .center()
-            .cursor(Cursor::Pointer)
-            .fill(if name.text.trim().is_empty() {
-                self.muted
-            } else {
-                self.fg
-            })
-            .radius(corners::CONTROL)
-            .on_press(|s: &mut S| s.act(Action::Create))
-            .child(label("Create project", typeface::BODY, self.bg));
-        self.detail::<S>(
-            size,
-            "New project",
-            col().gap(16.).child(input).child(submit),
+            .child(
+                el().size(face, face)
+                    .radius(corners::MENU_ITEM)
+                    .fill(if ready { accent } else { self.line })
+                    .center()
+                    .child(
+                        Symbol::ConfirmProject.draw(18., if ready { self.bg } else { self.muted }),
+                    ),
+            );
+        let submit = if ready {
+            submit
+                .tip::<S>("Create project", rune::Side::Bottom)
+                .focusable(true)
+                .cursor(Cursor::Pointer)
+                .press_scale(0.94)
+                .on_press(|s: &mut S| s.act(Action::Create))
+        } else {
+            submit.disabled(true)
+        };
+        let input = text_input(name, typeface::CONTROL)
+            .key("title")
+            .autofocus()
+            .label("Project name")
+            .single_line()
+            .min_w(1.)
+            .grow(1.)
+            .h(32.)
+            .align_y(Align::Center)
+            .color(self.fg)
+            .placeholder("Project name", self.muted)
+            .on_edit(S::name)
+            .on_submit(|s: &mut S, _| s.act(Action::Create));
+        control
+            .fill(self.panel)
+            .border(1., self.line)
+            .radius(corners::FLOATING)
+            .pr(12.)
+            .gap(4.)
+            .child(submit)
+            .child(input)
+    }
+
+    fn empty_projects<S: Controls>(&self, width: f32, room: f32) -> El {
+        let mut content = col()
+            .key("empty-projects")
+            .w(width)
+            .h((room * 0.82).max(86.))
+            .center()
+            .gap(20.);
+        if room > 240. {
+            content = content.child(self.sample_stack());
+        }
+        content.child(
+            row()
+                .key("start")
+                .role("button")
+                .label("Create a project")
+                .focusable(true)
+                .cursor(Cursor::Pointer)
+                .center()
+                .gap(12.)
+                .h(60.)
+                .px(18.)
+                .radius(corners::PANEL)
+                .hover_fill(self.hover)
+                .child(Symbol::Create.draw(22., self.muted))
+                .child(label(
+                    "Create your first project",
+                    typeface::HEADING,
+                    self.fg,
+                ))
+                .on_press(|s: &mut S| s.act(Action::New)),
         )
+    }
+
+    fn sample_stack(&self) -> El {
+        // Three small print studies in the same palette as the review avatars.
+        let mut stack = el().size(244., 152.).a11y_hidden();
+        // Keep the first paint compatible with Rune's CPU startup renderer.
+        for (x, y, index) in [(12., 23., 4), (136., 23., 7), (74., 6., 1)] {
+            let (paper, ink) = crate::accents::avatar(hoop_domain::UserId(index), self.dark);
+            let mut print = el()
+                .absolute(8., 8.)
+                .size(80., 94.)
+                .fill(paper.alpha(0.42))
+                .clip_soft(corners::FRAME)
+                .radius(corners::FRAME);
+            let disc = |x, y, diameter, alpha| {
+                el().absolute(x, y)
+                    .size(diameter, diameter)
+                    .radius(corners::CIRCLE)
+                    .fill(ink.alpha(alpha))
+            };
+            match index {
+                4 => {
+                    print = print.child(disc(15., 18., 30., 0.38));
+                    for step in 0..6 {
+                        print = print.child(
+                            el().absolute(0., 54. + step as f32 * 7.)
+                                .size(80., 2.)
+                                .fill(ink.alpha(0.22)),
+                        );
+                    }
+                }
+                7 => {
+                    for step in 0..7 {
+                        let inset = step as f32 * 6.;
+                        print = print.child(
+                            el().absolute(inset - 18., inset)
+                                .size(94. - 2. * inset, 94. - 2. * inset)
+                                .radius(corners::CIRCLE)
+                                .border(2., ink.alpha(0.32)),
+                        );
+                    }
+                }
+                _ => {
+                    print = print
+                        .child(disc(46., 15., 18., 0.50))
+                        .child(disc(-34., 44., 108., 0.19))
+                        .child(disc(18., 59., 106., 0.21))
+                }
+            }
+            stack = stack.child(
+                el().absolute(x, y)
+                    .size(96., 122.)
+                    .radius(corners::FLOATING)
+                    .border(1., self.line)
+                    .fill(self.panel)
+                    .child(print)
+                    .child(el().absolute(8., 110.).size(36., 2.).fill(self.line)),
+            );
+        }
+        stack
     }
 
     fn detail<S: Controls>(&self, (w, h): (f32, f32), title: &str, content: El) -> Page {
@@ -565,7 +716,7 @@ impl Chrome {
                 .h_full()
                 .fill(self.bg)
                 .on_escape(|s: &mut S, _| s.act(Action::Back))
-                .child(self.header::<S>(w, false))
+                .child(self.header::<S>(w, false, None))
                 .child(
                     col()
                         .key("detail-content")

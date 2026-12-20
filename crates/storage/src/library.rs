@@ -15,6 +15,15 @@ fn read_id(row: &rusqlite::Row<'_>, column: usize) -> Result<u64> {
     let value = row.get::<_, i64>(column)?;
     u64::try_from(value).map_err(|_| Error::IntegralValueOutOfRange(column, value))
 }
+
+fn read_camera(row: &rusqlite::Row<'_>, column: usize) -> Result<Camera> {
+    let origin = CanvasPoint {
+        x: row.get(column)?,
+        y: row.get(column + 1)?,
+    };
+    Ok(Camera::new(origin, row.get(column + 2)?).unwrap_or_default())
+}
+
 fn sql_id(id: u64) -> Result<i64> {
     i64::try_from(id).map_err(|e| Error::ToSqlConversionFailure(Box::new(e)))
 }
@@ -137,11 +146,11 @@ impl Store {
     }
 
     fn migrate(&self) -> Result<()> {
-        const VERSION: u32 = 3;
+        const VERSION: u32 = 4;
         let version = self.schema_version()?;
         match version {
             VERSION => return Ok(()),
-            0..=2 => {}
+            0..=3 => {}
             _ => return Err(Error::InvalidQuery),
         }
         let tx = self.connection.unchecked_transaction()?;
@@ -153,7 +162,8 @@ impl Store {
         tx.execute_batch(
             "CREATE TABLE IF NOT EXISTS open_tabs(
                 position INTEGER PRIMARY KEY, id INTEGER NOT NULL UNIQUE,
-                project INTEGER REFERENCES projects(id) ON DELETE SET NULL
+                project INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+                x REAL, y REAL, zoom REAL
             );
             CREATE TABLE IF NOT EXISTS tab_session(
                 singleton INTEGER PRIMARY KEY CHECK(singleton=1),
@@ -177,6 +187,19 @@ impl Store {
                     WHERE legacy_provider <> 'local' AND external_thread <> '';
                  ALTER TABLE projects DROP COLUMN legacy_provider;
                  ALTER TABLE projects DROP COLUMN external_thread;",
+            )?;
+        }
+        if !tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('open_tabs') WHERE name='zoom')",
+            [],
+            |r| r.get::<_, bool>(0),
+        )? {
+            tx.execute_batch(
+                "ALTER TABLE open_tabs ADD COLUMN x REAL;
+                 ALTER TABLE open_tabs ADD COLUMN y REAL;
+                 ALTER TABLE open_tabs ADD COLUMN zoom REAL;
+                 UPDATE open_tabs SET (x,y,zoom) =
+                   (SELECT x,y,zoom FROM projects WHERE projects.id=open_tabs.project);",
             )?;
         }
         tx.pragma_update(None, "user_version", VERSION)?;
@@ -264,6 +287,9 @@ impl Store {
         };
         // The welcome screen needs neither time zone nor locale lookup.
         let mut calendar = None;
+        // Project IDs usually follow creation time. Reuse the last localized
+        // day label without building a second index of the entire library.
+        let mut last_day: Option<(chrono::NaiveDate, String)> = None;
         let mut statement = db.prepare(
             "SELECT id,name,provider,thread_id,created,x,y,zoom
              FROM projects ORDER BY id",
@@ -286,17 +312,20 @@ impl Store {
                         date: Local
                             .timestamp_opt(created, 0)
                             .single()
-                            .map(|t| day_label(t.date_naive(), year, locale))
+                            .map(|t| {
+                                let day = t.date_naive();
+                                if let Some((previous, label)) = &last_day
+                                    && *previous == day
+                                {
+                                    return label.clone();
+                                }
+                                let label = day_label(day, year, locale);
+                                last_day = Some((day, label.clone()));
+                                label
+                            })
                             .unwrap_or_default(),
                     },
-                    camera: Camera::new(
-                        CanvasPoint {
-                            x: r.get(5)?,
-                            y: r.get(6)?,
-                        },
-                        r.get(7)?,
-                    )
-                    .unwrap_or_default(),
+                    camera: read_camera(r, 5)?,
                 })
             })?
             .collect::<Result<Vec<_>>>()?;
@@ -419,7 +448,7 @@ impl Store {
         };
         let slots = db
             .prepare(
-                "SELECT t.id,p.id FROM open_tabs t
+                "SELECT t.id,p.id,t.x,t.y,t.zoom FROM open_tabs t
                       LEFT JOIN projects p ON t.project=p.id ORDER BY t.position",
             )?
             .query_map([], |row| {
@@ -434,6 +463,11 @@ impl Store {
                 Ok(Tab {
                     id: read_id(row, 0)?,
                     project,
+                    camera: if project.is_some() {
+                        read_camera(row, 2)?
+                    } else {
+                        Camera::default()
+                    },
                 })
             })?
             .collect::<Result<Vec<_>>>()?;
@@ -448,13 +482,17 @@ impl Store {
         let tx = self.connection.unchecked_transaction()?;
         tx.execute("DELETE FROM open_tabs", [])?;
         {
-            let mut insert =
-                tx.prepare("INSERT INTO open_tabs(position,id,project) VALUES(?,?,?)")?;
+            let mut insert = tx.prepare(
+                "INSERT INTO open_tabs(position,id,project,x,y,zoom) VALUES(?,?,?,?,?,?)",
+            )?;
             for (position, tab) in session.slots.iter().enumerate() {
                 insert.execute(params![
                     sql_id(position as u64)?,
                     sql_id(tab.id)?,
-                    tab.project.map(|p| sql_id(p.0)).transpose()?
+                    tab.project.map(|p| sql_id(p.0)).transpose()?,
+                    tab.camera.origin().x,
+                    tab.camera.origin().y,
+                    tab.camera.scale()
                 ])?;
             }
         }
@@ -534,10 +572,18 @@ impl Store {
                     params![sql_id(id.0)?, d.name, provider, key, d.created],
                 )?
             }
-            Change::Camera(id, c) => db.execute(
-                "UPDATE projects SET x=?,y=?,zoom=? WHERE id=?",
-                params![c.origin().x, c.origin().y, c.scale(), sql_id(id.0)?],
-            )?,
+            Change::Camera(id, c) => {
+                // Writer coalescing never crosses a session change. Save both
+                // the active view and the seed used by future tabs atomically.
+                let tx = db.unchecked_transaction()?;
+                let values = params![c.origin().x, c.origin().y, c.scale(), sql_id(id.0)?];
+                if tx.execute("UPDATE projects SET x=?,y=?,zoom=? WHERE id=?", values)? != 1 {
+                    return Err(Error::QueryReturnedNoRows);
+                }
+                tx.execute("UPDATE open_tabs SET x=?,y=?,zoom=? WHERE project=?
+                    AND id=(SELECT active FROM tab_session WHERE singleton=1)", values)?;
+                return tx.commit();
+            }
         };
         if count != 1 {
             return Err(Error::QueryReturnedNoRows);
@@ -674,11 +720,54 @@ mod tests {
             "DROP TABLE open_tabs; DROP TABLE tab_session; PRAGMA user_version=1;",
         )?;
         let upgraded = store.load()?;
-        assert_eq!(store.schema_version()?, 3);
+        assert_eq!(store.schema_version()?, 4);
         assert_eq!(upgraded.projects[0].details.name, "Archive");
         assert_eq!(upgraded.tabs.active().project, None);
         store.connection.execute_batch("PRAGMA query_only=ON;")?;
         store.load()?;
+        Ok(())
+    }
+
+    #[test]
+    fn v3_duplicate_tabs_inherit_then_save_independent_cameras() -> Result<()> {
+        use hoop_core::tabs::{Command, HOME_ID};
+        let store = Store::open(":memory:")?;
+        store.load()?;
+        store.connection.execute_batch(
+            "DROP TABLE open_tabs;
+             CREATE TABLE open_tabs(position INTEGER PRIMARY KEY, id INTEGER NOT NULL UNIQUE,
+                 project INTEGER REFERENCES projects(id) ON DELETE SET NULL);
+             INSERT INTO projects(id,name,created,x,y,zoom) VALUES(1,'Poster',1,20,-40,0.5);
+             INSERT INTO open_tabs VALUES(0,7,1),(1,8,1),(2,9,NULL);
+             INSERT INTO tab_session VALUES(1,8,9);
+             PRAGMA user_version=3;",
+        )?;
+        let mut library = store.load()?;
+        let original = library.projects[0].camera;
+        assert_eq!(library.tabs.active().id, 8);
+        assert_eq!(library.tabs.slots()[0].camera, original);
+        assert_eq!(library.tabs.active().camera, original);
+        assert_eq!(library.tabs.slots()[2].camera, Camera::default());
+        let next = original.pan(30., 10.);
+        store.save(
+            library
+                .move_camera(ProjectId(1), next)
+                .ok_or(Error::InvalidQuery)?,
+        )?;
+        library
+            .apply_tab(Command::Select(HOME_ID))
+            .map_err(|_| Error::InvalidQuery)?;
+        store.save(Change::Tabs(
+            library.tabs.take_update().ok_or(Error::InvalidQuery)?.0,
+        ))?;
+        let mut restored = store.load()?;
+        assert_eq!(restored.tabs.active().id, HOME_ID);
+        assert_eq!(restored.tabs.slots()[0].camera, original);
+        assert_eq!(restored.tabs.slots()[1].camera, next);
+        let tab = restored
+            .apply_tab(Command::New(Some(ProjectId(1))))
+            .map_err(|_| Error::InvalidQuery)?;
+        assert_eq!((tab.id, tab.camera), (10, next));
         Ok(())
     }
 
@@ -691,10 +780,12 @@ mod tests {
             store.save(Change::Tabs(Session {
                 slots: vec![
                     Tab {
+                        camera: Camera::default(),
                         id: 3,
                         project: None,
                     },
                     Tab {
+                        camera: Camera::default(),
                         id: 7,
                         project: Some(ProjectId(project)),
                     },
@@ -717,6 +808,7 @@ mod tests {
         assert_eq!(
             tabs.active(),
             Tab {
+                camera: Camera::default(),
                 id: 7,
                 project: None
             }
@@ -776,10 +868,11 @@ mod tests {
         tx.commit()?;
         for _ in 0..2 {
             let library = store.load()?;
-            assert_eq!(store.schema_version()?, 3);
+            assert_eq!(store.schema_version()?, 4);
             assert_eq!(library.tabs.active().project, Some(ProjectId(1)));
             let poster = &library.projects[0];
             assert_eq!(poster.camera.scale(), 0.5);
+            assert_eq!(library.tabs.active().camera, poster.camera);
             assert_eq!(poster.project.scene().0.len(), 1);
             assert_eq!(
                 poster.details.thread,

@@ -1,12 +1,12 @@
 //! Shared controls and a native cursor for expandable feedback.
+use crate::tooltip::Tooltip;
 use crate::{
     chrome::{Chrome, Controls},
     corners,
     icons::Symbol,
-    typography,
 };
 use hoop_domain::FrameId;
-use rune::{Cursor, CursorImage, El, HelpLook, el, row};
+use rune::{Cursor, CursorImage, El, el, row};
 use std::sync::LazyLock;
 
 pub trait SidebarControls: Controls {
@@ -18,23 +18,6 @@ pub trait SidebarControls: Controls {
 }
 
 impl Chrome {
-    pub fn tooltips<S: 'static>(&self, cx: &mut rune::Cx<S>) {
-        // Rune keeps an open tooltip warm on transitions between adjacent buttons.
-        cx.help_look(
-            HelpLook::system(self.dark)
-                .fill(self.fg)
-                .ink(self.bg)
-                .ring(1., self.line)
-                .font(typography::CAPTION)
-                .padding(9., 5.)
-                .radius(corners::CONTROL)
-                .delay(0.38)
-                .skip_delay(0.35)
-                .fade(0.07, 0.05, 0.98)
-                .arrow(5.),
-        );
-    }
-
     pub(crate) fn review_actions<S: SidebarControls>(
         &self,
         id: u64,
@@ -47,8 +30,6 @@ impl Chrome {
                 .size(26., 26.)
                 .role("button")
                 .label(title)
-                .help(title)
-                .help_above()
                 .focusable(true)
                 .cursor(Cursor::Pointer)
                 .center()
@@ -56,19 +37,17 @@ impl Chrome {
                 .hover_fill(self.hover)
                 .child(icon.draw(16., self.fg))
         };
-        let title = if solved {
-            "Reopen comment"
-        } else {
-            "Mark as solved"
-        };
+        let title = crate::tooltip::solve_label(solved);
         row()
             .size(52., 26.)
             .child(
                 button("solve", title, Symbol::Selected)
+                    .live_tip::<S>(crate::tooltip::Subject::Solve(id), rune::Side::Top)
                     .on_press(move |s: &mut S| s.solve_comment(id, !solved)),
             )
             .child(
                 button("delete", "Delete comment", Symbol::Delete)
+                    .tip::<S>("Delete comment", rune::Side::Top)
                     .on_press(move |s: &mut S| s.remove_comment(id)),
             )
     }

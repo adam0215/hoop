@@ -1,4 +1,5 @@
 use super::*;
+use crate::tooltip::{Subject, Tooltip};
 use hoop_domain::{ProjectId, Provider};
 
 #[derive(Clone, Copy)]
@@ -32,8 +33,11 @@ impl Chrome {
         let generation = view.generation;
         let mut group = row().center_y().gap(4.).child(
             el().key("threads")
-                .label("Link or change thread")
-                .help(view.title.to_owned())
+                .label(if view.provider.is_some() {
+                    "Linked thread"
+                } else {
+                    "Link thread"
+                })
                 .role("button")
                 .focusable(true)
                 .cursor(Cursor::Pointer)
@@ -41,26 +45,30 @@ impl Chrome {
                 .radius(corners::CONTROL)
                 .hover_fill(self.hover)
                 .center()
-                .on_hover_change(move |s: &mut S, inside, _| {
-                    if inside {
-                        s.act(Action::Lookup(id))
-                    }
-                })
+                .on_hover(move |s: &mut S| s.act(Action::Lookup(id)))
+                .live_tip::<S>(Subject::Thread(id), rune::Side::Bottom)
                 .on_press(|s: &mut S| s.act(Action::Threads))
-                .child(Symbol::Link.draw(
-                    18.,
+                .child(
                     if view.provider.is_some() {
-                        self.fg
+                        Symbol::Link
                     } else {
-                        self.muted
-                    },
-                )),
+                        Symbol::AddLink
+                    }
+                    .draw(
+                        18.,
+                        if view.provider.is_some() {
+                            self.fg
+                        } else {
+                            self.muted
+                        },
+                    ),
+                ),
         );
         if let Some(action) = view.action {
             let mut button = row()
                 .key(format!("ask-agent-{}-{generation}", id.0))
                 .label(action.to_owned())
-                .help(format!("{action} changes in {}", view.title))
+                .live_tip::<S>(Subject::Ask(id), rune::Side::Bottom)
                 .role("button")
                 .focusable(true)
                 .cursor(Cursor::Pointer)
@@ -88,7 +96,7 @@ impl Chrome {
             let mut warning = row()
                 .key("delivery-warning")
                 .label(view.status.to_owned())
-                .help(view.status.to_owned())
+                .tip::<S>(view.status.to_owned(), rune::Side::Bottom)
                 .role("button")
                 .focusable(true)
                 .cursor(Cursor::Pointer)
@@ -128,7 +136,13 @@ impl Chrome {
             .label("Project thread")
             .modal(true, |s: &mut S| s.act(Action::CloseMenu))
             .focus_return("threads")
-            .absolute(16., 16. + crate::tabs::HEIGHT + BAR_HEIGHT + 6.)
+            .anchored(
+                "threads",
+                rune::Side::Bottom,
+                rune::Align::Start,
+                corners::CONTROL_INSET + 6.,
+            )
+            .anchored_margin(16.)
             .w((size.0 - 32.).clamp(1., 316.))
             .max_h((size.1 - 88. - crate::tabs::HEIGHT).max(40.))
             .scroll(ScrollSpec::default())
@@ -157,7 +171,8 @@ impl Chrome {
         if let Some(key) = view.thread_id {
             menu = menu.child(
                 label(key, typeface::CAPTION, self.muted)
-                    .help(key.to_owned())
+                    .key("thread-id")
+                    .tip::<S>(key.to_owned(), rune::Side::Bottom)
                     .px(12.)
                     .mt(4.)
                     .w_full(),
@@ -186,8 +201,26 @@ impl Chrome {
             ));
         }
         if view.provider.is_some() {
-            menu =
-                menu.child(self.option::<S>("unlink", "Disconnect thread", false, Action::Unlink));
+            return menu.child(
+                row()
+                    .w_full()
+                    .mt(6.)
+                    .pl(12.)
+                    .center_y()
+                    .child(
+                        label(
+                            "Linked",
+                            typeface::TOOLBAR,
+                            crate::accents::linked(self.dark),
+                        )
+                        .key("linked")
+                        .grow(1.),
+                    )
+                    .child(
+                        self.button::<S>("unlink", "Unlink thread", Symbol::Unlink, Action::Unlink)
+                            .radius(corners::MENU_ITEM),
+                    ),
+            );
         }
         if !choices.is_empty() {
             menu = menu.child(
@@ -207,7 +240,7 @@ impl Chrome {
                     .role("button")
                     .focusable(true)
                     .label(c.name.clone())
-                    .help(c.id.clone())
+                    .tip::<S>(c.id.clone(), rune::Side::Bottom)
                     .radius(corners::MENU_ITEM)
                     .hover_fill(self.hover)
                     .cursor(Cursor::Pointer)

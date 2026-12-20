@@ -51,6 +51,10 @@ impl Project {
     pub fn id(&self) -> ProjectId {
         self.id
     }
+    pub fn clear_selection(&mut self) {
+        self.selected = None;
+    }
+
     pub fn selected(&self) -> Option<FrameId> {
         self.selected
     }

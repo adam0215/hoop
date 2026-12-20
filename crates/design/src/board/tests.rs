@@ -22,6 +22,7 @@ fn narrow_rail_leaves_room_to_switch_panels_without_hitting_back() {
 }
 
 struct State {
+    tips: crate::tooltip::Tips,
     expanded: bool,
     solved: bool,
     removed: bool,
@@ -30,6 +31,9 @@ struct State {
 }
 
 impl Controls for State {
+    fn tips(&mut self) -> &mut crate::tooltip::Tips {
+        &mut self.tips
+    }
     fn act(&mut self, _: Action) {}
     fn name(&mut self) -> &mut TextEdit {
         &mut self.edit
@@ -66,6 +70,7 @@ fn bubble_disclosure_and_header_actions_are_independent() -> Result<(), &'static
     };
     let mut rt = Runtime::new(
         State {
+            tips: Default::default(),
             expanded: false,
             solved: false,
             removed: false,
@@ -74,7 +79,6 @@ fn bubble_disclosure_and_header_actions_are_independent() -> Result<(), &'static
         },
         |state, cx| {
             let chrome = Chrome::new(true);
-            chrome.tooltips(cx);
             let mut rows = vec![];
             if !state.removed {
                 rows.push(ReviewRow {
@@ -91,11 +95,25 @@ fn bubble_disclosure_and_header_actions_are_independent() -> Result<(), &'static
                     },
                 });
             }
-            chrome.panel::<State>(Panel::Comments, rows, (316., 520.), 520.)
+            state
+                .tips
+                .overlay(
+                    crate::chrome::Page(chrome.panel::<State>(
+                        Panel::Comments,
+                        rows,
+                        (316., 520.),
+                        520.,
+                    )),
+                    chrome,
+                    cx,
+                    |_| Some(crate::tooltip::solve_label(state.solved).into()),
+                )
+                .into()
         },
         (316., 520.),
         Env::new(true, 1.),
     );
+    rt.poll = Some(|s, now, tx| s.tips.tick(now, tx));
     rt.frame(0.);
     let (x, y) = rt.find("comment-12").ok_or("missing bubble")?;
     rt.pointer_move(x, y);
@@ -119,13 +137,26 @@ fn bubble_disclosure_and_header_actions_are_independent() -> Result<(), &'static
     rt.pointer_move(x, y);
     rt.frame(0.016);
     rt.frame(0.2);
-    assert!(rt.help_tooltip().is_none());
-    rt.frame(0.25);
-    assert_eq!(rt.help_tooltip().map(|t| t.0), Some("Mark as solved"));
+    assert!(rt.find("hoop-tip").is_none());
+    rt.pointer_move(0., 0.);
+    rt.frame(0.3);
+    rt.pointer_move(x, y);
+    rt.frame(0.016);
+    assert!(rt.find("hoop-tip").is_none());
+    rt.frame(0.45);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Mark as solved"))
+    );
     let (x, y) = rt.find("comment-delete-12").ok_or("delete")?;
     rt.pointer_move(x, y);
     rt.frame(0.016);
-    assert_eq!(rt.help_tooltip().map(|t| t.0), Some("Delete comment"));
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Delete comment"))
+    );
     rt.click("comment-solve-12");
     assert!(rt.state.solved);
     rt.click("comment-solve-12");

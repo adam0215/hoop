@@ -2,6 +2,10 @@
 #![no_std]
 use hoop_core::{Bounds, CanvasPoint, Command, Error, FrameId, Project};
 
+pub fn clear_selection(project: &mut Project) {
+    project.clear_selection();
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum Tool<'a> {
     CreateFrame {
@@ -77,14 +81,8 @@ pub fn tab(
     library: &mut Library,
     command: hoop_core::tabs::Command<'_>,
 ) -> Result<hoop_core::tabs::Tab, &'static str> {
-    use hoop_core::tabs::Command::{New, Replace};
     if !library.users.contains_key(&hoop_core::library::LOCAL_USER) {
         return Err("Register a local user first");
     }
-    if let New(Some(id)) | Replace(_, Some(id)) = command
-        && library.entry(id).is_none()
-    {
-        return Err("Unknown project");
-    }
-    library.tabs.apply(command)
+    library.apply_tab(command)
 }

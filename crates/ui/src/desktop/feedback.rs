@@ -92,7 +92,7 @@ pub(super) struct Feedback {
     pub(super) hidden: bool,
     draft: Option<Draft>,
     editing: bool,
-    hovered: Option<u64>,
+    pub(super) hovered: Option<u64>,
     text: TextEdit,
 }
 
@@ -120,8 +120,9 @@ impl Desktop {
             return surface;
         }
         let padded = self.base.pan(PAD.into(), PAD.into());
+        let camera = self.library.camera(entry);
         let mut active = None;
-        for c in &entry.comments {
+        for c in entry.comments.iter().filter(|c| !c.solved) {
             let anchor = Anchor {
                 frame: c.frame,
                 point: c.point,
@@ -145,24 +146,22 @@ impl Desktop {
                 id: c.id,
                 author,
                 text: &c.text,
-                solved: c.solved,
                 stage,
                 expanded: None,
             };
             if self.feedback.hovered == Some(c.id)
-                && let Some(screen) = anchor.project(entry, entry.camera, &self.gestures)
+                && let Some(screen) = anchor.project(entry, camera, &self.gestures)
             {
                 let when = format!(
-                    "{} · {}{}",
+                    "{} · {}",
                     self.host.date(c.created),
                     self.host.time(c.created),
-                    if c.solved { " · Solved" } else { "" }
                 );
                 pin.expanded = Some(Expanded {
                     when,
                     screen,
                     size,
-                    scale: (entry.camera.scale() / self.base.scale()) as f32,
+                    scale: (camera.scale() / self.base.scale()) as f32,
                 });
                 active = Some(pin);
             } else {
@@ -202,7 +201,7 @@ impl Desktop {
         let Some(f) = entry.project.frame(frame) else {
             return;
         };
-        let (point, area) = location(f.bounds, entry.camera, start, current);
+        let (point, area) = location(f.bounds, self.library.camera(entry), start, current);
         self.feedback.draft = Some(Draft {
             anchor: Anchor { frame, point, area },
             bounds: f.bounds,
@@ -222,7 +221,7 @@ impl Desktop {
             .draft
             .as_ref()
             .and_then(|d| d.current(entry))
-            .and_then(|a| a.project(entry, entry.camera, &self.gestures))
+            .and_then(|a| a.project(entry, self.library.camera(entry), &self.gestures))
         else {
             return page;
         };
@@ -239,6 +238,7 @@ impl Desktop {
 impl Compose for Desktop {
     fn hover_pin(&mut self, id: u64, inside: bool) {
         if inside {
+            self.reset_motion();
             self.feedback.hovered = Some(id);
         } else if self.feedback.hovered == Some(id) {
             self.feedback.hovered = None;
@@ -248,7 +248,7 @@ impl Compose for Desktop {
         &mut self.feedback.text
     }
     fn cancel(&mut self) {
-        self.cancel_draft();
+        self.background();
     }
     fn submit(&mut self) {
         let Route::Canvas(project) = self.route else {

@@ -1,4 +1,5 @@
 //! Compact window chrome. Only build overflow rows while the menu is open.
+use crate::tooltip::Tooltip;
 use crate::{
     chrome::{Chrome, Page, label},
     corners,
@@ -12,6 +13,7 @@ pub const HEIGHT: f32 = 36.;
 const PITCH: f32 = 144.;
 const BUTTON: f32 = 28.;
 const GAP: f32 = 4.;
+const HOME: f32 = BUTTON + GAP;
 const LABEL_INSET: f32 = 10.;
 
 pub struct Layout {
@@ -34,7 +36,7 @@ impl Layout {
         let start = if insets.leading > 0. {
             insets.leading + 16.
         } else {
-            crate::board::BACK_ICON_LEFT - LABEL_INSET
+            crate::board::BACK_CENTER - BUTTON / 2.
         };
         let end = if insets.trailing > 0. {
             insets.trailing + 8.
@@ -42,7 +44,7 @@ impl Layout {
             6.
         };
         // Each pitch already includes the gap before the next button.
-        let room = (width - start - end - BUTTON).max(1.);
+        let room = (width - start - HOME - end - BUTTON).max(1.);
         let more = if total as f32 * PITCH <= room {
             0.
         } else if total < 100 {
@@ -62,6 +64,7 @@ impl Layout {
 }
 
 pub enum Action {
+    Home,
     Add,
     Select(u64),
     Close(u64),
@@ -69,7 +72,7 @@ pub enum Action {
     Overflow,
     Move(u64, usize),
 }
-pub trait Controls: 'static {
+pub trait Controls: crate::chrome::Controls {
     fn tab_action(&mut self, action: Action);
 }
 
@@ -87,10 +90,30 @@ impl Chrome {
         size: (f32, f32),
         layout: Layout,
         open: bool,
+        home: bool,
         mut items: impl ExactSizeIterator<Item = Item<'a>>,
     ) -> Page {
-        let start = layout.start;
-        let mut bar = row().absolute(start, 0.).h(HEIGHT).center_y().gap(GAP);
+        let start = layout.start + HOME;
+        let mut bar = row()
+            .absolute(layout.start, 0.)
+            .h(HEIGHT)
+            .center_y()
+            .gap(GAP)
+            .child(
+                el().key("projects-home")
+                    .label("Projects")
+                    .tip::<S>("Projects", rune::Side::Bottom)
+                    .role("button")
+                    .focusable(true)
+                    .cursor(Cursor::Pointer)
+                    .size(BUTTON, BUTTON)
+                    .center()
+                    .radius(corners::CONTROL)
+                    .fill(if home { self.hover } else { self.bg })
+                    .hover_fill(self.hover)
+                    .child(Symbol::Projects.draw(16., if home { self.fg } else { self.muted }))
+                    .on_press(|s: &mut S| s.tab_action(Action::Home)),
+            );
         let Layout {
             count, pitch, more, ..
         } = layout;
@@ -106,7 +129,7 @@ impl Chrome {
                 .role("tab")
                 .a11y_selected(active)
                 .label(name.to_owned())
-                .help(name.to_owned())
+                .tip::<S>(name.to_owned(), rune::Side::Bottom)
                 .focusable(true)
                 .cursor(Cursor::Pointer)
                 .grow(1.)
@@ -182,7 +205,7 @@ impl Chrome {
             el().key("add-tab")
                 .role("button")
                 .label("New tab")
-                .help("New tab")
+                .tip::<S>("New tab", rune::Side::Bottom)
                 .focusable(true)
                 .size(BUTTON, BUTTON)
                 .center()
@@ -260,12 +283,12 @@ mod tests {
     fn reserve_sixteen_points_after_left_controls_and_eight_before_right_controls() {
         let left = Layout::new(900., 2, rune::ChromeInsets::new(76., 0., HEIGHT));
         assert_eq!(left.start, 76. + 16.);
-        let width = 25. + 2. * PITCH + BUTTON + 8. + 138.;
+        let width = 24. + HOME + 2. * PITCH + BUTTON + 8. + 138.;
         let right = rune::ChromeInsets::new(0., 138., HEIGHT);
         let full = Layout::new(width, 2, right);
-        assert_eq!(full.start, 25.);
+        assert_eq!(full.start, 24.);
         assert_eq!(
-            width - 138. - (full.start + full.pitch * full.count as f32 + BUTTON),
+            width - 138. - (full.start + HOME + full.pitch * full.count as f32 + BUTTON),
             8.
         );
         assert_eq!(Layout::new(width - 1., 2, right).count, 1);

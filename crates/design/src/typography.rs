@@ -9,7 +9,6 @@ const fn style(size: f32, weight: f32, leading: f32, tracking: f32) -> TextStyle
 pub const DISPLAY: TextStyle = style(46., 400., 58., 0.);
 pub const PAGE_TITLE: TextStyle = style(40., 400., 50., 0.);
 pub const HEADING: TextStyle = style(24., 400., 30., 0.);
-pub const LARGE_INPUT: TextStyle = style(18., 400., 23., 0.);
 pub const BODY: TextStyle = style(16., 400., 20., 0.);
 pub const CONTROL: TextStyle = style(15., 400., 19., 0.);
 pub const MENU: TextStyle = style(14., 400., 18., 0.);

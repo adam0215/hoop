@@ -11,25 +11,16 @@ use hoop_design::{
 
 impl Desktop {
     pub(super) fn active_view(library: &Library) -> (Route, Camera) {
-        library
-            .tabs
-            .active()
-            .project
-            .and_then(|id| library.entry(id))
-            .map_or((Route::Home, Camera::default()), |entry| {
-                (Route::Canvas(entry.project.id()), entry.camera)
-            })
+        let tab = library.tabs.active();
+        (tab.project.map_or(Route::Home, Route::Canvas), tab.camera)
     }
 
     pub(super) fn request_tab(&mut self, command: Command<'_>) -> Result<(), &'static str> {
         self.library.tabs.draft = self.has_draft();
-        let result = self.apply_tab(command);
+        let result = self.library.apply_tab(command);
         self.library.tabs.draft = false;
-        result
-    }
-
-    fn apply_tab(&mut self, command: Command<'_>) -> Result<(), &'static str> {
-        self.library.tabs.apply(command)?;
+        self.name_blocked = result.is_err() && self.route == Route::New;
+        result?;
         self.sync_tabs();
         Ok(())
     }
@@ -38,7 +29,7 @@ impl Desktop {
         self.composing()
             || ((self.route == Route::New
                 || (self.route == Route::Settings && self.return_to == Route::New))
-                && !self.name.text.is_empty())
+                && !self.name.text.trim().is_empty())
     }
 
     /// One commit path for local controls, agent commands and frame navigation.
@@ -48,6 +39,8 @@ impl Desktop {
         };
         self.host.save(Change::Tabs(session));
         if activate {
+            self.tips.clear();
+            self.feedback.hovered = None;
             self.overflow = false;
             self.menu = false;
             self.gestures = Default::default();
@@ -57,11 +50,6 @@ impl Desktop {
             self.watch_thread();
         }
         self.trim_tabs();
-    }
-
-    pub(super) fn replace_active(&mut self, project: Option<ProjectId>) {
-        let active = self.library.tabs.active().id;
-        let _ = self.apply_tab(Command::Replace(active, project));
     }
 
     fn trim_tabs(&mut self) {
@@ -78,7 +66,7 @@ impl Desktop {
         });
     }
 
-    fn preload_tab(&mut self, project: ProjectId) {
+    fn preload_tab(&mut self, project: ProjectId, camera: Camera) {
         if self.library.tabs.warm(project) {
             return;
         }
@@ -88,7 +76,7 @@ impl Desktop {
             return;
         };
         let (w, h) = self.size.get();
-        let camera = entry.camera.pan(PAD.into(), PAD.into());
+        let camera = camera.pan(PAD.into(), PAD.into());
         let Ok(viewport) = camera.viewport((w + 2. * PAD).into(), (h + 2. * PAD).into()) else {
             return;
         };
@@ -126,19 +114,21 @@ impl Controls for Desktop {
             }
             Action::Hover(id, true) => {
                 self.hovered_tab = Some(id);
-                if let Some(p) = self
+                if let Some(tab) = self
                     .library
                     .tabs
                     .slots()
                     .iter()
                     .find(|t| t.id == id)
-                    .and_then(|t| t.project)
+                    .copied()
+                    && let Some(p) = tab.project
                 {
-                    self.preload_tab(p)
+                    self.preload_tab(p, tab.camera)
                 }
                 return;
             }
             Action::Add => Command::New(None),
+            Action::Home => Command::Select(hoop_core::tabs::HOME_ID),
             Action::Close(id) => Command::Close(id),
             Action::Select(id) => Command::Select(id),
             Action::Move(id, to) => {
@@ -149,7 +139,7 @@ impl Controls for Desktop {
                     .get(to)
                     .is_some_and(|t| t.id != id)
                 {
-                    let _ = self.apply_tab(Command::Move(id, to));
+                    let _ = self.request_tab(Command::Move(id, to));
                 }
                 return;
             }

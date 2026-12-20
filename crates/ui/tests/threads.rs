@@ -74,8 +74,36 @@ fn named_canvas(host: &Harness, width: f32, title: &str) -> Runtime<Desktop> {
         (width, 800.),
         Env::new(false, 1.),
     );
+    rt.poll = Some(|s, now, tx| s.tips().tick(now, tx));
     rt.frame(0.);
     rt
+}
+
+#[test]
+fn tooltip_tracks_a_thread_lookup_without_pointer_motion() -> Result<(), &'static str> {
+    let mut rt = canvas(&Harness::default());
+    rt.click("threads");
+    rt.frame(0.016);
+    rt.update(|s, _| s.thread_response(Response::Recent(2, Ok(vec![thread("a", None)]))));
+    rt.frame(0.016);
+    rt.click("choose-0");
+    rt.frame(0.016);
+    rt.settle_all();
+    let (x, y) = rt.find("threads").ok_or("link")?;
+    rt.pointer_move(x, y);
+    rt.frame(0.016);
+    rt.frame(0.45);
+    assert!(rt.find("hoop-tip").is_some());
+    let mut updated = thread("a", None);
+    updated.name = "Fresh title".into();
+    rt.update(|s, _| s.thread_response(Response::Read("a".into(), Ok(updated))));
+    rt.frame(0.016);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Fresh title"))
+    );
+    Ok(())
 }
 
 #[test]
@@ -272,8 +300,18 @@ fn manual_picker_and_mcp_share_the_full_external_identity() -> Result<(), &'stat
     rt.frame(0.016);
     assert!(matches!(host.0.borrow().last(), Some(Request::Watch(None))));
     assert!(rt.find("ask-agent-1-4").is_none());
+    let requests = host.0.borrow().len();
     rt.click("threads");
     rt.frame(0.016);
+    assert_eq!(requests, host.0.borrow().len());
+    assert!(rt.find("choose-0").is_none());
+    assert!(rt.find("more-threads").is_none());
+    let linked = rt.find("linked").ok_or("linked")?;
+    let unlink = rt.find("unlink").ok_or("unlink")?;
+    assert!((linked.1 - unlink.1).abs() <= 1. && unlink.0 > linked.0);
+    let menu = rt.presented("thread-menu").ok_or("menu")?.0;
+    let button = rt.presented("threads").ok_or("button")?.0;
+    assert!((menu[0] - button[0]).abs() <= 1.);
     rt.click("unlink");
     rt.frame(0.016);
     assert!(rt.state.library.projects[0].details.thread.is_none());

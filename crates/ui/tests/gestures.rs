@@ -91,6 +91,13 @@ fn title_drag_snaps_and_persists_once_on_release() -> Result<(), &'static str> {
         CanvasPoint { x: 100., y: 140. }
     );
     assert_eq!(rt.find("frame-1-0"), Some((300., 350.)));
+    let body = rt.presented("frame-1-0").ok_or("body")?.0;
+    let outline = rt.presented("frame-1-0-outline").ok_or("outline")?.0;
+    assert_eq!(&body[..2], &[200., 200.]);
+    assert_eq!(
+        outline,
+        [body[0] - 2., body[1] - 2., body[2] + 4., body[3] + 4.]
+    );
     rt.pointer_up(222., 173.);
     rt.frame(0.016);
     assert!(
@@ -118,6 +125,104 @@ fn title_drag_snaps_and_persists_once_on_release() -> Result<(), &'static str> {
     rt.click("frame-1-0-info");
     rt.frame(0.016);
     assert!(rt.find("frame-details").is_none());
+    rt.pointer_down(60., 600.);
+    rt.pointer_up(60., 600.);
+    rt.frame(0.016);
+    assert_eq!(rt.state.library.projects[0].project.selected(), None);
+    assert_eq!(
+        rt.presented("frame-1-0-outline").ok_or("outline")?.0[2],
+        202.
+    );
+    Ok(())
+}
+
+#[test]
+fn panning_preserves_selection_even_when_returning_to_the_start() -> Result<(), &'static str> {
+    let mut rt = canvas(&Recorder::default())?;
+    rt.click("frame-1-0-title");
+    let selected = rt.state.library.projects[0].project.selected();
+    assert!(selected.is_some());
+    for (x, y) in [(60., 600.), (140., 200.)] {
+        rt.update(|s, _| s.space(y < 300.));
+        rt.pointer_down(x, y);
+        rt.pointer_move(x + 40., y);
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.library.tabs.active().camera,
+            Camera::default().pan(40., 0.)
+        );
+        rt.pointer_up(x, y);
+        rt.frame(0.016);
+        assert_eq!(rt.state.library.projects[0].project.selected(), selected);
+        assert_eq!(rt.state.library.tabs.active().camera, Camera::default());
+    }
+    Ok(())
+}
+
+#[test]
+fn captured_frame_drag_cannot_continue_in_a_duplicate_tab() -> Result<(), &'static str> {
+    use hoop_core::tabs::Command;
+    for space in [true, false] {
+        let mut rt = canvas(&Recorder::default())?;
+        rt.update(|s, _| {
+            s.agent_update(|lib, _| {
+                assert!(hoop_mcp::tab(lib, Command::New(Some(ProjectId(1)))).is_ok())
+            });
+            s.space(space);
+        });
+        rt.frame(0.016);
+        rt.pointer_down(140., 200.);
+        rt.pointer_move(155., 215.);
+        rt.frame(0.016);
+        rt.update(|s, _| {
+            s.agent_update(|lib, _| assert!(hoop_mcp::tab(lib, Command::Select(1)).is_ok()))
+        });
+        rt.frame(0.016);
+        rt.pointer_move(165., 225.);
+        rt.pointer_up(180., 240.);
+        rt.frame(0.016);
+        assert!(rt.find("comment-input").is_none());
+        assert_eq!(rt.state.library.tabs.active().camera, Camera::default());
+    }
+    Ok(())
+}
+
+#[test]
+fn remote_camera_change_cancels_an_unfinished_area_selection() -> Result<(), &'static str> {
+    let mut rt = canvas(&Recorder::default())?;
+    rt.pointer_down(140., 200.);
+    rt.pointer_move(210., 280.);
+    rt.frame(0.016);
+    assert!(rt.find("draft-area").is_some());
+    rt.update(|s, _| {
+        s.agent_update(|lib, _| {
+            hoop_mcp::set_camera(lib, ProjectId(1), Camera::default().pan(20., 0.));
+        })
+    });
+    rt.pointer_up(210., 280.);
+    rt.frame(0.016);
+    assert!(rt.find("draft-area").is_none());
+    assert!(rt.find("comment-input").is_none());
+    Ok(())
+}
+
+#[test]
+fn frame_details_follow_the_first_zoom_frame_without_scaling() -> Result<(), &'static str> {
+    let mut rt = canvas(&Recorder::default())?;
+    rt.wheel_event(WheelEvent::new(30., 10.).precise(true).at(180., 250.));
+    rt.frame(0.016);
+    rt.click("frame-1-0-info");
+    rt.frame(0.016);
+    let before = rt.presented("frame-details").ok_or("details")?.0;
+    // A small zoom stays inside the live transform's overscan.
+    rt.magnify_event(MagnifyEvent::new(0.125).at(80., 100.));
+    rt.frame(0.016);
+    let after = rt.presented("frame-details").ok_or("details after zoom")?.0;
+    let body = rt.presented("frame-1-0").ok_or("body")?.0;
+    assert_eq!(&after[2..], &before[2..]);
+    assert!(after[0] > before[0]);
+    assert_eq!(after[0] + after[2], body[0] + body[2]);
+    assert_eq!(after[1], body[1] + 4.);
     Ok(())
 }
 
@@ -212,6 +317,14 @@ fn feedback_moves_between_board_and_panel_without_changing_shortcuts_while_typin
             .comments[1]
             .solved
     );
+    rt.update(|s, _| assert!(s.shortcut("c", true)));
+    rt.frame(0.016);
+    assert!(rt.find("pin-1").is_some());
+    assert!(rt.find("pin-2").is_none());
+    assert!(rt.find("comment-2").is_some());
+    rt.click("comment-solve-2");
+    rt.frame(0.016);
+    assert!(rt.find("pin-2").is_some());
     Ok(())
 }
 
@@ -597,6 +710,29 @@ fn stale_pan_events_do_not_override_agent_navigation() -> Result<(), &'static st
 }
 
 #[test]
+fn leaving_during_focus_saves_the_last_visible_camera_before_the_tab_change()
+-> Result<(), &'static str> {
+    use hoop_design::tabs::{Action as TabAction, Controls as TabControls};
+    let host = Recorder::default();
+    let mut rt = canvas(&host)?;
+    let s = &mut rt.state;
+    let project = ProjectId(1);
+    s.focus_frame(FrameId { project, number: 0 }, (900., 720.));
+    assert!(s.tick_gestures(1.));
+    assert!(s.tick_gestures(1.12));
+    let last = s.library.tabs.active().camera;
+    assert_ne!(last, Camera::default());
+    s.tab_action(TabAction::Home);
+    assert!(!s.tick_gestures(1.5));
+    assert!(matches!(host.0.take().as_slice(),
+        [Change::Camera(id, c), Change::Tabs(session)]
+        if *id == project && *c == last && session.slots[0].camera == last));
+    s.act(Action::Open(project));
+    assert_eq!(s.library.tabs.active().camera, last);
+    Ok(())
+}
+
+#[test]
 fn tab_bar_overflow_drag_close_and_agent_selection() -> Result<(), &'static str> {
     use hoop_core::tabs::Command;
     use hoop_ui::desktop::Route;
@@ -676,8 +812,8 @@ fn titlebar_reserves_the_traffic_lights_and_shares_their_center() -> Result<(), 
     rt.frame(0.016);
     rt.settle_all();
     rt.frame(0.016);
-    let (x, y) = rt.find("slot-1").ok_or("tab slot")?;
-    assert_eq!(x - 70., 76. + 16.);
+    let (x, y) = rt.find("projects-home").ok_or("projects button")?;
+    assert_eq!(x - 14., 76. + 16.);
     assert_eq!(y, hoop_design::tabs::HEIGHT / 2.);
     assert_eq!(rt.find("tab-1").map(|(_, y)| y), Some(y));
     assert_eq!(rt.find("add-tab").map(|(_, y)| y), Some(y));
@@ -685,9 +821,9 @@ fn titlebar_reserves_the_traffic_lights_and_shares_their_center() -> Result<(), 
 }
 
 #[test]
-fn first_tab_text_aligns_with_the_back_chevron_across_pages() -> Result<(), &'static str> {
+fn projects_icon_aligns_with_the_back_chevron_across_pages() -> Result<(), &'static str> {
     let mut rt = canvas(&Recorder::default())?;
-    let chevron_left = rt.find("back").ok_or("back button")?.0 - 3.;
+    let center = rt.find("back").ok_or("back button")?.0;
     for action in [
         None,
         Some(Action::Back),
@@ -700,12 +836,8 @@ fn first_tab_text_aligns_with_the_back_chevron_across_pages() -> Result<(), &'st
             rt.settle_all();
             rt.frame(0.016);
         }
-        let title = rt
-            .elements()
-            .into_iter()
-            .find(|e| e.text.is_some() && e.rect[1] < hoop_design::tabs::HEIGHT && !e.exiting)
-            .ok_or("tab label")?;
-        assert_eq!(title.rect[0], chevron_left);
+        assert_eq!(rt.find("projects-home").ok_or("home")?.0, center);
+        assert!(rt.find("tab-1").is_some());
     }
     Ok(())
 }
@@ -713,8 +845,8 @@ fn first_tab_text_aligns_with_the_back_chevron_across_pages() -> Result<(), &'st
 #[test]
 fn tab_title_reclaims_close_button_space_on_leave() -> Result<(), &'static str> {
     let mut rt = canvas(&Recorder::default())?;
-    let (x, y) = rt.find("slot-1").ok_or("tab slot")?;
-    assert_eq!(x - 70., 25.);
+    let (x, y) = rt.find("slot-1").ok_or("first tab")?;
+    assert_eq!(x - 70., 56.);
     assert!(rt.find("close-tab-1").is_none());
     let title_width = rt.presented("tab-1").ok_or("title")?.0[2];
     rt.pointer_move(x, y);
@@ -761,5 +893,107 @@ fn tab_navigation_respects_drafts_and_returns_from_settings() -> Result<(), &'st
     assert_eq!(s.route(), Route::Canvas(ProjectId(2)));
     assert_eq!(s.library.tabs.active().id, 2);
     assert_eq!(s.library.tabs.slots()[0].project, Some(ProjectId(2)));
+    Ok(())
+}
+
+#[test]
+fn projects_button_preserves_tabs_and_new_tab_accepts_a_name_immediately()
+-> Result<(), &'static str> {
+    use rune::{Key, KeyEvent};
+    let mut rt = canvas(&Recorder::default())?;
+    rt.click("projects-home");
+    rt.frame(0.016);
+    assert_eq!(rt.state.library.tabs.active().id, 0);
+    assert_eq!(rt.state.library.tabs.slots().len(), 1);
+    assert!(rt.find("tab-1").is_some());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Projects"))
+    );
+    rt.click("add-tab");
+    rt.frame(0.016);
+    assert_eq!(rt.state.library.tabs.active().id, 2);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("New Tab") && e.rect[1] > 36.)
+    );
+    let collapsed = rt.presented("project-creator").ok_or("creator")?.0;
+    rt.click("new");
+    rt.frame(0.016);
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("new"))
+    );
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("create") && e.focusable)
+    );
+    rt.key(KeyEvent {
+        key: Key::Text("Poster".into()),
+        mods: Default::default(),
+    });
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+    let expanded = rt.presented("project-creator").ok_or("expanded")?.0;
+    let submit = rt.presented("create").ok_or("check")?.0;
+    assert_eq!(
+        submit,
+        [expanded[0], expanded[1], collapsed[2], collapsed[3]]
+    );
+    assert!(expanded[0] < collapsed[0]);
+    assert!((expanded[0] + expanded[2] - collapsed[0] - collapsed[2]).abs() < 1.);
+    assert!(rt.find("create").ok_or("check")?.0 < rt.find("title").ok_or("field")?.0);
+    rt.click("tab-1");
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.find("project-name-hint").is_some());
+    assert_eq!(rt.state.name().text, "Poster");
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Default::default(),
+    });
+    rt.frame(0.016);
+    assert_eq!(
+        rt.state
+            .library
+            .projects
+            .last()
+            .ok_or("created")?
+            .details
+            .name,
+        "Poster"
+    );
+    assert_eq!(rt.state.library.tabs.slots().len(), 2);
+    assert_eq!(rt.state.library.tabs.active().project, Some(ProjectId(2)));
+    Ok(())
+}
+
+#[test]
+fn duplicate_tabs_use_their_own_camera_during_agent_edits_and_navigation()
+-> Result<(), &'static str> {
+    use hoop_core::tabs::Command;
+    use hoop_design::board::{Gesture, Navigation};
+    let mut rt = canvas(&Recorder::default())?;
+    let id = ProjectId(1);
+    let s = &mut rt.state;
+    let size = (900., 720.);
+    s.navigate(Gesture::Pan(80., 25.), size);
+    let first = Camera::default().pan(80., 25.);
+    let second = Camera::new(CanvasPoint { x: 100., y: 120. }, 2.).map_err(|_| "camera")?;
+    let open = |s: &mut Desktop, cmd| s.agent_update(|lib, _| hoop_mcp::tab(lib, cmd));
+    assert_eq!(open(s, Command::New(Some(id)))?.camera, first);
+    s.agent_update(|lib, _| hoop_mcp::set_camera(lib, id, second));
+    assert_eq!(open(s, Command::Select(1))?.camera, first);
+    assert_eq!(s.library.camera(&s.library.projects[0]), first);
+    assert_eq!(open(s, Command::New(Some(id)))?.camera, second);
+    open(s, Command::Select(1))?;
+    s.navigate(Gesture::Pan(30., 0.), size);
+    assert_eq!(s.library.tabs.active().camera, first.pan(30., 0.));
+    assert_eq!(open(s, Command::Select(2))?.camera, second);
     Ok(())
 }

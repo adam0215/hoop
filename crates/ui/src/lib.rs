@@ -85,7 +85,9 @@ impl Review {
     }
 
     pub fn view(&self, cx: &mut Cx<Self>) -> Surface<'_> {
-        let mut surface = self.theme.surface();
+        let mut surface = self.theme.surface().on_background_press(|s: &mut Self| {
+            s.project.clear_selection();
+        });
         let (width, height) = cx.window_size();
         let Ok(viewport) = self.camera.viewport(width.into(), height.into()) else {
             return surface;

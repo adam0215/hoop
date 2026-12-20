@@ -144,7 +144,7 @@ impl Desktop {
                 && !pending
                 && warning.is_none()
                 && notice.is_none())
-            .then_some("Ask Codex to review"),
+            .then_some("Ask Codex to fix"),
             menu: c.visible(),
             more: c.has_more(),
         })
@@ -216,7 +216,9 @@ impl Desktop {
                 c.generation += 1;
                 c.menu = Some(Vec::new());
                 c.expanded = false;
-                c.notice = if self.host.thread_request(Request::Recent(c.generation)) {
+                c.notice = if e.details.thread.is_some() {
+                    ""
+                } else if self.host.thread_request(Request::Recent(c.generation)) {
                     "Loading threads…"
                 } else {
                     "Connection unavailable"
@@ -307,7 +309,10 @@ impl Desktop {
         let c = &mut self.connections;
         match response {
             Response::Recent(n, result) => {
-                if c.menu.is_none() || c.generation != n {
+                if c.menu.is_none()
+                    || c.generation != n
+                    || !matches!(self.route, Route::Canvas(id) if self.library.entry(id).is_some_and(|e| e.details.thread.is_none()))
+                {
                     return;
                 }
                 match result {
@@ -356,7 +361,7 @@ impl Desktop {
                     Ok(t) if t.id == key => {
                         item.name = t.name;
                         item.available = t.unavailable.is_none();
-                        item.state = t.unavailable.unwrap_or("Connected").into();
+                        item.state = t.unavailable.unwrap_or_default().into();
                     }
                     _ => item.state = "Offline".into(),
                 }

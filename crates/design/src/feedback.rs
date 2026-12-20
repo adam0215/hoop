@@ -1,4 +1,5 @@
 //! Frame feedback uses a native cursor and shared, screen-space placement for drafts and pins.
+use crate::tooltip::Tooltip;
 use crate::{
     Surface, accents,
     board::SidebarControls,
@@ -168,7 +169,6 @@ pub struct Pin<'a> {
     pub id: u64,
     pub author: Option<(UserId, &'a str, &'a str)>,
     pub text: &'a str,
-    pub solved: bool,
     pub stage: ScreenRect,
     pub expanded: Option<Expanded>,
 }
@@ -247,12 +247,12 @@ impl Chrome {
                 .key(format!("pin-author-{id}"))
                 .min_w(0.)
                 .grow(1.)
-                .help_when_truncated(name);
+                .tip_if_cut::<S>(name, ty::TOOLBAR);
             let timestamp = label(&open.when, ty::METADATA, self.muted)
                 .key(format!("pin-when-{id}"))
                 .min_w(0.)
                 .shrink()
-                .help_when_truncated(&open.when);
+                .tip_if_cut::<S>(&open.when, ty::METADATA);
             let card = col()
                 .key(format!("pin-card-{id}"))
                 .absolute(dx, dy)
@@ -270,7 +270,7 @@ impl Chrome {
                         .pr(if left && !above { 9. } else { 0. })
                         .child(author)
                         .child(timestamp)
-                        .child(self.review_actions::<S>(id, pin.solved, true)),
+                        .child(self.review_actions::<S>(id, false, true)),
                 )
                 .child(
                     col()
@@ -288,19 +288,17 @@ impl Chrome {
                 );
             badge = badge.child(reveal(card));
         } else {
-            badge = badge
-                .opacity(if pin.solved { 0.52 } else { 1. })
-                .child(reveal(
-                    el().key(format!("pin-bubble-{id}"))
-                        .size(32., 32.)
-                        .center()
-                        .child(Symbol::Bubble.draw(32., ink))
-                        .child(
-                            el().absolute(2., 2.)
-                                .size(28., 28.)
-                                .child(Symbol::Bubble.draw(28., fill)),
-                        ),
-                ));
+            badge = badge.child(reveal(
+                el().key(format!("pin-bubble-{id}"))
+                    .size(32., 32.)
+                    .center()
+                    .child(Symbol::Bubble.draw(32., ink))
+                    .child(
+                        el().absolute(2., 2.)
+                            .size(28., 28.)
+                            .child(Symbol::Bubble.draw(28., fill)),
+                    ),
+            ));
         }
         Surface(world.child(badge), surface.1)
     }
@@ -346,6 +344,7 @@ mod editor_tests {
 
     #[derive(Default)]
     struct State {
+        tips: crate::tooltip::Tips,
         edit: TextEdit,
         submitted: bool,
         hovered: bool,
@@ -420,6 +419,9 @@ mod editor_tests {
         assert!(rt.state.submitted);
     }
     impl crate::chrome::Controls for State {
+        fn tips(&mut self) -> &mut crate::tooltip::Tips {
+            &mut self.tips
+        }
         fn act(&mut self, _: crate::chrome::Action) {}
         fn search(&mut self) -> &mut TextEdit {
             &mut self.edit
@@ -465,7 +467,6 @@ mod editor_tests {
                             id: 1,
                             author: Some((UserId(1), "Ada Lovelace", "AL")),
                             text: "A little more contrast?",
-                            solved: false,
                             stage: rect,
                             expanded: s.hovered.then(|| Expanded {
                                 when: "March 3, 10.00".into(),

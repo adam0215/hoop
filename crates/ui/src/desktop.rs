@@ -14,7 +14,10 @@ pub mod threads;
 pub type Update = Box<dyn FnOnce(&mut Desktop) -> bool>;
 use alloc::{boxed::Box, collections::BTreeMap, format, string::String};
 use hoop_core::library::{Change, Destination, Details, LOCAL_USER, Library, Sort};
-use hoop_core::{Camera, ProjectId, tabs::Command as TabCommand};
+use hoop_core::{
+    Camera, ProjectId,
+    tabs::{Command as TabCommand, HOME_ID},
+};
 use hoop_design::{
     Cx, Theme, Tile,
     board::{Board, Gesture, Motion, Navigation, PAD, Panel},
@@ -56,10 +59,12 @@ pub struct Desktop {
     host: Box<dyn Host>,
     save_failed: bool,
     connections: threads::Connections,
+    tips: hoop_design::tooltip::Tips,
     route: Route,
     return_to: Route,
     search: TextEdit,
     name: TextEdit,
+    name_blocked: bool,
     sort: Sort,
     menu: bool,
     overflow: bool,
@@ -87,10 +92,12 @@ impl Desktop {
             host,
             save_failed: false,
             connections: Default::default(),
+            tips: Default::default(),
             route,
             return_to: Route::Home,
             search: TextEdit::new(""),
             name: TextEdit::new(""),
+            name_blocked: false,
             sort: Sort::Newest,
             menu: false,
             overflow: false,
@@ -142,11 +149,23 @@ impl Desktop {
         changed
     }
 
+    fn move_camera(&mut self, id: ProjectId, camera: Camera) {
+        // The writer coalesces consecutive updates up to the next tab change.
+        // This also preserves the last frame of an interrupted focus animation.
+        if camera != self.library.tabs.active().camera
+            && let Some(change) = self.library.move_camera(id, camera)
+        {
+            self.host.save(change);
+        }
+    }
+
+    fn reset_motion(&mut self) {
+        self.motion.reset();
+        self.base = self.library.tabs.active().camera;
+    }
+
     pub fn agent_update<T>(&mut self, apply: impl FnOnce(&mut Library, &mut dyn Host) -> T) -> T {
-        let previous = match self.route {
-            Route::Canvas(id) => self.library.entry(id).map(|e| e.camera),
-            Route::Home | Route::New | Route::Settings | Route::Welcome => None,
-        };
+        let previous = self.library.tabs.active().camera;
         self.library.tabs.draft = self.has_draft();
         let result = apply(&mut self.library, self.host.as_mut());
         self.library.tabs.draft = false;
@@ -156,13 +175,9 @@ impl Desktop {
             self.route = Route::Home;
             self.name = TextEdit::new("");
         }
-        if let Route::Canvas(id) = self.route
-            && let Some(e) = self.library.entry(id)
-            && previous != Some(e.camera)
-        {
-            self.gestures.interrupt();
-            self.motion.reset();
-            self.base = e.camera;
+        if matches!(self.route, Route::Canvas(_)) && previous != self.library.tabs.active().camera {
+            self.interrupt_gesture();
+            self.reset_motion();
         }
         result
     }
@@ -184,8 +199,8 @@ impl Desktop {
                 .slots()
                 .iter()
                 .find(|tab| tab.project == Some(project))
-                .map_or(
-                    TabCommand::Replace(tabs.active().id, Some(project)),
+                .map_or_else(
+                    || TabCommand::open(project, tabs.active_slot()),
                     |tab| TabCommand::Select(tab.id),
                 );
             self.request_tab(command)?;
@@ -203,6 +218,32 @@ impl Desktop {
         self.route
     }
 
+    fn tip_title(&self, subject: hoop_design::tooltip::Subject) -> Option<String> {
+        use hoop_design::tooltip::{Subject, favorite_label, solve_label};
+        Some(match subject {
+            Subject::Thread(id) => self.thread_title(self.library.entry(id)?).into(),
+            Subject::Ask(id) => {
+                let view = self.thread_view(self.library.entry(id)?)?;
+                format!("{} unresolved comments in {}", view.action?, view.title)
+            }
+            Subject::Favorite(id) => {
+                favorite_label(self.library.entry(id.project)?.meta(id)?.favorite).into()
+            }
+            Subject::Solve(id) => {
+                let Route::Canvas(project) = self.route else {
+                    return None;
+                };
+                let comment = self
+                    .library
+                    .entry(project)?
+                    .comments
+                    .iter()
+                    .find(|c| c.id == id)?;
+                solve_label(comment.solved).into()
+            }
+        })
+    }
+
     pub fn view(&self, cx: &mut Cx<Self>) -> Page {
         let size = cx.window_size();
         self.size.set(size);
@@ -211,9 +252,11 @@ impl Desktop {
         if self.restore_failed {
             return chrome.restore_error();
         }
-        chrome.tooltips(cx);
         let page = self.page(chrome, size, dark);
         let page = self.with_tabs(cx, chrome, size, page);
+        let page = self
+            .tips
+            .overlay(page, chrome, cx, |subject| self.tip_title(subject));
         if self.save_failed {
             chrome.save_warning(page, size)
         } else {
@@ -234,21 +277,23 @@ impl Desktop {
         }
         let layout = hoop_design::tabs::Layout::new(size.0, tabs.slots().len(), insets);
         tabs.capacity(layout.capacity());
+        let active = tabs.active_slot();
         chrome.tabs::<Self>(
             page,
             size,
             layout,
             self.overflow,
+            active.is_none(),
             (0..tabs.slots().len()).map(|i| {
                 let t = tabs.displayed(i);
                 hoop_design::tabs::Item {
                     id: t.id,
-                    active: t.id == tabs.active().id,
+                    active: Some(t.id) == active,
                     hovered: self.hovered_tab == Some(t.id),
                     name: t
                         .project
                         .and_then(|id| self.library.entry(id))
-                        .map_or("Projects", |e| e.details.name.as_str()),
+                        .map_or("New Tab", |e| e.details.name.as_str()),
                 }
             }),
         )
@@ -258,7 +303,6 @@ impl Desktop {
         match self.route {
             Route::Welcome => chrome.welcome::<Self>(size, &self.name),
             Route::Settings => chrome.settings::<Self>(size, self.library.appearance),
-            Route::New => chrome.new_project::<Self>(size, &self.name),
             Route::Canvas(id) => {
                 if let Some(entry) = self.library.entry(id) {
                     let theme = self.themes[usize::from(dark)].get_or_init(|| Theme::new(dark));
@@ -319,7 +363,7 @@ impl Desktop {
                 }
                 self.home(chrome, size)
             }
-            Route::Home => self.home(chrome, size),
+            Route::New | Route::Home => self.home(chrome, size),
         }
     }
 
@@ -347,6 +391,9 @@ impl Desktop {
             size,
             Home {
                 search: &self.search,
+                name: (self.route == Route::New).then_some(&self.name),
+                name_blocked: self.name_blocked,
+                new_tab: self.library.tabs.active_slot().is_some(),
                 sort: self.sort,
                 menu: self.menu,
                 empty: self.library.projects.is_empty(),
@@ -364,12 +411,14 @@ impl ProjectList for Desktop {
             name: &e.details.name,
             date: &e.details.date,
             provider: e.details.thread.as_ref().map(|t| t.provider()),
-            thread_title: self.thread_title(e),
         }
     }
 }
 
 impl Controls for Desktop {
+    fn tips(&mut self) -> &mut hoop_design::tooltip::Tips {
+        &mut self.tips
+    }
     fn search(&mut self) -> &mut TextEdit {
         &mut self.search
     }
@@ -391,22 +440,20 @@ impl Controls for Desktop {
         self.menu = false;
         match action {
             Action::Open(id) => {
-                if self.library.entry(id).is_some() {
-                    self.replace_active(Some(id));
-                }
+                let _ = self.request_tab(TabCommand::open(id, self.library.tabs.active_slot()));
                 return;
             }
             Action::Back => {
                 self.route = if self.route == Route::Settings {
-                    if let Route::Canvas(id) = self.return_to
-                        && let Some(entry) = self.library.entry(id)
-                    {
-                        self.base = entry.camera;
-                        self.motion.reset();
+                    if matches!(self.return_to, Route::Canvas(_)) {
+                        self.reset_motion();
                     }
                     self.return_to
+                } else if self.route == Route::New {
+                    self.name = TextEdit::new("");
+                    Route::Home
                 } else {
-                    self.replace_active(None);
+                    let _ = self.request_tab(TabCommand::Select(HOME_ID));
                     return;
                 };
             }
@@ -432,7 +479,12 @@ impl Controls for Desktop {
             Action::Lookup(id) => self.lookup(id),
             Action::ClearSearch => self.search = TextEdit::new(""),
             Action::New => {
+                if self.route == Route::New {
+                    return;
+                }
                 self.name = TextEdit::new("");
+                self.name_blocked = false;
+                self.name.focused = true;
                 self.route = Route::New;
             }
             Action::Create => {
@@ -441,11 +493,11 @@ impl Controls for Desktop {
                     return;
                 }
                 let details = self.host.local_details(name.into());
-                // Zero denotes a project with no external harness attached.
                 let event = self.library.add(details);
                 if let Change::Create(id, _) = event {
                     self.host.save(event);
                     self.search = TextEdit::new("");
+                    self.name = TextEdit::new("");
                     self.act(Action::Open(id));
                 }
             }
@@ -468,16 +520,15 @@ impl Navigation for Desktop {
         let Route::Canvas(id) = self.route else {
             return false;
         };
-        let Some(e) = self.library.entry(id) else {
-            return false;
-        };
         // A late pointer event must not override a remote camera change,
         // cancel a new focus flight, or pan a different project.
+        let dismissed_tip = self.tips.clear();
+        let camera = self.library.tabs.active().camera;
         let (next, cancelled_placement) = match gesture {
             Gesture::Start => {
-                let cancelled = self.gestures.interrupt();
-                self.gestures.pan_start = Some(e.camera);
-                return !cancelled;
+                let cancelled = self.interrupt_gesture();
+                self.gestures.pan_start = Some(camera);
+                return !cancelled && !dismissed_tip;
             }
             Gesture::Drag(x, y) => {
                 let Some(start) = self.gestures.pan_start else {
@@ -485,19 +536,22 @@ impl Navigation for Desktop {
                 };
                 (start.pan(x, y), false)
             }
-            Gesture::Pan(x, y) => (e.camera.pan(x, y), self.gestures.interrupt()),
-            Gesture::Zoom(p, factor) => (e.camera.zoom_at(p, factor), self.gestures.interrupt()),
+            Gesture::Pan(x, y) => (camera.pan(x, y), self.interrupt_gesture()),
+            Gesture::Zoom(p, factor) => (camera.zoom_at(p, factor), self.interrupt_gesture()),
         };
-        if e.camera != next
-            && let Some(change) = self.library.move_camera(id, next)
+        self.move_camera(id, next);
+        // Popovers clamp or flip at viewport edges, so reproject them at the
+        // new scale instead of stretching them with the overscanned canvas.
+        if !cancelled_placement
+            && !dismissed_tip
+            && !self.drafting()
+            && self.gestures.info.is_none()
+            && self.feedback.hovered.is_none()
+            && self.motion.update(self.base, next, size)
         {
-            self.host.save(change);
-        }
-        if !cancelled_placement && !self.composing() && self.motion.update(self.base, next, size) {
             return true;
         }
-        self.motion.reset();
-        self.base = next;
+        self.reset_motion();
         false
     }
 }

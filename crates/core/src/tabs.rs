@@ -1,12 +1,16 @@
-//! Window-local slots. Only IDs live here. Projects own their camera and scene.
-use crate::ProjectId;
-use alloc::{collections::BTreeMap, vec, vec::Vec};
+//! Each tab owns a view of a shared project. Projects is outside the tab order.
+use crate::{Camera, ProjectId};
+use alloc::{collections::BTreeMap, vec::Vec};
 use core::cell::Cell;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Projects is a permanent destination outside the ordered, closable tabs.
+pub const HOME_ID: u64 = 0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tab {
     pub id: u64,
     pub project: Option<ProjectId>,
+    pub camera: Camera,
 }
 
 /// Durable navigation only. Preview residency and layout depend on the running window.
@@ -26,6 +30,16 @@ pub enum Command<'a> {
     Order(&'a [u64]),
 }
 
+impl Command<'_> {
+    /// Opening a project from Projects always creates a tab.
+    pub fn open(project: ProjectId, replace: Option<u64>) -> Self {
+        match replace {
+            Some(id) => Self::Replace(id, Some(project)),
+            None => Self::New(Some(project)),
+        }
+    }
+}
+
 /// Reordering and closing a background tab must leave any editor in place.
 /// Explicit selection also returns from Settings, even for the same slot.
 #[derive(Clone, Copy, Default)]
@@ -38,7 +52,7 @@ enum Pending {
 
 pub struct Tabs {
     slots: Vec<Tab>,
-    active: usize,
+    active: Option<usize>,
     last: u64,
     pending: Pending,
     // Layout can change between commands. Project the active slot into view
@@ -50,19 +64,12 @@ pub struct Tabs {
 
 impl Default for Tabs {
     fn default() -> Self {
-        Self::new(
-            vec![Tab {
-                id: 1,
-                project: None,
-            }],
-            0,
-            1,
-        )
+        Self::new(Vec::new(), None, 0)
     }
 }
 
 impl Tabs {
-    fn new(slots: Vec<Tab>, active: usize, last: u64) -> Self {
+    fn new(slots: Vec<Tab>, active: Option<usize>, last: u64) -> Self {
         Self {
             slots,
             active,
@@ -75,9 +82,7 @@ impl Tabs {
     }
 
     pub fn restore(session: Session) -> Self {
-        let Some(active) = session.slots.iter().position(|t| t.id == session.active) else {
-            return Self::default();
-        };
+        let active = session.slots.iter().position(|t| t.id == session.active);
         let mut tabs = Self::new(session.slots, active, session.last);
         if let Some(project) = tabs.active().project {
             tabs.touch(project);
@@ -102,21 +107,46 @@ impl Tabs {
         ))
     }
 
-    pub fn active(&self) -> Tab {
-        self.slots[self.active]
+    /// Only actual tabs can be replaced when opening a project.
+    pub fn active_slot(&self) -> Option<u64> {
+        self.active.map(|i| self.slots[i].id)
     }
+
+    pub fn active(&self) -> Tab {
+        self.active.map_or(
+            Tab {
+                id: HOME_ID,
+                project: None,
+                camera: Camera::default(),
+            },
+            |i| self.slots[i],
+        )
+    }
+
+    pub(crate) fn set_camera(&mut self, project: ProjectId, camera: Camera) {
+        if let Some(i) = self.active
+            && self.slots[i].project == Some(project)
+        {
+            self.slots[i].camera = camera;
+        }
+    }
+
     pub fn slots(&self) -> &[Tab] {
         &self.slots
     }
+
     pub fn capacity(&self, n: usize) {
         self.visible.set(n.max(1));
     }
 
     pub fn displayed(&self, i: usize) -> Tab {
+        let Some(active) = self.active else {
+            return self.slots[i];
+        };
         let end = self.visible.get() - 1;
-        let index = if self.active > end && i == end {
-            self.active
-        } else if self.active > end && i == self.active {
+        let index = if active > end && i == end {
+            active
+        } else if active > end && i == active {
             end
         } else {
             i
@@ -157,15 +187,20 @@ impl Tabs {
     }
 
     fn reveal(&mut self) {
-        let to = self.active.min(self.visible.get() - 1);
-        self.slots.swap(self.active, to);
-        self.active = to;
+        let Some(active) = self.active else { return };
+        let to = active.min(self.visible.get() - 1);
+        self.slots.swap(active, to);
+        self.active = Some(to);
     }
 
-    pub fn apply(&mut self, command: Command<'_>) -> Result<Tab, &'static str> {
+    pub(crate) fn apply(
+        &mut self,
+        command: Command<'_>,
+        camera: Camera,
+    ) -> Result<Tab, &'static str> {
         let before = self.active();
         let explicit = matches!(command, Command::Replace(..) | Command::Select(_));
-        let tab = self.execute(command)?;
+        let tab = self.execute(command, camera)?;
         if explicit || before != tab {
             self.pending = Pending::Activate;
         } else if matches!(self.pending, Pending::None) {
@@ -174,7 +209,7 @@ impl Tabs {
         Ok(tab)
     }
 
-    fn execute(&mut self, command: Command<'_>) -> Result<Tab, &'static str> {
+    fn execute(&mut self, command: Command<'_>, camera: Camera) -> Result<Tab, &'static str> {
         let current = self.active();
         match command {
             Command::Move(id, to) => {
@@ -184,7 +219,7 @@ impl Tabs {
                 }
                 let tab = self.slots.remove(from);
                 self.slots.insert(to, tab);
-                self.active = self.index(current.id)?;
+                self.active = self.slots.iter().position(|t| t.id == current.id);
                 return Ok(current);
             }
             Command::Order(ids) => {
@@ -196,29 +231,41 @@ impl Tabs {
                     .iter()
                     .map(|id| by_id.remove(id).ok_or("Unknown or duplicate tab"))
                     .collect::<Result<_, _>>()?;
-                self.active = self.index(current.id)?;
+                self.active = self.slots.iter().position(|t| t.id == current.id);
                 return Ok(current);
             }
             Command::New(project) => {
                 self.check_open(None)?;
                 self.last += 1;
-                self.active = self.slots.len();
+                self.active = Some(self.slots.len());
                 self.slots.push(Tab {
                     id: self.last,
                     project,
+                    camera,
                 });
             }
             Command::Replace(id, project) => {
                 self.check_open(Some(id))?;
-                self.active = self.index(id)?;
-                self.slots[self.active].project = project;
+                let index = self.index(id)?;
+                self.active = Some(index);
+                if self.slots[index].project != project {
+                    self.slots[index] = Tab {
+                        id,
+                        project,
+                        camera,
+                    };
+                }
+            }
+            Command::Select(HOME_ID) => {
+                self.check_open(None)?;
+                self.active = None;
             }
             Command::Select(id) => {
                 self.check_open(Some(id))?;
                 // Materialize the projected order first, so the displaced
                 // visible tab takes the chosen menu row even after resizing.
                 self.reveal();
-                self.active = self.index(id)?;
+                self.active = Some(self.index(id)?);
             }
             Command::Close(id) => {
                 let index = self.index(id)?;
@@ -226,17 +273,10 @@ impl Tabs {
                     self.check_open(None)?;
                 }
                 self.slots.remove(index);
-                if self.slots.is_empty() {
-                    self.last += 1;
-                    self.slots.push(Tab {
-                        id: self.last,
-                        project: None,
-                    });
-                }
                 self.active = if current.id == id {
-                    index.min(self.slots.len() - 1)
+                    self.slots.len().checked_sub(1).map(|last| index.min(last))
                 } else {
-                    self.index(current.id)?
+                    self.slots.iter().position(|t| t.id == current.id)
                 };
             }
         }
@@ -255,16 +295,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn closing_last_tab_keeps_a_fresh_slot_and_rejects_stale_calls() -> Result<(), &'static str> {
+    fn closing_last_tab_returns_home_and_rejects_stale_calls() -> Result<(), &'static str> {
         let mut tabs = Tabs::default();
-        tabs.apply(Command::Replace(1, Some(ProjectId(7))))?;
+        tabs.apply(Command::New(Some(ProjectId(7))), Camera::default())?;
         tabs.draft = true;
-        assert!(tabs.apply(Command::Close(1)).is_err());
+        assert!(tabs.apply(Command::Close(1), Camera::default()).is_err());
         tabs.draft = false;
-        let home = tabs.apply(Command::Close(1))?;
+        let home = tabs.apply(Command::Close(1), Camera::default())?;
         assert_eq!(home.project, None);
         assert_ne!(home.id, 1);
-        assert!(tabs.apply(Command::Select(1)).is_err());
+        assert!(tabs.apply(Command::Select(1), Camera::default()).is_err());
         assert!(!tabs.warm(ProjectId(7)));
         Ok(())
     }
@@ -272,14 +312,14 @@ mod tests {
     #[test]
     fn shrinking_the_window_preserves_order_until_selection() -> Result<(), &'static str> {
         let mut tabs = Tabs::default();
-        for _ in 2..=5 {
-            tabs.apply(Command::New(None))?;
+        for _ in 1..=5 {
+            tabs.apply(Command::New(None), Camera::default())?;
         }
         tabs.capacity(3);
         assert_eq!(tabs.displayed(2).id, 5);
         assert_eq!(tabs.displayed(4).id, 3);
         assert_eq!(tabs.slots()[2].id, 3);
-        tabs.apply(Command::Select(4))?;
+        tabs.apply(Command::Select(4), Camera::default())?;
         assert_eq!(tabs.slots()[2].id, 4);
         assert_eq!(tabs.displayed(3).id, 5);
         Ok(())

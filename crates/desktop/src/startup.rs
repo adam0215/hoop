@@ -1,4 +1,4 @@
-//! Native startup policy. Run before creating storage or renderer threads.
+//! Native startup policy. Prefetch before starting storage or renderer threads.
 use rune::CpuFirst;
 use std::{env, path::PathBuf};
 
@@ -16,11 +16,16 @@ fn cache() -> Option<PathBuf> {
     dir.is_absolute().then(|| dir.join("Hoop"))
 }
 
-pub fn prepare() -> impl FnOnce() -> CpuFirst {
+pub fn prefetch() {
     // Rune walks dyld's image list synchronously on macOS, then prefetches
     // cold executable pages on a worker. Never record project or window data.
     rune_host::platform::image_pages::ask(cache().as_deref());
-    #[cfg(not(target_os = "linux"))]
+}
+
+/// Start after the storage worker. Rune probes Metal devices synchronously
+/// before handing compilation off to its GPU worker on macOS.
+pub fn prepare() -> impl FnOnce() -> CpuFirst {
+    #[cfg(target_os = "macos")]
     rune::prewarm_gpu();
 
     #[cfg(target_os = "linux")]

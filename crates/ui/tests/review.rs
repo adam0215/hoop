@@ -39,6 +39,10 @@ fn headless_review_shares_selection_and_moves_with_tools() -> Result<(), Error> 
         rt.frame(0.016);
         assert_eq!(rt.state.project().selected(), Some(first));
         assert_eq!(rt.state.last_error(), None);
+        rt.pointer_down(220., 170.);
+        rt.pointer_up(220., 170.);
+        rt.frame(0.016);
+        assert_eq!(rt.state.project().selected(), None);
         rt.update(|s, _| {
             assert_eq!(
                 dispatch(s.project_mut(), Tool::SelectFrame { id: second }),
@@ -66,6 +70,8 @@ fn headless_review_shares_selection_and_moves_with_tools() -> Result<(), Error> 
         rt.frame(0.016);
         assert!(rt.find("frame-7-1").is_some());
         assert_eq!(rt.state.project().selected(), Some(second));
+        rt.update(|s, _| hoop_mcp::clear_selection(s.project_mut()));
+        assert_eq!(rt.state.project().selected(), None);
     }
     Ok(())
 }
