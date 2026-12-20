@@ -5,7 +5,7 @@ use crate::{
     corners,
     icons::Symbol,
 };
-use hoop_domain::FrameId;
+use hoop_domain::{CommentId, FrameId};
 use rune::{Cursor, CursorImage, El, el, row};
 use std::sync::LazyLock;
 
@@ -14,9 +14,9 @@ pub trait SidebarControls: Controls {
     fn hover_version(&mut self, _frame: FrameId, _iteration: u64, _inside: bool) {}
     fn use_version(&mut self, _frame: FrameId, _iteration: u64, _duplicate: bool) {}
     fn review_frame(&mut self, frame: FrameId, size: (f32, f32));
-    fn expand_comment(&mut self, id: u64);
-    fn solve_comment(&mut self, id: u64, solved: bool);
-    fn remove_comment(&mut self, id: u64);
+    fn expand_comment(&mut self, id: CommentId);
+    fn solve_comment(&mut self, id: CommentId, solved: bool);
+    fn remove_comment(&mut self, id: CommentId);
 }
 
 impl Chrome {
@@ -51,7 +51,7 @@ impl Chrome {
 
     pub(crate) fn review_actions<S: SidebarControls>(
         &self,
-        id: u64,
+        id: CommentId,
         solved: bool,
         overlay: bool,
     ) -> El {

@@ -1,6 +1,6 @@
 use crate::Previews;
 use core::cell::{Cell, OnceCell, RefCell};
-use hoop_core::{FrameId, library::Entry};
+use hoop_core::{FrameId, TabId, library::Entry};
 use hoop_design::Waker;
 mod feedback;
 mod live;
@@ -81,7 +81,7 @@ pub struct Desktop {
     sort: Sort,
     menu: bool,
     overflow: bool,
-    hovered_tab: Option<u64>,
+    hovered_tab: Option<TabId>,
     base: Camera,
     motion: Motion,
     sidebar: sidebar::Sidebar,

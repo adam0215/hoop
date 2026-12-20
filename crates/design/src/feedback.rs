@@ -9,7 +9,7 @@ use crate::{
     typography as ty,
 };
 use hoop_canvas::ScreenRect;
-use hoop_domain::UserId;
+use hoop_domain::{CommentId, UserId};
 use rune::{
     Color, Cursor, CursorImage, El, Key, ScrollSpec, Spring, TextEdit, Transition, col, el, row,
     text, text_input,
@@ -59,7 +59,7 @@ pub trait Compose: 'static {
     fn draft(&mut self) -> &mut TextEdit;
     fn cancel(&mut self);
     fn submit(&mut self);
-    fn hover_pin(&mut self, id: u64, inside: bool);
+    fn hover_pin(&mut self, id: CommentId, inside: bool);
 }
 
 const HEADER: f32 = crate::tabs::HEIGHT + 74.;
@@ -166,7 +166,7 @@ impl Chrome {
 }
 
 pub struct Pin<'a> {
-    pub id: u64,
+    pub id: CommentId,
     pub author: Option<(UserId, &'a str, &'a str)>,
     pub text: &'a str,
     pub stage: ScreenRect,
@@ -360,7 +360,7 @@ mod editor_tests {
             self.submitted = true;
         }
         fn cancel(&mut self) {}
-        fn hover_pin(&mut self, _: u64, inside: bool) {
+        fn hover_pin(&mut self, _: CommentId, inside: bool) {
             self.hovered = inside;
         }
     }
@@ -436,11 +436,11 @@ mod editor_tests {
     impl SidebarControls for State {
         fn toggle_history(&mut self) {}
         fn review_frame(&mut self, _: hoop_domain::FrameId, _: (f32, f32)) {}
-        fn expand_comment(&mut self, _: u64) {}
-        fn solve_comment(&mut self, _: u64, _: bool) {
+        fn expand_comment(&mut self, _: CommentId) {}
+        fn solve_comment(&mut self, _: CommentId, _: bool) {
             self.submitted = true;
         }
-        fn remove_comment(&mut self, _: u64) {}
+        fn remove_comment(&mut self, _: CommentId) {}
     }
     #[test]
     fn pin_stays_open_for_actions_and_retracts_on_leave() -> Result<(), &'static str> {
@@ -467,7 +467,7 @@ mod editor_tests {
                     .pin::<State>(
                         theme.surface(),
                         Pin {
-                            id: 1,
+                            id: CommentId(1),
                             author: Some((UserId(1), "Ada Lovelace", "AL")),
                             text: "A little more contrast?",
                             stage: rect,

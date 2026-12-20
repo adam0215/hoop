@@ -1,6 +1,6 @@
 //! Drive the history rail through Rune, including the pixels painted on the canvas.
 use hoop_core::{
-    Bounds, CanvasPoint, FrameId, ProjectId,
+    Bounds, CanvasPoint, FrameId, FramePoint, ProjectId,
     library::{Change, Details, Edit, Entry, Library},
 };
 use hoop_design::{
@@ -80,7 +80,7 @@ fn canvas(host: &Recorder) -> Result<Runtime<Desktop>, &'static str> {
     library
         .comment(
             FRAME,
-            CanvasPoint { x: 10., y: 10. },
+            FramePoint { x: 10., y: 10. },
             None,
             "More contrast",
             2,

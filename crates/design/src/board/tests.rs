@@ -1,6 +1,6 @@
 use super::{Chrome, Panel, ReviewKind, ReviewRow, SidebarControls, panel_inset};
 use crate::chrome::{Action, Controls, TextEdit};
-use hoop_domain::{FrameId, ProjectId, UserId};
+use hoop_domain::{CommentId, FrameId, ProjectId, UserId};
 use rune::{Env, Runtime};
 
 #[test]
@@ -48,16 +48,16 @@ impl SidebarControls for State {
     fn review_frame(&mut self, id: FrameId, _: (f32, f32)) {
         self.focused = Some(id);
     }
-    fn expand_comment(&mut self, id: u64) {
-        assert_eq!(id, 12);
+    fn expand_comment(&mut self, id: CommentId) {
+        assert_eq!(id, CommentId(12));
         self.expanded = !self.expanded;
     }
-    fn solve_comment(&mut self, id: u64, solved: bool) {
-        assert_eq!(id, 12);
+    fn solve_comment(&mut self, id: CommentId, solved: bool) {
+        assert_eq!(id, CommentId(12));
         self.solved = solved;
     }
-    fn remove_comment(&mut self, id: u64) {
-        assert_eq!(id, 12);
+    fn remove_comment(&mut self, id: CommentId) {
+        assert_eq!(id, CommentId(12));
         self.removed = true;
     }
 }
@@ -88,7 +88,7 @@ fn bubble_disclosure_and_header_actions_are_independent() -> Result<(), &'static
                     day: "12 Jun".into(),
                     time: "15:27".into(),
                     kind: ReviewKind::Comment {
-                        id: 12,
+                        id: CommentId(12),
                         iteration: 3,
                         solved: state.solved,
                         expanded: state.expanded,

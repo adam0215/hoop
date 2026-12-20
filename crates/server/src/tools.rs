@@ -1,7 +1,7 @@
 use super::{Output, annotate::FrameImage};
 use hoop_core::tabs::Command as TabCommand;
 use hoop_core::{
-    Bounds, Camera, CanvasPoint, Frame, FrameId, ProjectId,
+    Bounds, Camera, CanvasPoint, CommentId, Frame, FrameId, FramePoint, ProjectId, TabId,
     library::{
         Appearance, Change, Destination, Details, Edit, Entry, LOCAL_USER, Library, Provider,
         ThreadRef,
@@ -234,12 +234,19 @@ fn int(v: &Value, key: &str) -> Result<u64, String> {
         .as_u64()
         .ok_or_else(|| format!("Expected nonnegative integer {key}"))
 }
-fn point(v: &Value) -> Result<CanvasPoint, String> {
-    Ok(CanvasPoint {
-        x: v["x"].as_f64().ok_or("Missing x")?,
-        y: v["y"].as_f64().ok_or("Missing y")?,
-    })
+
+fn coordinates(v: &Value) -> Result<(f64, f64), String> {
+    Ok((
+        v["x"].as_f64().ok_or("Missing x")?,
+        v["y"].as_f64().ok_or("Missing y")?,
+    ))
 }
+
+fn point(v: &Value) -> Result<CanvasPoint, String> {
+    let (x, y) = coordinates(v)?;
+    Ok(CanvasPoint { x, y })
+}
+
 fn string<'a>(v: &'a Value, key: &str) -> Result<&'a str, String> {
     v[key]
         .as_str()
@@ -320,7 +327,7 @@ fn comments(lib: &Library, e: &Entry, frame: Option<u64>, solved: Option<bool>) 
         .filter(|c| frame.is_none_or(|f| f==c.frame.number) && solved.is_none_or(|s|s==c.solved))
         .enumerate()
         .map(|(i,c)| json!({
-            "iteration":c.iteration,"number": i+1, "comment": c.id, "project": c.frame.project.0,
+            "iteration":c.iteration,"number": i+1, "comment": c.id.0, "project": c.frame.project.0,
             "frame": c.frame.number, "name": e.project.frame_name(c.frame),
             "created": c.created, "author": c.author.and_then(|id|lib.users.get(&id)).map(|u|&u.name),
             "author_id": c.author.map(|id|id.0), "solved": c.solved, "text": c.text,
@@ -468,7 +475,7 @@ pub(super) fn edits(v: &Value, p: ProjectId) -> Result<Vec<Edit>, String> {
     edits.iter().map(|e| parse_edit(p, e)).collect()
 }
 
-fn open_target(lib: &Library, v: &Value) -> Result<Option<u64>, String> {
+fn open_target(lib: &Library, v: &Value) -> Result<Option<TabId>, String> {
     if !lib.users.contains_key(&LOCAL_USER) {
         return Err("Register a local user first".into());
     }
@@ -478,7 +485,7 @@ fn open_target(lib: &Library, v: &Value) -> Result<Option<u64>, String> {
         .transpose()?;
     let replace = v
         .get("replace_tab")
-        .map(|_| int(v, "replace_tab"))
+        .map(|_| int(v, "replace_tab").map(TabId))
         .transpose()?;
     if new == Some(true) && replace.is_some() {
         return Err("Cannot both create and replace a tab".into());
@@ -503,11 +510,11 @@ fn tabs(lib: &Library) -> Value {
                 .project
                 .and_then(|p| lib.entry(p))
                 .map_or("New Tab", |e| e.details.name.as_str());
-            json!({"tab":t.id,"project":t.project.map(|p|p.0),"name":name,"active":t.id==active,
+            json!({"tab":t.id.0,"project":t.project.map(|p|p.0),"name":name,"active":t.id==active,
             "hibernated":t.project.is_some_and(|p|!lib.tabs.warm(p))})
         })
         .collect();
-    json!({"active_tab":active,"tabs":tabs})
+    json!({"active_tab":active.0,"tabs":tabs})
 }
 
 pub(super) fn run(
@@ -539,7 +546,7 @@ pub(super) fn run(
         if !lib.users.contains_key(&LOCAL_USER) {
             return Err("Register a local user first".into());
         }
-        let tab = || int(v, "tab");
+        let tab = || int(v, "tab").map(TabId);
         let ids;
         let command = match tool {
             "open_tab" => {
@@ -557,7 +564,7 @@ pub(super) fn run(
                     .as_array()
                     .ok_or("Expected tabs")?
                     .iter()
-                    .map(|i| i.as_u64().ok_or("Expected tab ID"))
+                    .map(|i| i.as_u64().map(TabId).ok_or("Expected tab ID"))
                     .collect::<Result<Vec<_>, _>>()?;
                 TabCommand::Order(&ids)
             }
@@ -571,7 +578,7 @@ pub(super) fn run(
         let target = open_target(lib, v)?;
         let name = lib.entry(p).ok_or("Unknown project")?.details.name.clone();
         let tab = hoop_mcp::tab(lib, TabCommand::open(p, target))?;
-        return Ok(json!({"project":p.0,"name":name,"tab":tab.id,"opened":true}).into());
+        return Ok(json!({"project":p.0,"name":name,"tab":tab.id.0,"opened":true}).into());
     }
     if let Some(result) = super::workspace::command(tool, v, lib, &mut save, now)? {
         return Ok(result);
@@ -626,8 +633,8 @@ pub(super) fn run(
                 Camera::new(point(v)?, zoom).map_err(|_| "Invalid camera")?,
             )
         }
-        "solve_comment" => lib.solve(int(v, "comment")?, flag(v, "solved")?),
-        "delete_comment" => lib.delete_comment(int(v, "comment")?),
+        "solve_comment" => lib.solve(CommentId(int(v, "comment")?), flag(v, "solved")?),
+        "delete_comment" => lib.delete_comment(CommentId(int(v, "comment")?)),
         "move_frame" => lib.move_frame(frame()?, point(v)?),
         "set_favorite" => lib.favorite(frame()?, flag(v, "favorite")?),
         "add_comment" => {
@@ -639,7 +646,9 @@ pub(super) fn run(
             } else {
                 None
             };
-            lib.comment(frame()?, point(v)?, area, string(v, "text")?, now)
+            let frame = frame()?;
+            let (x, y) = coordinates(v)?;
+            lib.comment(frame, FramePoint { x, y }, area, string(v, "text")?, now)
         }
         _ => return query(tool, v, lib, project()?),
     };
@@ -650,12 +659,12 @@ pub(super) fn run(
             let thread = thread_json(d.thread.as_ref());
             if let Some(target) = created_target {
                 let tab = hoop_mcp::tab(lib, TabCommand::open(*id, target))?;
-                json!({"project":id.0,"thread":thread,"opened":true,"tab":tab.id})
+                json!({"project":id.0,"thread":thread,"opened":true,"tab":tab.id.0})
             } else {
                 json!({"project":id.0,"thread":thread})
             }
         }
-        Change::Comment(c) => json!({"comment":c.id}),
+        Change::Comment(c) => json!({"comment":c.id.0}),
         Change::Commit(rows) | Change::Workspace(_, _, rows) => {
             let revisions = rows
                 .iter()

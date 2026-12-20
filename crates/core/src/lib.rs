@@ -5,9 +5,9 @@ pub mod tabs;
 pub mod workspace;
 use alloc::{format, string::String, vec::Vec};
 pub use hoop_canvas::{
-    Bounds, Camera, CanvasPoint, InvalidGeometry, ScreenPoint, ScreenRect, Viewport,
+    Bounds, Camera, CanvasPoint, FramePoint, InvalidGeometry, ScreenPoint, ScreenRect, Viewport,
 };
-pub use hoop_domain::{Frame, FrameId, ProjectId};
+pub use hoop_domain::{CommentId, Frame, FrameId, ProjectId, TabId};
 
 #[derive(Debug, Clone, Copy)]
 pub enum Command<'a> {

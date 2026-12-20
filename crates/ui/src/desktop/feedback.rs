@@ -2,7 +2,7 @@
 use super::{Desktop, Route, gestures::Gestures};
 use alloc::format;
 use hoop_core::{
-    Bounds, Camera, CanvasPoint, FrameId, ScreenPoint, ScreenRect,
+    Bounds, Camera, CommentId, FrameId, FramePoint, ScreenPoint, ScreenRect,
     library::{Entry, LOCAL_USER},
 };
 use hoop_design::{
@@ -15,19 +15,16 @@ use hoop_design::{
 #[derive(Clone, Copy)]
 struct Anchor {
     frame: FrameId,
-    point: CanvasPoint,
+    point: FramePoint,
     area: Option<(f64, f64)>,
 }
 
 impl Anchor {
     fn project(self, entry: &Entry, camera: Camera, gestures: &Gestures) -> Option<ScreenRect> {
-        let (origin, _, _) = gestures.bounds(entry, self.frame)?.geometry();
+        let bounds = gestures.bounds(entry, self.frame)?;
         let (w, h) = self.area.unwrap_or_default();
         Some(ScreenRect {
-            origin: camera.to_screen(CanvasPoint {
-                x: origin.x + self.point.x,
-                y: origin.y + self.point.y,
-            }),
+            origin: camera.to_screen(bounds.to_canvas(self.point)),
             width: w * camera.scale(),
             height: h * camera.scale(),
         })
@@ -41,15 +38,8 @@ fn location(
     camera: Camera,
     start: ScreenPoint,
     end: ScreenPoint,
-) -> (CanvasPoint, Option<(f64, f64)>) {
-    let (origin, w, h) = bounds.geometry();
-    let local = |p| {
-        let c = camera.to_canvas(p);
-        CanvasPoint {
-            x: (c.x - origin.x).clamp(0., w),
-            y: (c.y - origin.y).clamp(0., h),
-        }
-    };
+) -> (FramePoint, Option<(f64, f64)>) {
+    let local = |p| bounds.to_frame_clamped(camera.to_canvas(p));
     let a = local(start);
     let b = local(end);
     let dx = (a.x - b.x).abs();
@@ -58,7 +48,7 @@ fn location(
         return (a, None);
     }
     (
-        CanvasPoint {
+        FramePoint {
             x: a.x.min(b.x),
             y: a.y.min(b.y),
         },
@@ -93,7 +83,7 @@ pub(super) struct Feedback {
     pub(super) hidden: bool,
     draft: Option<Draft>,
     editing: bool,
-    pub(super) hovered: Option<u64>,
+    pub(super) hovered: Option<CommentId>,
     text: TextEdit,
 }
 
@@ -253,7 +243,7 @@ impl Desktop {
 }
 
 impl Compose for Desktop {
-    fn hover_pin(&mut self, id: u64, inside: bool) {
+    fn hover_pin(&mut self, id: CommentId, inside: bool) {
         if inside {
             self.reset_motion();
             self.feedback.hovered = Some(id);
@@ -301,6 +291,8 @@ impl Compose for Desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hoop_core::CanvasPoint;
+
     #[test]
     fn drag_is_frame_local_even_when_zoomed_or_reversed() -> Result<(), hoop_core::InvalidGeometry>
     {
@@ -309,11 +301,11 @@ mod tests {
         let down = ScreenPoint { x: 200., y: 100. };
         assert_eq!(
             location(f, c, down, ScreenPoint { x: 202., y: 99. }),
-            (CanvasPoint { x: 40., y: 20. }, None)
+            (FramePoint { x: 40., y: 20. }, None)
         );
         assert_eq!(
             location(f, c, down, ScreenPoint { x: 0., y: 300. }),
-            (CanvasPoint { x: 0., y: 20. }, Some((40., 40.)))
+            (FramePoint { x: 0., y: 20. }, Some((40., 40.)))
         );
         Ok(())
     }

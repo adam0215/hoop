@@ -1,9 +1,16 @@
-//! Geometry in logical screen points and independent canvas units.
+//! Coordinates in screen points, canvas units and frame-local pixels.
 #![no_std]
 #![forbid(clippy::indexing_slicing)]
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CanvasPoint {
+    pub x: f64,
+    pub y: f64,
+}
+
+/// Pixel coordinates relative to the frame's top-left corner.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FramePoint {
     pub x: f64,
     pub y: f64,
 }
@@ -48,6 +55,23 @@ impl Bounds {
 
     pub fn geometry(self) -> (CanvasPoint, f64, f64) {
         (self.origin, self.width, self.height)
+    }
+
+    #[must_use]
+    pub fn to_canvas(self, point: FramePoint) -> CanvasPoint {
+        CanvasPoint {
+            x: self.origin.x + point.x,
+            y: self.origin.y + point.y,
+        }
+    }
+
+    /// Dragging beyond the frame clips the annotation at the nearest edge.
+    #[must_use]
+    pub fn to_frame_clamped(self, point: CanvasPoint) -> FramePoint {
+        FramePoint {
+            x: (point.x - self.origin.x).clamp(0., self.width),
+            y: (point.y - self.origin.y).clamp(0., self.height),
+        }
     }
 
     pub fn moved(self, origin: CanvasPoint) -> Result<Self, InvalidGeometry> {
@@ -174,6 +198,22 @@ impl Viewport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frame_coordinates_follow_the_frame_and_clip_at_its_edges() -> Result<(), InvalidGeometry> {
+        let bounds = Bounds::new(CanvasPoint { x: -40., y: 120. }, 100., 80.)?;
+        let point = FramePoint { x: 25., y: 10. };
+        assert_eq!(bounds.to_frame_clamped(bounds.to_canvas(point)), point);
+
+        let moved = bounds.moved(CanvasPoint { x: 4., y: -3. })?;
+        assert_eq!(moved.to_canvas(point), CanvasPoint { x: 29., y: 7. });
+        assert_eq!(
+            moved.to_frame_clamped(CanvasPoint { x: -2., y: 99. }),
+            FramePoint { x: 0., y: 80. }
+        );
+        Ok(())
+    }
+
     #[test]
     fn edges_and_clipping() -> Result<(), InvalidGeometry> {
         let zero = CanvasPoint { x: 0., y: 0. };

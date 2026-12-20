@@ -6,6 +6,7 @@ use crate::{
     icons::Symbol,
     typography,
 };
+use hoop_domain::TabId;
 use rune::{Cursor, ScrollSpec, col, el, row};
 
 pub const HEIGHT: f32 = 36.;
@@ -66,18 +67,18 @@ impl Layout {
 pub enum Action {
     Home,
     Add,
-    Select(u64),
-    Close(u64),
-    Hover(u64, bool),
+    Select(TabId),
+    Close(TabId),
+    Hover(TabId, bool),
     Overflow,
-    Move(u64, usize),
+    Move(TabId, usize),
 }
 pub trait Controls: crate::chrome::Controls {
     fn tab_action(&mut self, action: Action);
 }
 
 pub struct Item<'a> {
-    pub id: u64,
+    pub id: TabId,
     pub name: &'a str,
     pub active: bool,
     pub hovered: bool,

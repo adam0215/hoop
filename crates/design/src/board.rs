@@ -7,7 +7,7 @@ use crate::{
     icons::Symbol,
 };
 use hoop_canvas::{Camera, ScreenPoint};
-use hoop_domain::{FrameId, UserId};
+use hoop_domain::{CommentId, FrameId, UserId};
 use rune::{Cursor, Live, ScrollSpec, col, el, row};
 
 pub enum Gesture {
@@ -104,7 +104,7 @@ pub struct ReviewRow<'a> {
 
 pub enum ReviewKind<'a> {
     Comment {
-        id: u64,
+        id: CommentId,
         iteration: u64,
         solved: bool,
         expanded: bool,

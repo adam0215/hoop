@@ -1,5 +1,5 @@
 use hoop_core::{
-    Bounds, CanvasPoint, FrameId, ProjectId,
+    Bounds, CanvasPoint, CommentId, FrameId, FramePoint, ProjectId,
     library::{Change, Details, Edit, Library},
 };
 
@@ -15,10 +15,11 @@ fn invalid_batches_and_out_of_bounds_anchors_leave_no_partial_state() -> Result<
     });
     let project = ProjectId(1);
     let id = FrameId { project, number: 0 };
-    let point = CanvasPoint { x: 2., y: 3. };
+    let base = CanvasPoint { x: 2., y: 3. };
+    let point = FramePoint { x: 2., y: 3. };
     let make = Edit::Create {
         name: "Cover".into(),
-        bounds: Bounds::new(point, 100., 80.).map_err(|_| "bounds")?,
+        bounds: Bounds::new(base, 100., 80.).map_err(|_| "bounds")?,
         content: "a".into(),
     };
     let rename = |id| Edit::Update {
@@ -61,7 +62,7 @@ fn invalid_batches_and_out_of_bounds_anchors_leave_no_partial_state() -> Result<
     );
     assert!(
         library
-            .comment(id, CanvasPoint { x: -1., y: 0. }, None, "negative", 5)
+            .comment(id, FramePoint { x: -1., y: 0. }, None, "negative", 5)
             .is_none()
     );
     assert!(library.comment(id, point, None, "newest", 6).is_some());
@@ -69,7 +70,7 @@ fn invalid_batches_and_out_of_bounds_anchors_leave_no_partial_state() -> Result<
     let comments = &library.entry(project).ok_or("entry")?.comments;
     assert_eq!(comments[0].text, "oldest");
     assert_eq!(comments[1].text, "newest");
-    assert_eq!(library.last_comment, 2);
+    assert_eq!(library.last_comment, CommentId(2));
     Ok(())
 }
 

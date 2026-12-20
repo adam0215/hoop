@@ -1,14 +1,14 @@
 //! Each tab owns a view of a shared project. Projects is outside the tab order.
-use crate::{Camera, ProjectId};
+use crate::{Camera, ProjectId, TabId};
 use alloc::{collections::BTreeMap, vec::Vec};
 use core::cell::Cell;
 
 /// Projects is a permanent destination outside the ordered, closable tabs.
-pub const HOME_ID: u64 = 0;
+pub const HOME_ID: TabId = TabId(0);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tab {
-    pub id: u64,
+    pub id: TabId,
     pub project: Option<ProjectId>,
     pub camera: Camera,
 }
@@ -17,22 +17,26 @@ pub struct Tab {
 #[derive(Debug)]
 pub struct Session {
     pub slots: Vec<Tab>,
-    pub active: u64,
-    pub last: u64,
+    pub active: TabId,
+    pub last: TabId,
 }
 
+/// ```compile_fail
+/// use hoop_core::{ProjectId, tabs::Command};
+/// let _ = Command::Select(ProjectId(1));
+/// ```
 pub enum Command<'a> {
     New(Option<ProjectId>),
-    Replace(u64, Option<ProjectId>),
-    Select(u64),
-    Close(u64),
-    Move(u64, usize),
-    Order(&'a [u64]),
+    Replace(TabId, Option<ProjectId>),
+    Select(TabId),
+    Close(TabId),
+    Move(TabId, usize),
+    Order(&'a [TabId]),
 }
 
 impl Command<'_> {
     /// Opening a project from Projects always creates a tab.
-    pub fn open(project: ProjectId, replace: Option<u64>) -> Self {
+    pub fn open(project: ProjectId, replace: Option<TabId>) -> Self {
         match replace {
             Some(id) => Self::Replace(id, Some(project)),
             None => Self::New(Some(project)),
@@ -53,7 +57,7 @@ enum Pending {
 pub struct Tabs {
     slots: Vec<Tab>,
     active: Option<usize>,
-    last: u64,
+    last: TabId,
     pending: Pending,
     // Layout can change between commands. Project the active slot into view
     // without mutating the order on resize.
@@ -64,12 +68,12 @@ pub struct Tabs {
 
 impl Default for Tabs {
     fn default() -> Self {
-        Self::new(Vec::new(), None, 0)
+        Self::new(Vec::new(), None, HOME_ID)
     }
 }
 
 impl Tabs {
-    fn new(slots: Vec<Tab>, active: Option<usize>, last: u64) -> Self {
+    fn new(slots: Vec<Tab>, active: Option<usize>, last: TabId) -> Self {
         Self {
             slots,
             active,
@@ -108,7 +112,7 @@ impl Tabs {
     }
 
     /// Only actual tabs can be replaced when opening a project.
-    pub fn active_slot(&self) -> Option<u64> {
+    pub fn active_slot(&self) -> Option<TabId> {
         self.active.map(|i| self.slots[i].id)
     }
 
@@ -169,14 +173,14 @@ impl Tabs {
         }
     }
 
-    fn index(&self, id: u64) -> Result<usize, &'static str> {
+    fn index(&self, id: TabId) -> Result<usize, &'static str> {
         self.slots
             .iter()
             .position(|t| t.id == id)
             .ok_or("Unknown tab")
     }
 
-    pub fn check_open(&self, replace: Option<u64>) -> Result<(), &'static str> {
+    pub fn check_open(&self, replace: Option<TabId>) -> Result<(), &'static str> {
         if let Some(id) = replace {
             self.index(id)?;
         }
@@ -236,7 +240,7 @@ impl Tabs {
             }
             Command::New(project) => {
                 self.check_open(None)?;
-                self.last += 1;
+                self.last = TabId(self.last.0.checked_add(1).ok_or("Tab ID exhausted")?);
                 self.active = Some(self.slots.len());
                 self.slots.push(Tab {
                     id: self.last,
@@ -295,16 +299,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn exhausted_tab_ids_never_wrap_to_home() {
+        let mut tabs = Tabs::restore(Session {
+            slots: Vec::new(),
+            active: HOME_ID,
+            last: TabId(u64::MAX),
+        });
+        assert!(tabs.apply(Command::New(None), Camera::default()).is_err());
+        assert_eq!(tabs.active().id, HOME_ID);
+        assert!(tabs.slots().is_empty());
+        assert!(tabs.take_update().is_none());
+    }
+
+    #[test]
     fn closing_last_tab_returns_home_and_rejects_stale_calls() -> Result<(), &'static str> {
         let mut tabs = Tabs::default();
         tabs.apply(Command::New(Some(ProjectId(7))), Camera::default())?;
         tabs.draft = true;
-        assert!(tabs.apply(Command::Close(1), Camera::default()).is_err());
+        assert!(
+            tabs.apply(Command::Close(TabId(1)), Camera::default())
+                .is_err()
+        );
         tabs.draft = false;
-        let home = tabs.apply(Command::Close(1), Camera::default())?;
+        let home = tabs.apply(Command::Close(TabId(1)), Camera::default())?;
         assert_eq!(home.project, None);
-        assert_ne!(home.id, 1);
-        assert!(tabs.apply(Command::Select(1), Camera::default()).is_err());
+        assert_ne!(home.id, TabId(1));
+        assert!(
+            tabs.apply(Command::Select(TabId(1)), Camera::default())
+                .is_err()
+        );
         assert!(!tabs.warm(ProjectId(7)));
         Ok(())
     }
@@ -316,12 +339,12 @@ mod tests {
             tabs.apply(Command::New(None), Camera::default())?;
         }
         tabs.capacity(3);
-        assert_eq!(tabs.displayed(2).id, 5);
-        assert_eq!(tabs.displayed(4).id, 3);
-        assert_eq!(tabs.slots()[2].id, 3);
-        tabs.apply(Command::Select(4), Camera::default())?;
-        assert_eq!(tabs.slots()[2].id, 4);
-        assert_eq!(tabs.displayed(3).id, 5);
+        assert_eq!(tabs.displayed(2).id, TabId(5));
+        assert_eq!(tabs.displayed(4).id, TabId(3));
+        assert_eq!(tabs.slots()[2].id, TabId(3));
+        tabs.apply(Command::Select(TabId(4)), Camera::default())?;
+        assert_eq!(tabs.slots()[2].id, TabId(4));
+        assert_eq!(tabs.displayed(3).id, TabId(5));
         Ok(())
     }
 }

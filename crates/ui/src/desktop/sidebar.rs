@@ -1,7 +1,7 @@
 use super::{Desktop, Route, previews::History};
 use alloc::collections::{BTreeMap, BTreeSet};
 use hoop_core::{
-    Command, FrameId, ProjectId,
+    Command, CommentId, FrameId, ProjectId,
     library::{Change, Entry},
 };
 use hoop_design::board::{Panel, ReviewKind, ReviewRow, Reviews, SidebarControls};
@@ -9,7 +9,7 @@ use hoop_design::board::{Panel, ReviewKind, ReviewRow, Reviews, SidebarControls}
 #[derive(Default)]
 pub(super) struct Sidebar {
     panels: BTreeMap<ProjectId, Panel>,
-    expanded: BTreeSet<u64>,
+    expanded: BTreeSet<CommentId>,
     pub(super) history: History,
 }
 
@@ -156,19 +156,19 @@ impl SidebarControls for Desktop {
         self.focus_frame(frame, self.available(size));
     }
 
-    fn expand_comment(&mut self, id: u64) {
+    fn expand_comment(&mut self, id: CommentId) {
         if !self.sidebar.expanded.remove(&id) {
             self.sidebar.expanded.insert(id);
         }
     }
 
-    fn solve_comment(&mut self, id: u64, solved: bool) {
+    fn solve_comment(&mut self, id: CommentId, solved: bool) {
         if let Some(change) = self.library.solve(id, solved) {
             self.host.save(change);
         }
     }
 
-    fn remove_comment(&mut self, id: u64) {
+    fn remove_comment(&mut self, id: CommentId) {
         if let Some(change) = self.library.delete_comment(id) {
             self.sidebar.expanded.remove(&id);
             self.host.save(change);

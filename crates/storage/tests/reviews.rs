@@ -1,5 +1,5 @@
 use hoop_core::{
-    Bounds, CanvasPoint, FrameId, ProjectId,
+    Bounds, CanvasPoint, CommentId, FrameId, FramePoint, ProjectId,
     library::{Change, Edit, LOCAL_USER},
     workspace::Files,
 };
@@ -39,8 +39,9 @@ fn reopening_restores_feedback_and_per_commit_history() -> Result<(), Box<dyn st
     db.save(library.add(local_project("Design".into())))?;
     let project = ProjectId(1);
     let id = FrameId { project, number: 0 };
-    let point = CanvasPoint { x: 2., y: 3. };
-    let bounds = Bounds::new(point, 100., 80.).map_err(|_| "bounds")?;
+    let base = CanvasPoint { x: 2., y: 3. };
+    let point = FramePoint { x: 2., y: 3. };
+    let bounds = Bounds::new(base, 100., 80.).map_err(|_| "bounds")?;
     let make = Edit::Create {
         name: "First".into(),
         bounds,
@@ -61,7 +62,7 @@ fn reopening_restores_feedback_and_per_commit_history() -> Result<(), Box<dyn st
             .comment(id, point, None, "Title", 3)
             .ok_or("point")?,
     )?;
-    db.save(library.solve(1, true).ok_or("solve")?)?;
+    db.save(library.solve(CommentId(1), true).ok_or("solve")?)?;
     db.save(library.favorite(id, true).ok_or("favorite")?)?;
     let change = Edit::Update {
         id,
@@ -72,7 +73,7 @@ fn reopening_restores_feedback_and_per_commit_history() -> Result<(), Box<dyn st
     let resize = Edit::Update {
         id,
         name: None,
-        bounds: Some(Bounds::new(point, 200., 40.).map_err(|_| "bounds")?),
+        bounds: Some(Bounds::new(base, 200., 40.).map_err(|_| "bounds")?),
         content: None,
     };
     db.save(
@@ -106,17 +107,17 @@ fn reopening_restores_feedback_and_per_commit_history() -> Result<(), Box<dyn st
     let area = &entry.comments[0];
     assert_eq!(area.author, Some(LOCAL_USER));
     assert!(area.solved);
-    assert_eq!(area.point, CanvasPoint { x: 4., y: 1.5 });
+    assert_eq!(area.point, FramePoint { x: 4., y: 1.5 });
     assert_eq!(area.area, Some((10., 5.)));
     assert_eq!(entry.comments[1].area, None);
-    db.save(saved.solve(1, false).ok_or("reopen")?)?;
-    db.save(saved.delete_comment(2).ok_or("delete")?)?;
+    db.save(saved.solve(CommentId(1), false).ok_or("reopen")?)?;
+    db.save(saved.delete_comment(CommentId(2)).ok_or("delete")?)?;
     let mut saved = db.load()?;
     let entry = saved.entry(project).ok_or("entry")?;
     assert!(!entry.comments[0].solved);
     assert_eq!(entry.comments.len(), 1);
     assert!(
-        matches!(saved.comment(id,point,None,"New note",5),Some(Change::Comment(c)) if c.id == 3)
+        matches!(saved.comment(id,point,None,"New note",5),Some(Change::Comment(c)) if c.id == CommentId(3))
     );
     drop(db);
     assert_eq!(saved.projects[0].log, library.projects[0].log);
@@ -195,7 +196,7 @@ fn blob_snapshots_layout_and_sparse_ids_survive_restart() -> Result<(), Box<dyn 
             .ok_or("publish")?,
     )?;
     db.save(
-        lib.comment(id, CanvasPoint { x: 10., y: 18. }, None, "Check radius", 1)
+        lib.comment(id, FramePoint { x: 10., y: 18. }, None, "Check radius", 1)
             .ok_or("comment")?,
     )?;
     db.save(
