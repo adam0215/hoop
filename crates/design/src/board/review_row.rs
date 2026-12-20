@@ -2,6 +2,7 @@ use super::{
     AVATAR_OVERLAP, BUBBLE_X, ReviewKind, ReviewRow, SidebarControls, notch, review,
     single_line_width,
 };
+use crate::controls::NamedButton;
 use crate::{
     chrome::{Chrome, label},
     corners,
@@ -75,27 +76,27 @@ impl Chrome {
                 }
                 let mut card = col()
                     .key(format!("revision-{key}"))
-                    .label(format!("Go to {}, iteration {iteration}", item.frame_name))
-                    .role("button")
-                    .focusable(true)
+                    .button(
+                        format!("Go to {}, iteration {iteration}", item.frame_name),
+                        focus,
+                    )
                     .cursor(Cursor::Pointer)
                     .w_full()
-                    .pl(12.)
+                    .pl(spacing::ROW_INSET)
                     .pr(corners::CONTROL_INSET)
                     .pt(corners::CONTROL_INSET)
-                    .pb(10.)
+                    .pb(spacing::ROOMY)
                     .gap(spacing::TIGHT)
                     .fill(self.bg)
                     .radius(corners::FLOATING)
                     .hover_fill(self.hover)
-                    .on_press(focus)
                     .child(header.h(28.));
                 if !item.body.is_empty() {
                     card = card.child(
                         rune::text(item.body.to_owned())
                             .font(typeface::MENU)
                             .color(self.fg)
-                            .pr(8.)
+                            .pr(spacing::STANDARD)
                             .w_full()
                             .wrap()
                             .max_lines(2),
@@ -136,12 +137,9 @@ impl Chrome {
                     .key(format!("comment-frame-{id}"))
                     .min_w(0.)
                     .grow(1.)
-                    .role("button")
-                    .label(format!("Go to {}", item.frame_name))
-                    .focusable(true)
+                    .button(format!("Go to {}", item.frame_name), focus)
                     .cursor(Cursor::Pointer)
-                    .tip_if_cut::<S>(item.frame_name, typeface::CAPTION)
-                    .on_press(focus),
+                    .tip_if_cut::<S>(item.frame_name, typeface::CAPTION),
             )
             .child(
                 label(&format!("v{iteration}"), typeface::METADATA, self.muted)
@@ -192,15 +190,15 @@ impl Chrome {
             );
         if long {
             bubble = bubble
-                .role("button")
-                .label(if expanded {
-                    "Collapse comment"
-                } else {
-                    "Expand comment"
-                })
-                .focusable(true)
-                .cursor(review::expand_cursor(expanded))
-                .on_press(move |s: &mut S| s.expand_comment(id));
+                .button(
+                    if expanded {
+                        "Collapse comment"
+                    } else {
+                        "Expand comment"
+                    },
+                    move |s: &mut S| s.expand_comment(id),
+                )
+                .cursor(review::expand_cursor(expanded));
         }
         let mut card = col()
             .key(format!("review-{id}"))
@@ -217,7 +215,7 @@ impl Chrome {
             card = card.child(
                 row()
                     .pl(BUBBLE_X)
-                    .mt(5.)
+                    .mt(spacing::COMMENT_STATUS)
                     .center_y()
                     .gap(spacing::TIGHT)
                     .child(Symbol::Selected.draw(14., self.muted))

@@ -1,6 +1,7 @@
 //! Hoop's semantic tokens. Construct once per appearance change.
+use crate::controls::NamedButton;
 use rune::{Color, El, IntoPressHandler};
-use rune_kit::{Button, ButtonVariant, Kit};
+use rune_kit::Kit;
 
 pub struct Theme {
     kit: Kit,
@@ -25,14 +26,6 @@ impl Theme {
             tokens: Tokens::new(&kit, dark),
             kit,
         }
-    }
-
-    /// Build when the toolbar changes, outside the live canvas transform.
-    pub fn toolbar_button<M>(&self, label: &str, action: impl IntoPressHandler<M>) -> El {
-        Button::new(label)
-            .variant(ButtonVariant::Ghost)
-            .on_press(action)
-            .build(&self.kit)
     }
 
     #[must_use]
@@ -153,7 +146,7 @@ impl Theme {
                 .w_full()
                 .h_full()
                 .fill(self.tokens.canvas)
-                .clip_soft(0.),
+                .clip_soft(corners::SQUARE),
             tokens: &self.tokens,
             menu: None,
         }
@@ -199,10 +192,7 @@ impl Surface<'_> {
             .absolute(x, y)
             .size(w, h)
             .key(tile.key)
-            .role("button")
-            .label(tile.label.clone())
-            .focusable(true)
-            .on_press(action)
+            .button(tile.label.clone(), action)
             .radius(tokens.frame_radius)
             .clip_soft(tokens.frame_radius)
             .fill(tokens.frame)
@@ -234,6 +224,7 @@ impl From<Surface<'_>> for El {
 }
 
 mod accents;
+mod controls;
 mod corners;
 mod icons;
 mod spacing;

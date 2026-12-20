@@ -1,5 +1,6 @@
 //! Chrome and input capture for a live browser surface. Pointer coordinates
 //! are in CSS pixels, independent of the canvas transform and preview scale.
+use crate::controls::NamedButton;
 use crate::spacing;
 use crate::{
     Surface, accents,
@@ -78,10 +79,9 @@ impl Chrome {
         let accent = accents::linked(self.dark);
         let button = el()
             .key("follow-agent")
-            .label("Follow agent")
+            .button("Follow agent", |s: &mut S| s.follow())
             .role("switch")
             .checked(following)
-            .focusable(true)
             .cursor(Cursor::Pointer)
             .size(BUTTON_SIZE, BUTTON_SIZE)
             .radius(corners::CONTROL)
@@ -94,7 +94,6 @@ impl Chrome {
                 },
                 Side::Bottom,
             )
-            .on_press(|s: &mut S| s.follow())
             .child(Symbol::FollowAgent.draw(18., if following { accent } else { self.muted }));
         if following {
             button
@@ -124,13 +123,10 @@ impl Chrome {
         };
         let button = row()
             .key(key)
-            .label(title)
             .size(w - 2. * corners::CONTROL_INSET, BUTTON_SIZE)
             .center()
             .gap(spacing::ICON_LABEL)
-            .role("button")
             .cursor(Cursor::Pointer)
-            .focusable(true)
             .hover_fill(self.hover)
             .radius(corners::CONTROL)
             .tip::<S>(title, Side::Top);
@@ -138,11 +134,11 @@ impl Chrome {
             button
                 .child(Symbol::Close.draw(16., self.fg))
                 .child(label("Stop preview", typography::TOOLBAR, self.fg))
-                .on_press(|s: &mut S| s.stop())
+                .button(title, |s: &mut S| s.stop())
         } else {
             button
                 .child(Symbol::Locate.draw(17., self.fg))
-                .on_press(|s: &mut S| s.jump())
+                .button(title, |s: &mut S| s.jump())
         };
         let bar = el()
             .key("activity")

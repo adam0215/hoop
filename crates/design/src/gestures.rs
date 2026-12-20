@@ -163,9 +163,9 @@ impl Surface<'_> {
         let title_color = if tile.selected { c.fg } else { c.muted };
         let mut name = row()
             .key(format!("{key}-title"))
-            .absolute(x - 8., y - 48.)
-            .size(layout.title + 8., 48.)
-            .pl(8.)
+            .absolute(x - spacing::STANDARD, y - 48.)
+            .size(layout.title + spacing::STANDARD, 48.)
+            .pl(spacing::STANDARD)
             .center_y()
             .label(format!("Move {}", tile.label))
             .cursor(Cursor::Grab)

@@ -56,14 +56,40 @@ for path in Path("crates").glob("*/src/**/*.rs"):
     if path != catalog and any(token in path.read_text() for token in (".svg\"", "Icon::svg(", "rune::icon(")):
         sys.exit(f"{path}: use a semantic Symbol from {catalog}")
 
-# Keep one-off typography and corner literals out of product views.
-for path in Path("crates/design/src").rglob("*.rs"):
+# Check direct Rune builder calls, including directional padding and margins.
+# The shared button builder requires an accessible name alongside the action.
+design = Path("crates/design/src")
+
+
+def check_design(path):
     source = path.read_text()
-    if path.name != "typography.rs" and re.search(
-        r"\bTextStyle\s*(?:::new\b|\{\s*\w+\s*:)|\.(?:tracking|lh)\s*\(", source
-    ):
-        sys.exit(f"{path}: choose a complete text style from typography.rs")
-    if re.search(r"\.radius\s*\(\s*\d", source):
-        sys.exit(f"{path}: choose a radius from corners.rs")
-    if re.search(r"\.(?:gap|padding|px|py)\s*\(\s*\d", source):
-        sys.exit(f"{path}: choose spacing from spacing.rs or a layout inset from corners.rs")
+
+    def reject(pattern, suggestion):
+        if match := re.search(pattern, source):
+            line = source.count("\n", 0, match.start()) + 1
+            sys.exit(f"{path}:{line}: {suggestion}")
+
+    if path != design / "typography.rs":
+        reject(
+            r"\bTextStyle\s*(?:::|\{)|\.(?:tracking|lh)\s*\(|"
+            r"\.(?:size|weight|line_height|tracking)\s*[-+*/]?=(?!=)",
+            "choose a complete text style from typography.rs",
+        )
+    if path != design / "controls.rs":
+        reject(
+            r"\b(?:set_|chain_)?on_press(?:_with)?\s*\(",
+            "use NamedButton::button(label, action) from controls.rs",
+        )
+    reject(r'\.button\s*\(\s*"\s*"', "give the button a meaningful accessible name")
+    reject(
+        r"\.(?:radius|clip_rounded|clip_soft)\s*\(\s*-?\s*\d",
+        "choose a radius from corners.rs",
+    )
+    reject(
+        r"\.(?:gap|padding|margin|anchored_margin|[pm][xytblr])\s*\(\s*-?\s*\d",
+        "choose spacing from spacing.rs or a layout inset from corners.rs",
+    )
+
+
+for path in design.rglob("*.rs"):
+    check_design(path)

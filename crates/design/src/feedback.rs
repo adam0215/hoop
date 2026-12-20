@@ -64,8 +64,8 @@ pub trait Compose: 'static {
 }
 
 const HEADER: f32 = crate::tabs::HEIGHT + 74.;
-const EDGE: f32 = 10.;
-const INSET: f32 = 12.;
+const EDGE: f32 = spacing::ROOMY;
+const INSET: f32 = spacing::ROW_INSET;
 
 fn place(r: ScreenRect, (w, h): (f32, f32), (pw, ph): (f32, f32), gap: f32) -> (f32, f32) {
     let (x, y) = (r.origin.x as f32, r.origin.y as f32);
@@ -128,7 +128,7 @@ impl Chrome {
             .max(ty::BODY.line_height * 2.)
             .min((size.1 - crate::tabs::HEIGHT - 2. * (EDGE + INSET)).max(1.));
         let h = height + 2. * INSET;
-        let (x, y) = place(rect, size, (width, h), 10.);
+        let (x, y) = place(rect, size, (width, h), spacing::ROOMY);
         let input = text_input(edit, ty::BODY)
             .key("comment-input")
             .label("Add comment")
@@ -232,7 +232,7 @@ impl Chrome {
             let inner = width - 2. * INSET;
             let (_, body) = rune::text::measure(pin.text, &[], ty::BODY, Some(inner));
             const ACTION_HEIGHT: f32 = 26.;
-            const BODY_GAP: f32 = 6.;
+            const BODY_GAP: f32 = spacing::COMPACT;
             let header = 2. * INSET + ACTION_HEIGHT + BODY_GAP;
             let below = (open.size.1 - y - EDGE) / scale;
             let top = (y - HEADER) / scale;
@@ -267,8 +267,16 @@ impl Chrome {
                         .w_full()
                         .gap(spacing::COMPACT)
                         .h(ACTION_HEIGHT)
-                        .pl(if !left && !above { 9. } else { 0. })
-                        .pr(if left && !above { 9. } else { 0. })
+                        .pl(if !left && !above {
+                            spacing::PIN_CLEARANCE
+                        } else {
+                            0.
+                        })
+                        .pr(if left && !above {
+                            spacing::PIN_CLEARANCE
+                        } else {
+                            0.
+                        })
                         .child(author)
                         .child(timestamp)
                         .child(self.review_actions::<S>(id, false, true)),
