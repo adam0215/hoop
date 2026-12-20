@@ -167,3 +167,32 @@ pub enum Sort {
     Oldest,
     Name,
 }
+
+impl Sort {
+    pub const ALL: [Self; 3] = [Self::Newest, Self::Oldest, Self::Name];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Newest => "newest",
+            Self::Oldest => "oldest",
+            Self::Name => "name",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReviewPanel {
+    Comments,
+    History,
+}
+
+impl ReviewPanel {
+    pub const ALL: [Self; 2] = [Self::Comments, Self::History];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Comments => "comments",
+            Self::History => "history",
+        }
+    }
+}

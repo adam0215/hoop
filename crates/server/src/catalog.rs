@@ -6,7 +6,7 @@ use crate::{
     workspace::{Discovery, Preparation},
 };
 use Route::{Direct, Prepare};
-use hoop_core::library::{Appearance, Provider, ThreadRef};
+use hoop_core::library::{Appearance, Provider, ReviewPanel, Sort, ThreadRef};
 use serde_json::{Value, json};
 use std::sync::LazyLock;
 
@@ -67,8 +67,8 @@ fn build() -> Vec<(Route, Value)> {
     add(
         "list_projects",
         Direct(Action::Query(Query::ListProjects)),
-        "List projects, external thread links, registered user and appearance. All timestamps are Unix seconds.",
-        json!({}),
+        "List projects, thread links, registered user and appearance. Search names or thread IDs with query. Optional sort uses the desktop ordering. Timestamps are Unix seconds.",
+        json!({"query":text,"sort":{"type":"string","enum":Sort::ALL.map(Sort::key)}}),
         &[],
     );
     add(
@@ -158,7 +158,7 @@ fn build() -> Vec<(Route, Value)> {
     add(
         "list_frames",
         Direct(Action::Query(Query::ListFrames)),
-        "Get frame positions, sizes and metadata. The camera belongs to the active tab if it shows this project, otherwise it is the project's last saved view.",
+        "Get frame positions, sizes, metadata and selected_frame. The camera belongs to the active tab if it shows this project, otherwise it is the project's last saved view.",
         project.clone(),
         &["project"],
     );
@@ -175,6 +175,20 @@ fn build() -> Vec<(Route, Value)> {
         "Open and center a frame on the desktop.",
         frame.clone(),
         pair,
+    );
+    add(
+        "select_frame",
+        Direct(Action::SelectFrame),
+        "Select a frame without moving the camera or switching tabs.",
+        frame.clone(),
+        pair,
+    );
+    add(
+        "set_review_panel",
+        Direct(Action::SetReviewPanel),
+        "Show comments or history in the project window, or pass null to close the panel. History follows the selected frame.",
+        json!({"project":id,"panel":{"enum":[ReviewPanel::Comments.key(),ReviewPanel::History.key(),null]}}),
+        &["project", "panel"],
     );
     add(
         "clear_selection",
@@ -200,8 +214,8 @@ fn build() -> Vec<(Route, Value)> {
     add(
         "add_comment",
         Direct(Action::AddComment),
-        "Add a comment as the local user at a frame-local point. Pass both width and height for an area with top-left at x,y.",
-        json!({"project":id,"frame":id,"x":num,"y":num,"width":num,"height":num,"text":text}),
+        "Add a comment as the local user at a frame-local point. Pass both width and height for an area with top-left at x,y. Supply iteration to anchor feedback to a reviewed version.",
+        json!({"project":id,"frame":id,"iteration":id,"x":num,"y":num,"width":num,"height":num,"text":text}),
         &["project", "frame", "x", "y", "text"],
     );
     add(

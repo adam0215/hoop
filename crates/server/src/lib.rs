@@ -143,7 +143,9 @@ fn error(id: Value, code: i32, message: &str) -> Value {
     json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
 }
 
-fn rpc(mut value: Value, send: &impl Fn(Request), renderer: &Renderer) -> Option<Value> {
+/// Handle one JSON-RPC message on a transport worker. The caller must pass
+/// requests to the desktop and finish them before the worker deadline.
+pub fn rpc(mut value: Value, send: &impl Fn(Request), renderer: &Renderer) -> Option<Value> {
     if value["jsonrpc"] != "2.0" || !value["method"].is_string() {
         return Some(error(Value::Null, -32600, "Invalid request"));
     }

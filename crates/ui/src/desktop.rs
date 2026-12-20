@@ -237,10 +237,18 @@ impl Desktop {
 
     pub fn show_destination(&mut self, destination: Destination) -> Result<(), &'static str> {
         let project = match destination {
-            Destination::Project(id) => id,
+            Destination::Project(id) | Destination::Review(id, _) => id,
             Destination::Frame(frame) => frame.project,
         };
         let entry = self.library.entry(project).ok_or("Unknown project")?;
+        if let Destination::Review(_, panel) = destination {
+            if self.has_draft() {
+                return Err("Finish the draft before changing panels");
+            }
+            if panel.is_some() && !entry.canvas_ui() {
+                return Err("Show the canvas UI before opening a panel");
+            }
+        }
         if let Destination::Frame(frame) = destination
             && entry.project.frame(frame).is_none()
         {
@@ -261,8 +269,10 @@ impl Desktop {
                 return Err("Hoop could not open this project");
             }
         }
-        if let Destination::Frame(frame) = destination {
-            self.focus_frame(frame, self.available(self.size.get()));
+        match destination {
+            Destination::Project(_) => {}
+            Destination::Frame(frame) => self.focus_frame(frame, self.available(self.size.get())),
+            Destination::Review(_, panel) => self.set_panel(panel),
         }
         Ok(())
     }

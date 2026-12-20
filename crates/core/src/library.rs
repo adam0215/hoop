@@ -6,7 +6,7 @@ use crate::{
 };
 use alloc::{collections::BTreeMap, string::String, sync::Arc, vec::Vec};
 
-pub use hoop_domain::{Appearance, Provider, Sort, UserId};
+pub use hoop_domain::{Appearance, Provider, ReviewPanel, Sort, UserId};
 
 /// The harness owns the identifier. A project without a link has no provider either.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -199,6 +199,7 @@ pub struct Library {
 pub enum Destination {
     Project(ProjectId),
     Frame(FrameId),
+    Review(ProjectId, Option<ReviewPanel>),
 }
 
 #[derive(Debug)]

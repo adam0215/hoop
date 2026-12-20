@@ -22,14 +22,26 @@ impl Desktop {
     }
 
     pub(super) fn toggle_panel(&mut self, panel: Panel) {
+        self.set_panel((self.panel() != Some(panel)).then_some(panel));
+    }
+
+    pub(super) fn set_panel(&mut self, panel: Option<Panel>) {
         let Route::Canvas(id) = self.route else {
             return;
         };
         self.clear_history_hover();
-        if self.panel() == Some(panel) {
-            self.sidebar.panels.remove(&id);
-        } else {
+        if let Some(panel) = panel {
+            if panel == Panel::History
+                && self
+                    .library
+                    .entry(id)
+                    .is_some_and(|e| e.project.selected().is_some())
+            {
+                self.stop_playback();
+            }
             self.sidebar.panels.insert(id, panel);
+        } else {
+            self.sidebar.panels.remove(&id);
         }
     }
 
@@ -38,9 +50,7 @@ impl Desktop {
             && let Some(entry) = self.library.entry_mut(id.project)
             && entry.project.execute(Command::Select(id)).is_ok()
         {
-            self.stop_playback();
-            self.clear_history_hover();
-            self.sidebar.panels.insert(id.project, Panel::History);
+            self.set_panel(Some(Panel::History));
         }
     }
 
@@ -107,17 +117,7 @@ impl Desktop {
 
 impl SidebarControls for Desktop {
     fn toggle_history(&mut self) {
-        if self.panel() != Some(Panel::History)
-            && let Route::Canvas(project) = self.route
-            && let Some(id) = self
-                .library
-                .entry(project)
-                .and_then(|e| e.project.selected())
-        {
-            self.frame_history(id);
-        } else {
-            self.toggle_panel(Panel::History);
-        }
+        self.toggle_panel(Panel::History);
     }
 
     fn hover_version(&mut self, frame: FrameId, iteration: Iteration, inside: bool) {

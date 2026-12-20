@@ -57,27 +57,34 @@ impl Bridge {
         }
         let request = self.requests.try_recv().ok()?;
         Some(Box::new(move |s| {
-            let mut relinked = None;
-            let reply = s.agent_update(|library, host| {
-                if host.save_failed() {
-                    return request.recover(library);
-                }
-                request.apply(
-                    library,
-                    |change| {
-                        if let hoop_core::library::Change::Link(id, _) = &change {
-                            relinked = Some(*id);
-                        }
-                        host.save(change);
-                    },
-                    hoop_storage::local_project,
-                )
-            });
-            if let Some(id) = relinked {
-                s.thread_changed(id);
-            }
-            reply.finish(|destination| s.show_destination(destination));
+            apply(request, s);
             true
         }))
     }
 }
+
+fn apply(request: hoop_server::Request, s: &mut hoop_ui::desktop::Desktop) {
+    let mut relinked = None;
+    let reply = s.agent_update(|library, host| {
+        if host.save_failed() {
+            return request.recover(library);
+        }
+        request.apply(
+            library,
+            |change| {
+                if let hoop_core::library::Change::Link(id, _) = &change {
+                    relinked = Some(*id);
+                }
+                host.save(change);
+            },
+            hoop_storage::local_project,
+        )
+    });
+    if let Some(id) = relinked {
+        s.thread_changed(id);
+    }
+    reply.finish(|destination| s.show_destination(destination));
+}
+
+#[cfg(test)]
+mod tests;

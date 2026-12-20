@@ -1,11 +1,11 @@
 use crate::{
     Output,
     annotate::FrameImage,
-    arguments::{flag, frame, int},
+    arguments::{flag, frame, int, string},
 };
 use hoop_core::{
     Frame, ProjectId,
-    library::{Entry, LOCAL_USER, Library, ThreadRef},
+    library::{Entry, LOCAL_USER, Library, Sort, ThreadRef},
 };
 use serde_json::{Value, json};
 
@@ -55,22 +55,38 @@ pub(super) fn thread_json(thread: Option<&ThreadRef>) -> Value {
     }
 }
 
-fn projects(lib: &Library) -> Value {
-    let rows = lib
-        .projects
-        .iter()
-        .map(|e| {
-            json!({
-                "project": e.project.id().0, "thread": thread_json(e.details.thread.as_ref()),
-                "name": e.details.name, "created": e.details.created
-            })
+fn projects(lib: &Library, args: &Value) -> Result<Value, String> {
+    let describe = |e: &Entry| {
+        json!({
+            "project": e.project.id().0, "thread": thread_json(e.details.thread.as_ref()),
+            "name": e.details.name, "created": e.details.created
         })
-        .collect::<Vec<_>>();
-    json!({
+    };
+    let rows: Vec<_> = if args.get("query").is_none() && args.get("sort").is_none() {
+        // Preserve the original order for clients that did not ask for a view.
+        lib.projects.iter().map(describe).collect()
+    } else {
+        let query = args
+            .get("query")
+            .map(|_| string(args, "query"))
+            .transpose()?
+            .unwrap_or_default();
+        let sort = if args.get("sort").is_some() {
+            let key = string(args, "sort")?;
+            Sort::ALL
+                .into_iter()
+                .find(|sort| sort.key() == key)
+                .ok_or("Unknown sort order")?
+        } else {
+            Sort::default()
+        };
+        lib.search(query, sort).into_iter().map(describe).collect()
+    };
+    Ok(json!({
         "appearance": lib.appearance().key(),
         "user": lib.users.get(&LOCAL_USER).map(|u| &u.name),
         "projects": rows
-    })
+    }))
 }
 
 pub(super) fn run(tool: Query, v: &Value, lib: &Library) -> Result<Output, String> {
@@ -79,7 +95,7 @@ pub(super) fn run(tool: Query, v: &Value, lib: &Library) -> Result<Output, Strin
         lib.entry(p).ok_or_else(|| String::from("Unknown project"))
     };
     match tool {
-        Query::ListProjects => Ok(projects(lib).into()),
+        Query::ListProjects => Ok(projects(lib, v)?.into()),
         Query::ListTabs => Ok(super::tabs::tabs(lib).into()),
         Query::ListFrames => {
             let e = project()?;
@@ -93,6 +109,7 @@ pub(super) fn run(tool: Query, v: &Value, lib: &Library) -> Result<Output, Strin
                 .collect::<Vec<_>>();
             Ok(json!({
                 "camera": {"x":camera.origin().x, "y":camera.origin().y, "zoom":camera.scale()},
+                "selected_frame": e.project.selected().map(|id| id.number),
                 "frames": frames
             })
             .into())
