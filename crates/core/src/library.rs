@@ -138,6 +138,8 @@ pub struct Entry {
     pub generation: u64,
     pub activity: Activity,
     pub metadata: BTreeMap<FrameId, Metadata>,
+    /// Highest published batch in this project, including deleted frames.
+    pub last_commit: u64,
     pub log: Vec<Log>,
     pub project: Project,
     pub details: Details,
@@ -256,6 +258,7 @@ impl Library {
             generation: 0,
             activity: Activity::default(),
             metadata: BTreeMap::new(),
+            last_commit: 0,
             log: Vec::new(),
             project: Project::new(id),
             details: details.clone(),
@@ -410,11 +413,7 @@ impl Library {
             return None;
         }
         let entry = self.entry(project)?;
-        let commit = entry
-            .log
-            .last()
-            .map_or(0, |row| row.commit)
-            .checked_add(1)?;
+        let commit = entry.last_commit.checked_add(1)?;
         let mut next = entry.project.next_number();
         let mut staged = BTreeMap::new();
         let log = |frame, iteration| Log {
@@ -531,8 +530,9 @@ impl Library {
     ) -> Option<Change> {
         let entry = self.entry_mut(project)?;
         let mut next = entry.project.next_number();
+        let next_commit = entry.last_commit.checked_add(1);
         for rev in &revisions {
-            if rev.frame.id.project != project {
+            if rev.frame.id.project != project || Some(rev.log.commit) != next_commit {
                 return None;
             }
             if entry.project.frame(rev.frame.id).is_none() {
@@ -541,6 +541,10 @@ impl Library {
                 }
                 next = next.checked_add(1)?;
             }
+        }
+        // Previewing, rejecting a staged batch, or saving only files consumes no ID.
+        if let Some(first) = revisions.first() {
+            entry.last_commit = first.log.commit;
         }
         entry.project.reserve_numbers(next);
         entry.generation += 1;

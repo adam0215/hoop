@@ -72,3 +72,59 @@ fn invalid_batches_and_out_of_bounds_anchors_leave_no_partial_state() -> Result<
     assert_eq!(library.last_comment, 2);
     Ok(())
 }
+
+#[test]
+fn commit_numbers_survive_deletion_and_ignore_unpublished_batches() -> Result<(), &'static str> {
+    let mut library = Library::default();
+    library.add(Details {
+        name: "Review".into(),
+        thread: None,
+        created: 1,
+        date: String::new(),
+    });
+    let project = ProjectId(1);
+    let make = Edit::Create {
+        name: "Cover".into(),
+        bounds: Bounds::new(CanvasPoint { x: 0., y: 0. }, 100., 80.).map_err(|_| "bounds")?,
+        content: "a".into(),
+    };
+    let rows = library
+        .stage(project, vec![make.clone(), make.clone()], "both", 1)
+        .ok_or("stage")?;
+    let first = rows[0].frame.id;
+    let second = rows[1].frame.id;
+    assert!(rows.iter().all(|rev| rev.log.commit == 1));
+    assert_eq!(library.projects[0].last_commit, 0);
+    library
+        .publish(project, rows, Some(Default::default()))
+        .ok_or("publish")?;
+
+    let rename = Edit::Update {
+        id: first,
+        name: Some("New".into()),
+        bounds: None,
+        content: None,
+    };
+    let stale = library
+        .stage(project, vec![rename.clone()], "preview", 2)
+        .ok_or("preview")?;
+    library
+        .commit(project, vec![rename], "publish", 3)
+        .ok_or("commit")?;
+    assert!(library.publish(project, stale, None).is_none());
+    assert_eq!(library.projects[0].log.len(), 3);
+    library.delete_frame(first).ok_or("delete newest")?;
+    assert_eq!(library.projects[0].log[0].commit, 1);
+    assert_eq!(library.projects[0].last_commit, 2);
+    library.delete_frame(second).ok_or("delete remaining")?;
+    library
+        .publish(project, Vec::new(), Some(Default::default()))
+        .ok_or("files")?;
+    assert!(library.projects[0].log.is_empty());
+    assert_eq!(library.projects[0].last_commit, 2);
+    library
+        .commit(project, vec![make], "again", 4)
+        .ok_or("new")?;
+    assert_eq!(library.projects[0].log[0].commit, 3);
+    Ok(())
+}

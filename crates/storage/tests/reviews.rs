@@ -161,6 +161,7 @@ fn failed_write_rolls_back_manifest_and_every_frame() -> Result<(), Box<dyn std:
         &entry.files["DESIGN.md"],
         &saved.projects[1].files["DESIGN.md"]
     ));
+    assert_eq!(entry.last_commit, 0);
     assert!(entry.log.is_empty());
     assert!(entry.project.scene().0.is_empty());
     Ok(())
@@ -253,6 +254,7 @@ fn blob_snapshots_layout_and_sparse_ids_survive_restart() -> Result<(), Box<dyn 
     let db = Store::open(&path.0)?;
     let mut after = db.load()?;
     assert_eq!(after.projects[0].project.next_number(), 3);
+    assert_eq!(after.projects[0].last_commit, 3);
     assert_eq!(after.projects[0].project.scene().0[0].id.number, 1);
     assert!(after.projects[0].comments.is_empty());
     db.save(
@@ -264,6 +266,8 @@ fn blob_snapshots_layout_and_sparse_ids_survive_restart() -> Result<(), Box<dyn 
     let saved = Store::open(&path.0)?.load()?;
     assert_eq!(saved.projects[0].project.scene().0[1].id.number, 3);
     assert_eq!(saved.projects[0].log, after.projects[0].log);
+    assert_eq!(saved.projects[0].last_commit, 4);
+    assert_eq!(saved.projects[0].log.last().ok_or("commit")?.commit, 4);
     Ok(())
 }
 
@@ -331,9 +335,10 @@ fn v4_archives_exact_source_or_rolls_back() -> Result<(), Box<dyn std::error::Er
     for _ in 0..2 {
         let db = Store::open(&path.0)?;
         let lib = db.load()?;
-        assert_eq!(db.schema_version()?, 5);
+        assert_eq!(db.schema_version()?, 6);
         let entry = lib.entry(project).ok_or("missing project")?;
         assert_eq!(entry.project.next_number(), 43);
+        assert_eq!(entry.last_commit, 9);
         assert!(entry.metadata[&id].favorite);
         assert!(entry.metadata[&id].content.starts_with("export default"));
         assert!(!entry.metadata[&id].content.contains("<svg"));
@@ -471,5 +476,69 @@ fn symlinked_objects_and_directories_are_rejected() -> Result<(), Box<dyn std::e
     let db = Store::open(&path.0)?;
     assert!(db.load().is_err());
     assert!(db.save(save()).is_err());
+    Ok(())
+}
+
+#[test]
+fn v5_seeds_project_counters_and_keeps_them_after_deleting_all_history()
+-> Result<(), Box<dyn std::error::Error>> {
+    let path = Database::new()?;
+    let db = Store::open(&path.0)?;
+    let mut lib = db.load()?;
+    let make = Edit::Create {
+        name: "Sample".into(),
+        bounds: Bounds::new(CanvasPoint { x: 0., y: 0. }, 100., 80.).map_err(|_| "bounds")?,
+        content: "export default () => null".into(),
+    };
+    for project in [ProjectId(1), ProjectId(2)] {
+        db.save(lib.add(local_project("Design".into())))?;
+        db.save(
+            lib.commit(project, vec![make.clone()], "initial", 1)
+                .ok_or("create")?,
+        )?;
+    }
+    drop(db);
+
+    // Reproduce v5 with sparse, project-local commit numbers and real blobs.
+    let sql = rusqlite::Connection::open(&path.0)?;
+    sql.execute_batch(
+        "ALTER TABLE projects DROP COLUMN last_commit;
+         UPDATE revisions SET batch=17 WHERE project=1;
+         PRAGMA user_version=5;",
+    )?;
+    drop(sql);
+    let db = Store::open(&path.0)?;
+    let mut lib = db.load()?;
+    assert_eq!(db.schema_version()?, 6);
+    assert_eq!(lib.projects[0].last_commit, 17);
+    assert_eq!(lib.projects[1].last_commit, 1);
+    let project = ProjectId(1);
+    db.save(
+        lib.delete_frame(FrameId { project, number: 0 })
+            .ok_or("delete")?,
+    )?;
+    db.save(
+        lib.publish(project, Vec::new(), Some(Files::new()))
+            .ok_or("files")?,
+    )?;
+    drop(db);
+
+    let db = Store::open(&path.0)?;
+    let mut lib = db.load()?;
+    assert!(lib.projects[0].log.is_empty());
+    assert_eq!(lib.projects[0].last_commit, 17);
+    let rows = lib
+        .stage(project, vec![make.clone(), make], "new", 2)
+        .ok_or("stage")?;
+    db.save(
+        lib.publish(project, rows, Some(Files::new()))
+            .ok_or("publish")?,
+    )?;
+    drop(db);
+    let saved = Store::open(&path.0)?.load()?;
+    assert_eq!(saved.projects[0].last_commit, 18);
+    assert_eq!(saved.projects[0].log.len(), 2);
+    assert!(saved.projects[0].log.iter().all(|row| row.commit == 18));
+    assert_eq!(saved.projects[1].last_commit, 1);
     Ok(())
 }
