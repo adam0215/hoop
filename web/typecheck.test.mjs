@@ -89,3 +89,16 @@ test('project-controlled imports and references cannot read or probe the host fi
   assert.throws(() => check({ '../sdk.tsx': 'export {}' }), /Invalid file/)
   for (const method of access) assert.equal(method.mock.callCount(), 0)
 })
+
+test('the example project and documented agent batch pass the same strict checker', () => {
+  const demo = name => fs.readFileSync(new URL('../crates/desktop/src/demo/' + name + '.tsx',import.meta.url), 'utf8')
+  const files = {'tokens/palette.tsx':demo('palette'), 'components/Action.tsx':demo('button')}
+  for(const [index,name] of ['orbit','tide','fold'].entries()) {
+    files['frames/'+index+'.tsx'] = demo('print').replace('EDITION',name).replace('ITERATION','3')
+      .replace('LOCAL',index===1?'overrides={{radius:6}}':'')
+  }
+  check(files)
+  const guide = fs.readFileSync(new URL('../.agents/skills/hoop/SKILL.md',import.meta.url),'utf8')
+  const batch = JSON.parse(guide.split('```json\n')[1].split('```')[0])
+  check({...batch.files,[entry]:batch.edits[0].content})
+})

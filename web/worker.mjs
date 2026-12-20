@@ -1,6 +1,6 @@
 // Line-delimited local worker. Project code runs only in an opaque Chromium
 // document. Never hand a project import to Node or a disk-based resolver.
-import { build, transform } from 'esbuild'
+import { build } from 'esbuild'
 import { compile } from 'tailwindcss'
 import { chromium } from 'playwright-core'
 import { createHash } from 'node:crypto'
@@ -8,6 +8,7 @@ import { readFileSync, existsSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
+import { check } from './typecheck.mjs'
 import { project, resolve, editInstance } from './project.mjs'
 const require = createRequire(import.meta.url)
 const sdk = readFileSync(new URL('./sdk.tsx',import.meta.url),'utf8')
@@ -145,12 +146,7 @@ async function render({files,entry,width,height,target,session,event,changesOnly
 async function handle(request){
   const {op,files,entry,id,action,values}=request
   if(op==='edit')return editInstance(files,entry,id,action,values)
-  if(op==='inspect'){
-    const graph=project(files)
-    for(const [name,source] of Object.entries(files)) if(name.endsWith('.tsx'))
-      await transform(source,{...es,loader:'tsx',sourcefile:name})
-    return graph
-  }
+  if(op==='inspect')return request.validate ? check(files) : project(files)
   if(op==='close'){
     const view=views.get(request.session)
     views.delete(request.session)
