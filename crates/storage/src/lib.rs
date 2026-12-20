@@ -1,4 +1,7 @@
 //! Open connections on the storage worker. Keep SQL inside this crate.
+mod cache;
+pub use cache::PreviewCache;
+
 use rusqlite::{Connection, Error, ErrorCode, Result};
 use std::{path::Path, time::Duration};
 
@@ -34,6 +37,11 @@ impl Store {
         Ok(Self { connection, blobs })
     }
 
+    /// SQLite resolves URI filenames and returns no file for memory and temporary databases.
+    pub fn file_path(&self) -> Option<&str> {
+        self.connection.path().filter(|path| !path.is_empty())
+    }
+
     pub fn schema_version(&self) -> Result<u32> {
         self.connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
@@ -43,6 +51,14 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn temporary_libraries_have_no_persistent_identity() -> Result<()> {
+        for path in [":memory:", "", "file:hoop?mode=memory&cache=private"] {
+            assert_eq!(Store::open(path)?.file_path(), None);
+        }
+        Ok(())
+    }
 
     #[test]
     fn only_one_owner_per_database_even_before_loading() -> Result<(), Box<dyn std::error::Error>> {

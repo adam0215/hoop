@@ -8,7 +8,8 @@ pub use live::WebRequest;
 mod gestures;
 pub use gestures::Arrow;
 mod previews;
-pub use previews::PreviewRequest;
+pub use previews::{PreviewRequest, visible_previews};
+pub const INITIAL_SIZE: (f32, f32) = (1080., 800.);
 mod sidebar;
 mod tabs;
 pub mod threads;
@@ -116,7 +117,7 @@ impl Desktop {
             playback: Default::default(),
             gestures: Default::default(),
             feedback: Default::default(),
-            size: Cell::new((1080., 800.)),
+            size: Cell::new(INITIAL_SIZE),
             versions: Default::default(),
             previews: Previews::default(),
             themes: Default::default(),

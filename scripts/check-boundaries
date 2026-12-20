@@ -10,7 +10,7 @@ import tomllib
 allowed = {
     "hoop-runtime": {"base64", "png", "serde_json"},
     "hoop-integrations": {"serde_json", "tungstenite"},
-    "hoop": {"serde_json","hoop-integrations", "rune", "rune-host", "hoop-core", "hoop-ui", "hoop-design", "hoop-storage", "hoop-runtime", "hoop-server"},
+    "hoop": {"serde_json", "hoop-integrations", "rune", "rune-host", "rune-objc", "hoop-core", "hoop-ui", "hoop-design", "hoop-storage", "hoop-runtime", "hoop-server"},
     "hoop-domain": {"hoop-canvas"},
     "hoop-core": {"hoop-domain", "hoop-canvas"},
     "hoop-mcp": {"hoop-core"},

@@ -375,7 +375,9 @@ fn three_large_visible_frames_settle_without_requesting_each_other_again()
         let (w, h) = request.target;
         assert_eq!((w, h), (2048, 2048));
         let preview = hoop_design::Preview::from_rgba(w, h, vec![0; (w * h * 4) as usize]);
-        rt.update(|s, _| s.preview_ready(request, preview));
+        rt.update(|s, _| {
+            assert!(s.preview_ready(request, preview));
+        });
     }
     rt.frame(0.016);
     assert!(host.1.borrow().is_empty());

@@ -129,11 +129,19 @@ pages on cold starts. It keeps a list of page ranges in
 `Hoop/launch-pages.bin` under the OS cache directory. Set
 `RUNE_IMAGE_PAGES=off` to disable both recording and prefetching.
 
+On macOS, the storage worker loads the active canvas first. Up to four
+frames with the largest visible area at the saved camera start loading
+while the window opens. For normal file-backed launches, Hoop keeps up to
+32 MiB of preview pixels in `~/Library/Caches/Hoop/preview-cache.sqlite`.
+The cache is disposable. Each hit is provisional until the shared renderer
+checks the frame again after launch, including any changes to system fonts.
+Memory databases, demo mode and scripted launches skip the disk cache.
+
 On Linux/X11, Hoop creates Xlib's standard private `~/.compose-cache`
 directory if absent. Xlib can then reuse its compiled keyboard composition
 table across launches and other X11 apps. A custom `XCOMPOSECACHE` or
 `XCOMPOSEFILE` takes precedence. Hoop does not modify existing permissions.
-MCP and preview workers start after Rune submits the first native frame.
+On Linux, MCP and preview workers start after Rune submits the first native frame.
 
 On Linux, Hoop skips Vulkan discovery when no known GPU device is present
 and no adapter, driver or rendering mode is configured. Set

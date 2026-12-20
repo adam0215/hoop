@@ -51,6 +51,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn prepared_preview_retains_pixels_after_cache_drop() -> Result<(), &'static str> {
+        let rgba = [255, 0, 0, 255, 0, 255, 0, 255].repeat(128 * 64);
+        let image = {
+            let cache = rune::ImageCache::new(std::sync::Arc::new(|| {}));
+            Preview::warm(&cache, 128, 128, rgba.clone().into()).ok_or("warm")?
+        };
+        assert_eq!(image.byte_len(), rgba.len() as u64);
+        let (_, _, actual) = image.0.to_rgba().ok_or("missing pixels")?;
+        assert!(actual == rgba);
+        Ok(())
+    }
+
+    #[test]
     fn selection_is_distinct_in_both_appearances() {
         for dark in [true, false] {
             let theme = Theme::new(dark);
@@ -79,6 +92,20 @@ pub struct Surface<'a> {
 pub struct Preview(rune::Pixels);
 
 impl Preview {
+    /// Called only on the preview worker. Build mip levels and schedule
+    /// texture uploads while the native window is still being created.
+    pub fn warm(
+        cache: &rune::ImageCache,
+        width: u32,
+        height: u32,
+        rgba: std::sync::Arc<[u8]>,
+    ) -> Option<Self> {
+        let image = cache.rgba(width, height, rgba);
+        image.warm();
+        image.wait().ok()?;
+        Some(Self(image.pixels().clone()))
+    }
+
     pub fn from_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Option<Self> {
         let bytes = u64::from(width)
             .checked_mul(u64::from(height))?

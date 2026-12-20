@@ -17,6 +17,7 @@ use std::{
 };
 
 mod bridge;
+mod previews;
 mod startup;
 mod threads;
 
@@ -35,10 +36,14 @@ impl SaveStatus {
     }
 }
 
+type Restored = (Canvases, Option<previews::Worker>);
+
 #[derive(Default)]
 struct Local {
     status: Arc<SaveStatus>,
-    restore: Option<Receiver<Result<Canvases, String>>>,
+    restore: Option<Receiver<Result<Restored, String>>>,
+    previews: std::cell::OnceCell<previews::Worker>,
+    preview_cache: Option<u64>,
     connecting: Option<Receiver<bridge::Bridge>>,
     bridge: Option<bridge::Bridge>,
     simulated: bool,
@@ -55,7 +60,7 @@ impl Host for Local {
         let simulated = self.simulated;
         let (tx, rx) = channel();
         self.connecting = Some(rx);
-        // Binding the MCP socket and starting preview / provider workers
+        // Binding the MCP socket and starting the provider worker
         // must not delay the first paint.
         thread::spawn(move || {
             let bridge = bridge::Bridge::start(wake.clone(), serve, simulated);
@@ -70,7 +75,12 @@ impl Host for Local {
             let result = match restore.try_recv() {
                 Err(TryRecvError::Empty) => return None,
                 Err(TryRecvError::Disconnected) => Err("Storage worker stopped".into()),
-                Ok(data) => data,
+                Ok(data) => data.map(|(canvases, worker)| {
+                    if let Some(worker) = worker {
+                        self.previews = worker.into();
+                    }
+                    canvases
+                }),
             };
             if result.is_err() {
                 self.connecting = None;
@@ -91,6 +101,11 @@ impl Host for Local {
                 }
             }));
         }
+        if let Some(previews) = self.previews.get_mut()
+            && let Some(update) = previews.poll(self.status.wake.get().is_some())
+        {
+            return Some(update);
+        }
         if let Some(rx) = &self.connecting {
             self.bridge = Some(rx.try_recv().ok()?);
             self.connecting = None;
@@ -103,8 +118,12 @@ impl Host for Local {
         entry: &hoop_core::library::Entry,
         request: hoop_ui::desktop::PreviewRequest,
     ) {
-        if let Some(b) = &self.bridge {
-            b.request(entry, request);
+        // A restored worker already owns the first viewport. Defer ordinary
+        // jobs until the window opens, including CPU-first launches on Linux.
+        if self.status.wake.get().is_some() {
+            self.previews
+                .get_or_init(|| previews::Worker::start(self.status.clone(), self.preview_cache))
+                .request(entry, request);
         }
     }
     fn integrated(&self) -> bool {
@@ -193,12 +212,33 @@ fn launch(
             }
         };
         rune::marks::mark("hoop.storage.open");
+        let eager = cfg!(target_os = "macos") && staged && !simulated;
+        let preview_cache = if eager && !cfg!(test) {
+            store.file_path().map(previews::library_key)
+        } else {
+            None
+        };
         let mut published = false;
+        let mut previews = None;
         let result = store
-            .load_staged(|library| {
-                rune::marks::mark("hoop.index.ready");
-                published = ready.send(Ok(library)).is_ok();
-            })
+            .load_with_previews(
+                |library| {
+                    rune::marks::mark("hoop.index.ready");
+                    published = ready.send(Ok((library, preview_cache))).is_ok();
+                },
+                |project, metadata, camera| {
+                    if eager {
+                        previews = previews::Worker::restore(
+                            worker_status.clone(),
+                            preview_cache,
+                            project,
+                            metadata,
+                            camera,
+                        );
+                    }
+                },
+            )
+            .map(|canvases| (canvases, previews))
             .map_err(|e| e.to_string());
         if !published {
             if let Err(e) = result {
@@ -221,12 +261,12 @@ fn launch(
     });
     move || {
         rune::marks::mark("hoop.index.wait");
-        let mut library = start.recv()??;
+        let (mut library, preview_cache) = start.recv()??;
         rune::marks::mark("hoop.index.installed");
         let restore = if staged {
             Some(canvases)
         } else {
-            canvases.recv()??.install(&mut library);
+            canvases.recv()??.0.install(&mut library);
             None
         };
         Ok(Desktop::new(
@@ -239,6 +279,8 @@ fn launch(
                 writer: Some(writer),
                 bridge: None,
                 connecting: None,
+                previews: Default::default(),
+                preview_cache,
             }),
         ))
     }
@@ -370,7 +412,7 @@ fn sample(preload: bool) -> Desktop {
     }
     let mut desktop = Desktop::new(library, Box::new(Local::default()));
     if preload {
-        bridge::preload(&mut desktop);
+        previews::preload(&mut desktop);
     }
     desktop
 }
@@ -433,6 +475,10 @@ fn main() {
             rune::marks::mark_at("hoop.process", process);
         }
     }
+    #[cfg(target_os = "macos")]
+    if env::args_os().len() == 1 {
+        startup::prime_fonts();
+    }
     startup::prefetch();
     let mut args: Vec<_> = env::args().skip(1).collect();
     let demo_mode = args.iter().any(|a| a == "--demo");
@@ -454,7 +500,9 @@ fn main() {
     });
     let renderer = startup::prepare();
     let mut spec =
-        AppSpec::without_init("Hoop", (1080., 800.), |s: &Desktop, cx| s.view(cx).into());
+        AppSpec::without_init("Hoop", hoop_ui::desktop::INITIAL_SIZE, |s: &Desktop, cx| {
+            s.view(cx).into()
+        });
     // Scripted runtimes can skip on_ready entirely.
     if !args.is_empty() {
         spec.setup = Some(Desktop::start);
@@ -498,10 +546,15 @@ fn main() {
     let app = spec
         .with_init(move || match startup {
             None => sample(preload),
-            Some(init) => init().unwrap_or_else(|error| {
-                eprintln!("Hoop: could not open library: {error}");
-                std::process::exit(1)
-            }),
+            Some(init) => {
+                let mut desktop = init().unwrap_or_else(|error| {
+                    eprintln!("Hoop: could not open library: {error}");
+                    std::process::exit(1)
+                });
+                // Pick up finished previews without waiting for any pending I/O.
+                desktop.poll();
+                desktop
+            }
         })
         .titlebar(rune::Titlebar::new(hoop_design::tabs::HEIGHT))
         .on_focus(|s, focused, _| {
@@ -587,14 +640,14 @@ fn main() {
         app
     } else {
         // Leave the launch turn to the index and first frame. Starting MCP
-        // and the preview/provider threads competes with CPU painting on Linux.
+        // and the provider thread competes with CPU painting on Linux.
         let mut handle = Some(app.handle());
         app.on_ready(move |_| {
             if let Some(handle) = handle.take() {
                 let signal = handle.clone();
                 handle.update_if(move |s, _| {
                     s.start(Arc::new(move || signal.wake()));
-                    false
+                    s.poll()
                 });
             }
         })

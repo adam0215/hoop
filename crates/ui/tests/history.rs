@@ -56,7 +56,9 @@ fn deliver(rt: &mut Runtime<Desktop>, request: PreviewRequest, rgb: [u8; 3]) {
     let (w, h) = request.target;
     let [r, g, b] = rgb;
     let image = Preview::from_rgba(w, h, [r, g, b, 255].repeat((w * h) as usize));
-    rt.update(|s, _| s.preview_ready(request, image));
+    rt.update(|s, _| {
+        s.preview_ready(request, image);
+    });
 }
 
 fn canvas(host: &Recorder) -> Result<Runtime<Desktop>, &'static str> {
