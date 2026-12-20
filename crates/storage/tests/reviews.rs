@@ -1,5 +1,5 @@
 use hoop_core::{
-    Bounds, CanvasPoint, CommentId, FrameId, FramePoint, ProjectId,
+    Bounds, CanvasPoint, CommentId, CommitId, FrameId, FramePoint, Iteration, ProjectId,
     library::{Change, Edit, LOCAL_USER},
     workspace::Files,
 };
@@ -94,11 +94,14 @@ fn reopening_restores_feedback_and_per_commit_history() -> Result<(), Box<dyn st
     );
     let meta = entry.meta(id).ok_or("meta")?;
     assert_eq!(&*meta.content, "return updated");
-    assert_eq!((meta.created, meta.updated, meta.iteration), (1, 4, 2));
+    assert_eq!(
+        (meta.created, meta.updated, meta.iteration),
+        (1, 4, Iteration(2))
+    );
     assert!(meta.favorite);
     assert_eq!(entry.log.len(), 3);
     assert_eq!(entry.log[0].commit, entry.log[1].commit);
-    assert_eq!(entry.log[2].commit, 2);
+    assert_eq!(entry.log[2].commit, CommitId(2));
     assert_eq!(entry.log[2].message, "change + resize");
     assert_eq!(
         entry.comments,
@@ -149,7 +152,7 @@ fn failed_write_rolls_back_manifest_and_every_frame() -> Result<(), Box<dyn std:
         return Err("commit".into());
     };
     // Simulate an out-of-range database key on the last row.
-    revisions[1].log.commit = u64::MAX;
+    revisions[1].log.commit = CommitId(u64::MAX);
     assert!(
         db.save(Change::Workspace(ProjectId(1), Files::new(), revisions))
             .is_err()
@@ -162,7 +165,7 @@ fn failed_write_rolls_back_manifest_and_every_frame() -> Result<(), Box<dyn std:
         &entry.files["DESIGN.md"],
         &saved.projects[1].files["DESIGN.md"]
     ));
-    assert_eq!(entry.last_commit, 0);
+    assert_eq!(entry.last_commit, CommitId(0));
     assert!(entry.log.is_empty());
     assert!(entry.project.scene().0.is_empty());
     Ok(())
@@ -217,9 +220,16 @@ fn blob_snapshots_layout_and_sparse_ids_survive_restart() -> Result<(), Box<dyn 
         ));
     }
     assert_eq!(entry.project.scene().0[1].bounds.geometry().0.x, 750.);
-    assert_eq!(entry.comments[0].iteration, 1);
+    assert_eq!(entry.comments[0].iteration, Iteration(1));
     assert_eq!(entry.files, files);
-    assert_eq!(entry.version(id, 1).ok_or("v1")?.meta.dependencies, files);
+    assert_eq!(
+        entry
+            .version(id, Iteration(1))
+            .ok_or("v1")?
+            .meta
+            .dependencies,
+        files
+    );
     db.save(restored.breakpoint(id, None, Some(300)).ok_or("compact")?)?;
     assert_eq!(
         restored.projects[0].project.scene().0[1]
@@ -237,15 +247,18 @@ fn blob_snapshots_layout_and_sparse_ids_survive_restart() -> Result<(), Box<dyn 
     )?;
     db.save(
         restored
-            .use_version(id, 1, true, 2)
+            .use_version(id, Iteration(1), true, 2)
             .map_err(|_| "duplicate")?,
     )?;
     db.save(
         restored
-            .use_version(id, 1, false, 3)
+            .use_version(id, Iteration(1), false, 3)
             .map_err(|_| "restore")?,
     )?;
-    assert_eq!(restored.projects[0].meta(id).ok_or("frame")?.iteration, 2);
+    assert_eq!(
+        restored.projects[0].meta(id).ok_or("frame")?.iteration,
+        Iteration(2)
+    );
     drop(db);
     let db = Store::open(&path.0)?;
     let mut reopened = db.load()?;
@@ -257,13 +270,16 @@ fn blob_snapshots_layout_and_sparse_ids_survive_restart() -> Result<(), Box<dyn 
     assert_eq!(entry.metadata[&id].dependencies, files);
     db.save(reopened.delete_frame(id).ok_or("remove")?)?;
     let last = FrameId { number: 2, ..id };
-    assert_eq!(restored.projects[0].meta(last).ok_or("copy")?.iteration, 1);
+    assert_eq!(
+        restored.projects[0].meta(last).ok_or("copy")?.iteration,
+        Iteration(1)
+    );
     db.save(reopened.delete_frame(last).ok_or("remove last")?)?;
     drop(db);
     let db = Store::open(&path.0)?;
     let mut after = db.load()?;
     assert_eq!(after.projects[0].project.next_number(), 3);
-    assert_eq!(after.projects[0].last_commit, 3);
+    assert_eq!(after.projects[0].last_commit, CommitId(3));
     assert_eq!(after.projects[0].project.scene().0[0].id.number, 1);
     assert!(after.projects[0].comments.is_empty());
     db.save(
@@ -275,8 +291,11 @@ fn blob_snapshots_layout_and_sparse_ids_survive_restart() -> Result<(), Box<dyn 
     let saved = Store::open(&path.0)?.load()?;
     assert_eq!(saved.projects[0].project.scene().0[1].id.number, 3);
     assert_eq!(saved.projects[0].log, after.projects[0].log);
-    assert_eq!(saved.projects[0].last_commit, 4);
-    assert_eq!(saved.projects[0].log.last().ok_or("commit")?.commit, 4);
+    assert_eq!(saved.projects[0].last_commit, CommitId(4));
+    assert_eq!(
+        saved.projects[0].log.last().ok_or("commit")?.commit,
+        CommitId(4)
+    );
     Ok(())
 }
 
@@ -347,11 +366,11 @@ fn v4_archives_exact_source_or_rolls_back() -> Result<(), Box<dyn std::error::Er
         assert_eq!(db.schema_version()?, 6);
         let entry = lib.entry(project).ok_or("missing project")?;
         assert_eq!(entry.project.next_number(), 43);
-        assert_eq!(entry.last_commit, 9);
+        assert_eq!(entry.last_commit, CommitId(9));
         assert!(entry.metadata[&id].favorite);
         assert!(entry.metadata[&id].content.starts_with("export default"));
         assert!(!entry.metadata[&id].content.contains("<svg"));
-        assert_eq!(entry.comments[0].iteration, 5);
+        assert_eq!(entry.comments[0].iteration, Iteration(5));
         assert_eq!(entry.log[0].message, "previous");
         assert!(entry.log[0].snapshot.is_none());
         assert_eq!(&*entry.files["legacy/42.txt"], original);
@@ -519,8 +538,8 @@ fn v5_seeds_project_counters_and_keeps_them_after_deleting_all_history()
     let db = Store::open(&path.0)?;
     let mut lib = db.load()?;
     assert_eq!(db.schema_version()?, 6);
-    assert_eq!(lib.projects[0].last_commit, 17);
-    assert_eq!(lib.projects[1].last_commit, 1);
+    assert_eq!(lib.projects[0].last_commit, CommitId(17));
+    assert_eq!(lib.projects[1].last_commit, CommitId(1));
     let project = ProjectId(1);
     db.save(
         lib.delete_frame(FrameId { project, number: 0 })
@@ -535,7 +554,7 @@ fn v5_seeds_project_counters_and_keeps_them_after_deleting_all_history()
     let db = Store::open(&path.0)?;
     let mut lib = db.load()?;
     assert!(lib.projects[0].log.is_empty());
-    assert_eq!(lib.projects[0].last_commit, 17);
+    assert_eq!(lib.projects[0].last_commit, CommitId(17));
     let rows = lib
         .stage(project, vec![make.clone(), make], "new", 2)
         .ok_or("stage")?;
@@ -545,9 +564,14 @@ fn v5_seeds_project_counters_and_keeps_them_after_deleting_all_history()
     )?;
     drop(db);
     let saved = Store::open(&path.0)?.load()?;
-    assert_eq!(saved.projects[0].last_commit, 18);
+    assert_eq!(saved.projects[0].last_commit, CommitId(18));
     assert_eq!(saved.projects[0].log.len(), 2);
-    assert!(saved.projects[0].log.iter().all(|row| row.commit == 18));
-    assert_eq!(saved.projects[1].last_commit, 1);
+    assert!(
+        saved.projects[0]
+            .log
+            .iter()
+            .all(|row| row.commit == CommitId(18))
+    );
+    assert_eq!(saved.projects[1].last_commit, CommitId(1));
     Ok(())
 }

@@ -1,6 +1,7 @@
 //! Exercise real hit testing, drag capture and the desktop change sink.
 use hoop_core::{
-    Bounds, Camera, CanvasPoint, CommentId, FrameId, FramePoint, ProjectId, ScreenPoint, TabId,
+    Bounds, Camera, CanvasPoint, CommentId, FrameId, FramePoint, Iteration, ProjectId, ScreenPoint,
+    TabId,
     library::{Change, Details, Edit, Entry, Library},
 };
 use hoop_design::chrome::{Action, Controls};
@@ -603,7 +604,7 @@ fn keyboard_steps_are_exact_at_any_zoom_and_saved_without_committing() -> Result
         }
     });
     let entry = rt.state.library.entry(id.project).ok_or("missing")?;
-    assert_eq!(entry.meta(id).ok_or("metadata")?.iteration, 1);
+    assert_eq!(entry.meta(id).ok_or("metadata")?.iteration, Iteration(1));
     assert_eq!(
         entry.project.frame(id).ok_or("frame")?.bounds.geometry().0,
         CanvasPoint { x: 93., y: 147. }
@@ -731,7 +732,7 @@ fn draft_follows_agent_resizes_and_survives_settings() -> Result<(), &'static st
         let entry = rt.state.library.entry(id.project).ok_or("entry")?;
         let c = entry.comments.first().ok_or("missing comment")?;
         assert_eq!(c.text, "Keep my draft");
-        assert_eq!(c.iteration, 1);
+        assert_eq!(c.iteration, Iteration(1));
         assert_eq!(c.point, FramePoint { x: 80., y: 120. });
         assert_eq!(c.area, area.then_some((20., 30.)));
         assert!(matches!(host.0.borrow().last(), Some(Change::Comment(_))));

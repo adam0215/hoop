@@ -1,7 +1,7 @@
 use super::{Desktop, Route, previews::History};
 use alloc::collections::{BTreeMap, BTreeSet};
 use hoop_core::{
-    Command, CommentId, FrameId, ProjectId,
+    Command, CommentId, FrameId, Iteration, ProjectId,
     library::{Change, Entry},
 };
 use hoop_design::board::{Panel, ReviewKind, ReviewRow, Reviews, SidebarControls};
@@ -120,7 +120,7 @@ impl SidebarControls for Desktop {
         }
     }
 
-    fn hover_version(&mut self, frame: FrameId, iteration: u64, inside: bool) {
+    fn hover_version(&mut self, frame: FrameId, iteration: Iteration, inside: bool) {
         let version = Some((frame, iteration));
         if inside
             && self.route == Route::Canvas(frame.project)
@@ -132,7 +132,7 @@ impl SidebarControls for Desktop {
         }
     }
 
-    fn use_version(&mut self, frame: FrameId, iteration: u64, duplicate: bool) {
+    fn use_version(&mut self, frame: FrameId, iteration: Iteration, duplicate: bool) {
         if self.route != Route::Canvas(frame.project) || self.panel() != Some(Panel::History) {
             return;
         }

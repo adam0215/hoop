@@ -3,7 +3,7 @@
 use super::{Output, Request, dispatch, tools};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use hoop_core::{
-    FrameId, ProjectId,
+    FrameId, Iteration, ProjectId,
     library::{Change, Destination, Edit, Entry, Library, Revision},
     workspace::{EMPTY, Files, MAX_ASSET_BYTES, check_limits, path, valid_points},
 };
@@ -264,7 +264,7 @@ pub fn snapshot(v: &Value, lib: &Library) -> Result<Output, String> {
             comments: Vec::new(),
             log: if v.get("iteration").is_some() {
                 let id = frame(v)?;
-                let iteration = number(v, "iteration")?;
+                let iteration = Iteration(number(v, "iteration")?);
                 e.log
                     .iter()
                     .rev()
@@ -433,7 +433,7 @@ pub(super) fn discover(
         result["frames"] = Value::Array(e.project.scene().0.iter().map(|f| {
             let m = e.meta(f.id);
             json!({"frame":f.id.number,"path":path(f.id),"name":e.project.frame_name(f.id),
-                "iteration":m.map_or(0, |m| m.iteration),"pinned_dependencies":m.is_some_and(|m| m.pinned),
+                "iteration":m.map_or(0, |m| m.iteration.0),"pinned_dependencies":m.is_some_and(|m| m.pinned),
                 "breakpoints":m.map(|m| &m.breakpoints)})
         }).collect());
     }
@@ -623,7 +623,7 @@ pub fn process(
     if tool == "preview_version" {
         let id = frame(v)?;
         let version = e
-            .version(id, number(v, "iteration")?)
+            .version(id, Iteration(number(v, "iteration")?))
             .ok_or("No saved source for this version")?;
         let (_, w, h) = version.bounds.geometry();
         let m = &version.meta;
@@ -634,7 +634,7 @@ pub fn process(
             h as u32,
             (w as u32, h as u32),
         )?));
-        return Ok(json!({"iteration":m.iteration,"name":version.name}).into());
+        return Ok(json!({"iteration":m.iteration.0,"name":version.name}).into());
     }
     let instance = tool == "edit_instance";
     let message = if instance && v.get("message").is_none() {
@@ -755,7 +755,7 @@ pub fn process(
         if tool == "preview_changes" && images.len() < 4 {
             images.push(image(&preview));
         }
-        summary.push(json!({"frame":id.number,"iteration":meta.iteration,"commit":row.log.commit,"name":row.name,"path":path(id)}));
+        summary.push(json!({"frame":id.number,"iteration":meta.iteration.0,"commit":row.log.commit.0,"name":row.name,"path":path(id)}));
     }
     let result =
         json!({"revisions":summary,"changed_files":changed,"preview":tool=="preview_changes"});
@@ -837,7 +837,7 @@ pub fn command(
         "list_versions" => {
             let id = frame(v)?;
             let e = lib.entry(id.project).ok_or("Unknown project")?;
-            let versions=e.log.iter().rev().filter(|l|l.frame==id).map(|l|json!({"iteration":l.iteration,"message":l.message,"created":l.created,"available":l.snapshot.is_some()})).collect::<Vec<_>>();
+            let versions=e.log.iter().rev().filter(|l|l.frame==id).map(|l|json!({"iteration":l.iteration.0,"message":l.message,"created":l.created,"available":l.snapshot.is_some()})).collect::<Vec<_>>();
             json!({"versions":versions})
         }
         "delete_frame" | "restore_version" | "duplicate_version" | "select_breakpoint"
@@ -850,7 +850,7 @@ pub fn command(
                 ),
                 "restore_version" | "duplicate_version" => Some(lib.use_version(
                     id,
-                    number(v, "iteration")?,
+                    Iteration(number(v, "iteration")?),
                     tool == "duplicate_version",
                     now,
                 )?),
@@ -877,7 +877,7 @@ pub fn command(
             .ok_or("Unknown frame or invalid settings")?;
             let result = if let Change::Commit(rows) = &change {
                 let row = rows.first().ok_or("Missing version")?;
-                json!({"frame":row.frame.id.number,"iteration":row.meta.iteration})
+                json!({"frame":row.frame.id.number,"iteration":row.meta.iteration.0})
             } else {
                 json!({"ok":true})
             };

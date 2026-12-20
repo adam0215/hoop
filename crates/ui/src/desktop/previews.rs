@@ -4,7 +4,7 @@ use super::{Desktop, Route};
 use crate::Previews;
 use alloc::{collections::VecDeque, vec::Vec};
 use core::{cell::Cell, cmp::Reverse};
-use hoop_core::{Bounds, Camera, FrameId, Project, ScreenRect, library::Entry};
+use hoop_core::{Bounds, Camera, FrameId, Iteration, Project, ScreenRect, library::Entry};
 use hoop_design::{
     Preview,
     board::{PAD, Panel},
@@ -19,7 +19,7 @@ const HISTORY_IMAGE_LIMIT: u64 = 4 << 20;
 
 #[derive(Default)]
 pub(super) struct History {
-    pub(super) hovered: Option<(FrameId, u64)>,
+    pub(super) hovered: Option<(FrameId, Iteration)>,
     wanted: Cell<[Option<PreviewRequest>; WINDOW]>,
     images: VecDeque<(PreviewRequest, Option<Preview>)>,
 }
@@ -58,7 +58,7 @@ pub(super) enum Status {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PreviewRequest {
     pub id: FrameId,
-    pub iteration: u64,
+    pub iteration: Iteration,
     /// CSS viewport. Breakpoints can change it without changing iteration
     /// or the dimensions of a rounded thumbnail.
     pub layout: (u32, u32),
@@ -95,14 +95,19 @@ impl PreviewRequest {
         )
     }
 
-    pub fn for_frame(project: &Project, id: FrameId, iteration: u64, count: usize) -> Option<Self> {
+    pub fn for_frame(
+        project: &Project,
+        id: FrameId,
+        iteration: Iteration,
+        count: usize,
+    ) -> Option<Self> {
         Self::for_camera(project, id, iteration, count, Camera::default())
     }
 
     pub fn for_camera(
         project: &Project,
         id: FrameId,
-        iteration: u64,
+        iteration: Iteration,
         count: usize,
         camera: Camera,
     ) -> Option<Self> {

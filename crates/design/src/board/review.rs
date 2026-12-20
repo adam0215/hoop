@@ -5,14 +5,14 @@ use crate::{
     corners,
     icons::Symbol,
 };
-use hoop_domain::{CommentId, FrameId};
+use hoop_domain::{CommentId, FrameId, Iteration};
 use rune::{Cursor, CursorImage, El, el, row};
 use std::sync::LazyLock;
 
 pub trait SidebarControls: Controls {
     fn toggle_history(&mut self);
-    fn hover_version(&mut self, _frame: FrameId, _iteration: u64, _inside: bool) {}
-    fn use_version(&mut self, _frame: FrameId, _iteration: u64, _duplicate: bool) {}
+    fn hover_version(&mut self, _frame: FrameId, _iteration: Iteration, _inside: bool) {}
+    fn use_version(&mut self, _frame: FrameId, _iteration: Iteration, _duplicate: bool) {}
     fn review_frame(&mut self, frame: FrameId, size: (f32, f32));
     fn expand_comment(&mut self, id: CommentId);
     fn solve_comment(&mut self, id: CommentId, solved: bool);
@@ -24,7 +24,7 @@ impl Chrome {
         &self,
         frame: FrameId,
         name: &str,
-        iteration: u64,
+        iteration: Iteration,
         current: bool,
     ) -> El {
         let button = |action: &str, title: &str, icon: Symbol, duplicate| {

@@ -10,7 +10,7 @@ use crate::{
     typography,
 };
 use hoop_canvas::{ScreenPoint, ScreenRect};
-use hoop_domain::FrameId;
+use hoop_domain::{FrameId, Iteration};
 use rune::{Cursor, El, WheelEvent, col, el, row};
 pub use rune::{Drag, Phase};
 mod controls;
@@ -82,7 +82,7 @@ pub(crate) fn field<S: Interaction>(size: (f32, f32), dark: bool, space: bool, s
 pub struct Details<'a> {
     pub name: &'a str,
     pub resolution: String,
-    pub iteration: u64,
+    pub iteration: Iteration,
     pub created: String,
     pub updated: String,
 }

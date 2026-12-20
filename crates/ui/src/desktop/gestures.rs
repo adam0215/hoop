@@ -3,7 +3,7 @@ mod placement;
 use super::{Desktop, Route};
 use alloc::format;
 use hoop_core::{
-    Bounds, Camera, Command, FrameId, ScreenPoint, ScreenRect, Viewport,
+    Bounds, Camera, Command, FrameId, Iteration, ScreenPoint, ScreenRect, Viewport,
     library::{Entry, Library},
 };
 use hoop_design::{
@@ -235,7 +235,7 @@ impl Desktop {
             let data = Details {
                 name: entry.project.frame_name(id).unwrap_or_default(),
                 resolution: format!("{w} × {h}"),
-                iteration: m.map_or(0, |m| m.iteration),
+                iteration: m.map_or(Iteration::default(), |m| m.iteration),
                 created: stamp(m.map_or(0, |m| m.created)),
                 updated: stamp(m.map_or(0, |m| m.updated)),
             };

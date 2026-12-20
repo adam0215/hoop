@@ -240,7 +240,7 @@ impl Tabs {
             }
             Command::New(project) => {
                 self.check_open(None)?;
-                self.last = TabId(self.last.0.checked_add(1).ok_or("Tab ID exhausted")?);
+                self.last = self.last.checked_next().ok_or("Tab ID exhausted")?;
                 self.active = Some(self.slots.len());
                 self.slots.push(Tab {
                     id: self.last,
