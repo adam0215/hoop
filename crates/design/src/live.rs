@@ -2,7 +2,7 @@
 //! are in CSS pixels, independent of the canvas transform and preview scale.
 use crate::{
     Surface, accents,
-    chrome::{Chrome, Controls, Page, label},
+    chrome::{BUTTON_SIZE, Chrome, Controls, Page, label},
     corners,
     icons::Symbol,
     tooltip::Tooltip,
@@ -65,88 +65,93 @@ impl Surface<'_> {
                 tx.request_poll();
                 true
             });
-        Self(self.0.child(pane), self.1)
+        Self {
+            world: self.world.child(pane),
+            ..self
+        }
     }
 }
 
 impl Chrome {
+    pub(crate) fn follow_button<S: LiveControls>(&self, following: bool) -> rune::El {
+        let accent = accents::linked(self.dark);
+        let button = el()
+            .key("follow-agent")
+            .label("Follow agent")
+            .role("switch")
+            .checked(following)
+            .focusable(true)
+            .cursor(Cursor::Pointer)
+            .size(BUTTON_SIZE, BUTTON_SIZE)
+            .radius(corners::CONTROL)
+            .center()
+            .tip::<S>(
+                if following {
+                    "Stop following agent"
+                } else {
+                    "Follow agent"
+                },
+                Side::Bottom,
+            )
+            .on_press(|s: &mut S| s.follow())
+            .child(Symbol::FollowAgent.draw(18., if following { accent } else { self.muted }));
+        if following {
+            button
+                .fill(accent.alpha(0.13))
+                .hover_fill(accent.alpha(0.2))
+        } else {
+            button.hover_fill(self.hover)
+        }
+    }
+
     pub fn activity<S: LiveControls>(
         &self,
         page: Page,
         size: (f32, f32),
-        follow: bool,
-        working: bool,
         playing: bool,
         latest: bool,
     ) -> Page {
-        let w = if playing { 148. } else { 184. };
-        let bar = row()
+        if !playing && !latest {
+            return page;
+        }
+        let side = BUTTON_SIZE + 2. * corners::CONTROL_INSET;
+        let w = if playing { 148. } else { side };
+        let (key, title) = if playing {
+            ("stop-preview", "Stop preview (Esc)")
+        } else {
+            ("jump-to-latest", "Jump to latest change")
+        };
+        let button = row()
+            .key(key)
+            .label(title)
+            .size(w - 2. * corners::CONTROL_INSET, BUTTON_SIZE)
+            .center()
+            .gap(7.)
+            .role("button")
+            .cursor(Cursor::Pointer)
+            .focusable(true)
+            .hover_fill(self.hover)
+            .radius(corners::CONTROL)
+            .tip::<S>(title, Side::Top);
+        let button = if playing {
+            button
+                .child(Symbol::Close.draw(16., self.fg))
+                .child(label("Stop preview", typography::TOOLBAR, self.fg))
+                .on_press(|s: &mut S| s.stop())
+        } else {
+            button
+                .child(Symbol::Locate.draw(17., self.fg))
+                .on_press(|s: &mut S| s.jump())
+        };
+        let bar = el()
             .key("activity")
-            .absolute(((size.0 - w) * 0.5).max(8.), size.1 - 62.)
-            .size(w, 44.)
-            .px(corners::CONTROL_INSET)
-            .gap(4.)
-            .center_y()
+            .absolute(((size.0 - w) * 0.5).max(8.), size.1 - side - 18.)
+            .size(w, side)
+            .center()
             .fill(self.panel)
             .radius(corners::FLOATING)
-            .border(1., self.line);
-        let button = |key: &str, title: &str| {
-            row()
-                .key(key.to_string())
-                .label(title.to_string())
-                .h(36.)
-                .center()
-                .gap(7.)
-                .role("button")
-                .cursor(Cursor::Pointer)
-                .focusable(true)
-                .hover_fill(self.hover)
-                .radius(corners::CONTROL)
-                .tip::<S>(title, Side::Top)
-        };
-        let bar = if playing {
-            bar.child(
-                button("stop-preview", "Stop preview (Esc)")
-                    .grow(1.)
-                    .child(Symbol::Close.draw(16., self.fg))
-                    .child(label("Stop preview", typography::TOOLBAR, self.fg))
-                    .on_press(|s: &mut S| s.stop()),
-            )
-        } else {
-            let dot = if working || follow {
-                accents::linked(self.dark)
-            } else {
-                self.muted
-            };
-            let title = if follow {
-                "Following agent"
-            } else {
-                "Follow agent"
-            };
-            let jump = button("jump-to-latest", "Jump to latest change")
-                .w(36.)
-                .child(Symbol::Locate.draw(17., if latest { self.fg } else { self.muted }));
-            bar.child(
-                button(
-                    "follow-agent",
-                    if follow {
-                        "Stop following"
-                    } else {
-                        "Follow agent"
-                    },
-                )
-                .grow(1.)
-                .child(el().size(7., 7.).radius(corners::CIRCLE).fill(dot))
-                .child(label(title, typography::TOOLBAR, self.fg))
-                .on_press(|s: &mut S| s.follow()),
-            )
-            .child(el().size(1., 16.).fill(self.line))
-            .child(if latest {
-                jump.on_press(|s: &mut S| s.jump())
-            } else {
-                jump.disabled(true)
-            })
-        };
+            .border(1., self.line)
+            .child(button);
         Page(page.0.child(bar))
     }
 }

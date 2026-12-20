@@ -4,6 +4,7 @@ use rune::{Align, Beat, Easing, HasPopup, Sequence, Side};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum FrameMenu {
     Actions,
+    Breakpoints,
     ConfirmDelete,
 }
 
@@ -32,14 +33,11 @@ pub struct FrameControls<'a> {
 }
 
 const BUTTON: f32 = 28.;
-const PITCH: f32 = 40.;
-const GAP: f32 = 4.;
 
 pub(super) struct Layout {
     pub title: f32,
     pub actions: bool,
-    full: bool,
-    widths: bool,
+    favorite: bool,
     right: f32,
     top: f32,
 }
@@ -61,30 +59,31 @@ impl FrameControls<'_> {
     }
 
     pub(super) fn layout(&self, rect: ScreenRect, selected: bool) -> Layout {
-        // At overview zoom, expand only the selected title enough to reach
-        // the menu, including after switching to a very small breakpoint.
+        // Keep a drag target beside the menus. At overview zoom only the
+        // selected frame may expand its title beyond its own width.
+        let menus = if self.breakpoints.is_empty() {
+            BUTTON
+        } else {
+            2. * BUTTON
+        };
+        let minimum = menus + BUTTON;
         let mut w = rect.width as f32;
         if selected || self.menu.is_some() {
-            w = w.max(2. * BUTTON);
+            w = w.max(minimum);
         }
-        // Reserve a drag target first. Keep the whole width selector together
-        // so the active choice is never stranded outside the visible group.
-        let actions = w >= 2. * BUTTON;
-        let full = w >= 3. * BUTTON + 40.;
-        let buttons = if full {
-            3. * BUTTON
+        let actions = w >= minimum;
+        let favorite = w >= minimum + BUTTON;
+        let buttons = if favorite {
+            menus + BUTTON
         } else if actions {
-            BUTTON
+            menus
         } else {
             0.
         };
-        let strip = self.breakpoints.len().min(3) as f32 * PITCH + GAP;
-        let widths = !self.breakpoints.is_empty() && w - buttons - strip >= 48.;
         Layout {
-            title: w - buttons - if widths { strip } else { 0. },
+            title: w - buttons,
             actions,
-            full,
-            widths,
+            favorite,
             right: rect.origin.x as f32 + w,
             top: rect.origin.y as f32 - 38.,
         }
@@ -104,10 +103,9 @@ impl FrameControls<'_> {
         id: FrameId,
         c: Chrome,
         key: &str,
-        name: &str,
         layout: Layout,
     ) -> El {
-        let button = |suffix: &str, title: &str, action: FrameAction| {
+        let icon = |offset: f32, suffix: &str, title: &str, action: FrameAction| {
             el().key(format!("{key}-{suffix}"))
                 .role("button")
                 .label(title.to_owned())
@@ -117,50 +115,38 @@ impl FrameControls<'_> {
                 .radius(corners::CONTROL)
                 .hover_fill(c.hover)
                 .on_press(move |s: &mut S| s.frame_action(id, action))
-        };
-        let icon = |offset: f32, suffix: &str, title: &str, action| {
-            button(suffix, title, action)
                 .absolute(layout.right - offset, layout.top)
                 .size(BUTTON, BUTTON)
         };
-        let offset = if layout.full { 3. * BUTTON } else { BUTTON };
-        if layout.widths {
-            let start = layout.right - offset - GAP - self.breakpoints.len().min(3) as f32 * PITCH;
-            for (i, &width) in self.breakpoints.iter().take(3).enumerate() {
-                let active = self.width == f64::from(width);
-                let mut choice = button(
-                    &format!("width-{width}"),
-                    &format!("Set frame width to {width} pixels"),
-                    FrameAction::Width(width),
-                )
-                .absolute(start + i as f32 * PITCH, layout.top + 2.)
-                .size(PITCH - 2., BUTTON - 4.)
-                .checked(active);
-                if active {
-                    choice = choice.fill(c.line).hover_fill(c.line);
-                }
-                world = world.child(choice.child(label(
-                    &width.to_string(),
-                    typography::METADATA,
-                    if active { c.fg } else { c.muted },
-                )));
-            }
-        }
-        let more = icon(
-            offset,
+        let trigger = |offset, suffix, title: &'static str, menu, symbol: Symbol| {
+            let open = self.menu == Some(menu)
+                || (menu == FrameMenu::Actions && self.menu == Some(FrameMenu::ConfirmDelete));
+            let button = icon(offset, suffix, title, FrameAction::Menu(Some(menu)))
+                .has_popup(HasPopup::Menu)
+                .expanded(open)
+                .tip::<S>(title, Side::Bottom)
+                .child(symbol.draw(16., if open { c.fg } else { c.muted }));
+            if open { button.fill(c.hover) } else { button }
+        };
+        let has_widths = !self.breakpoints.is_empty();
+        let offset = if layout.favorite { 2. * BUTTON } else { BUTTON };
+        world = world.child(trigger(
+            if has_widths { offset + BUTTON } else { offset },
             "more",
             "Frame actions",
-            FrameAction::Menu(Some(FrameMenu::Actions)),
-        )
-        .has_popup(HasPopup::Menu)
-        .expanded(self.menu.is_some())
-        .tip::<S>("Frame actions", Side::Bottom)
-        .child(Symbol::FrameActions.draw(16., if self.menu.is_some() { c.fg } else { c.muted }));
-        world = world.child(more);
-        if layout.full {
-            let info = icon(2. * BUTTON, "info", "Frame details", FrameAction::Info)
-                .tip::<S>("Frame details", Side::Bottom)
-                .child(Symbol::Info.draw(16., c.muted));
+            FrameMenu::Actions,
+            Symbol::FrameActions,
+        ));
+        if has_widths {
+            world = world.child(trigger(
+                offset,
+                "breakpoints",
+                "Breakpoints",
+                FrameMenu::Breakpoints,
+                Symbol::Breakpoints,
+            ));
+        }
+        if layout.favorite {
             let heart = icon(
                 BUTTON,
                 "favorite",
@@ -176,31 +162,29 @@ impl FrameControls<'_> {
                     c.muted
                 },
             ));
-            world = world.child(info).child(heart);
-        }
-        if let Some(menu) = self.menu {
-            world = world.child(self.popover::<S>(id, c, key, name, layout, menu));
+            world = world.child(heart);
         }
         world
     }
 
-    fn popover<S: Interaction>(
+    pub(super) fn popover<S: Interaction>(
         &self,
         id: FrameId,
         c: Chrome,
         key: &str,
         name: &str,
-        layout: Layout,
+        layout: &Layout,
         menu: FrameMenu,
     ) -> El {
-        let trigger = format!("{key}-more");
+        let (panel_key, anchor, width) = match menu {
+            FrameMenu::Actions => ("frame-menu", "more", 184.),
+            FrameMenu::Breakpoints => ("frame-breakpoints", "breakpoints", 132.),
+            FrameMenu::ConfirmDelete => ("frame-confirm", "more", 224.),
+        };
+        let trigger = format!("{key}-{anchor}");
         let confirm = menu == FrameMenu::ConfirmDelete;
         let mut panel = col()
-            .key(if confirm {
-                "frame-confirm"
-            } else {
-                "frame-menu"
-            })
+            .key(panel_key)
             .modal(true, move |s: &mut S| {
                 s.frame_action(id, FrameAction::Menu(None))
             })
@@ -209,7 +193,7 @@ impl FrameControls<'_> {
             .anchored_unscaled()
             .anchored_margin(12.)
             .scroll(rune::ScrollSpec::default())
-            .w(if confirm { 224. } else { 184. })
+            .w(width)
             .padding(corners::MENU_INSET)
             .radius(corners::FLOATING)
             .border(1., c.line)
@@ -253,6 +237,8 @@ impl FrameControls<'_> {
         if confirm {
             return panel
                 .role("alertdialog")
+                .focusable(true)
+                .autofocus()
                 .label(format!("Delete {name} and its comments and history?"))
                 .child(
                     label("Delete frame?", typography::BODY, c.fg)
@@ -275,21 +261,29 @@ impl FrameControls<'_> {
                         .mt(4.)
                         .mb(8.),
                 )
-                .child(
-                    item(
-                        "cancel",
-                        "Cancel",
-                        Some(Symbol::Close),
-                        FrameAction::Menu(None),
-                    )
-                    .autofocus(),
-                )
                 .child(item(
                     "confirm-delete",
                     "Delete frame",
                     Some(Symbol::Delete),
                     FrameAction::Delete,
                 ));
+        }
+        if menu == FrameMenu::Breakpoints {
+            panel = panel.role("menu").label("Breakpoints").focus_group();
+            for &width in self.breakpoints {
+                let active = self.width == f64::from(width);
+                panel = panel.child(
+                    item(
+                        &format!("width-{width}"),
+                        &format!("{width} px"),
+                        active.then_some(Symbol::Selected),
+                        FrameAction::Width(width),
+                    )
+                    .role("menuitemradio")
+                    .checked(active),
+                );
+            }
+            return panel;
         }
         let (play, symbol) = if self.playing {
             ("Stop", Symbol::Stop)
@@ -306,36 +300,20 @@ impl FrameControls<'_> {
                 "History",
                 Some(Symbol::History),
                 FrameAction::History,
+            ))
+            .child(item(
+                "info",
+                "Frame details",
+                Some(Symbol::Info),
+                FrameAction::Info,
             ));
-        if !layout.full {
-            panel = panel
-                .child(item(
-                    "info",
-                    "Frame details",
-                    Some(Symbol::Info),
-                    FrameAction::Info,
-                ))
-                .child(item(
-                    "favorite",
-                    crate::tooltip::favorite_label(self.favorite),
-                    Some(self.favorite_icon()),
-                    FrameAction::Favorite,
-                ));
-        }
-        if !layout.widths {
-            for &width in self.breakpoints.iter().take(3) {
-                let active = self.width == f64::from(width);
-                panel = panel.child(
-                    item(
-                        &format!("width-{width}"),
-                        &format!("Width {width} px"),
-                        active.then_some(Symbol::Selected),
-                        FrameAction::Width(width),
-                    )
-                    .role("menuitemradio")
-                    .checked(active),
-                );
-            }
+        if !layout.favorite {
+            panel = panel.child(item(
+                "favorite",
+                crate::tooltip::favorite_label(self.favorite),
+                Some(self.favorite_icon()),
+                FrameAction::Favorite,
+            ));
         }
         panel
             .child(el().w_full().h(1.).my(4.).fill(c.line))

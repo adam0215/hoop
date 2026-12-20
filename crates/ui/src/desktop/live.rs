@@ -199,6 +199,7 @@ impl Desktop {
 }
 impl LiveControls for Desktop {
     fn follow(&mut self) {
+        self.tips.clear();
         if let Route::Canvas(id) = self.route
             && let Some(e) = self.library.entry_mut(id)
         {

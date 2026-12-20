@@ -92,7 +92,7 @@ impl Surface<'_> {
     /// Keep buttons as separate siblings so pressing one can't start a move.
     #[must_use]
     pub fn variant<S: Interaction>(
-        self,
+        mut self,
         tile: Tile<'_>,
         id: FrameId,
         c: Chrome,
@@ -116,7 +116,7 @@ impl Surface<'_> {
             .absolute(x, y)
             .size(w, h)
             .label(tile.label.clone())
-            .fill(self.1.frame)
+            .fill(self.tokens.frame)
             .radius(corners::FRAME)
             .clip_soft(corners::FRAME);
         let body = if controls.hidden {
@@ -138,14 +138,14 @@ impl Surface<'_> {
             Some(preview) => body.pixels(&preview.0),
             None => body,
         };
-        let mut world = self.0.child(controls.entrance(body));
+        let mut world = self.world.child(controls.entrance(body));
         if controls.hidden {
-            return Self(world, self.1);
+            return Self { world, ..self };
         }
         let edge = if tile.selected {
-            self.1.selection
+            self.tokens.selection
         } else {
-            self.1.outline
+            self.tokens.outline
         };
         let thickness = if tile.selected { 2. } else { 1. };
         world = world.child(
@@ -192,9 +192,19 @@ impl Surface<'_> {
         );
         world = world.child(name);
         if layout.actions {
-            world = controls.draw::<S>(world, id, c, &key, &tile.label, layout);
+            if let Some(menu) = controls.menu {
+                self.menu = Some(Box::new(controls.popover::<S>(
+                    id,
+                    c,
+                    &key,
+                    &tile.label,
+                    &layout,
+                    menu,
+                )));
+            }
+            world = controls.draw::<S>(world, id, c, &key, layout);
         }
-        Self(world, self.1)
+        Self { world, ..self }
     }
 
     #[must_use]
@@ -238,7 +248,10 @@ impl Surface<'_> {
                     .child(label(&value, typography::CAPTION, c.fg).shrink().min_w(0.)),
             );
         }
-        Self(self.0.child(info), self.1)
+        Self {
+            world: self.world.child(info),
+            ..self
+        }
     }
 }
 

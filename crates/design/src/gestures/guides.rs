@@ -91,7 +91,7 @@ impl Measurement {
 impl Surface<'_> {
     #[must_use]
     pub fn guides(self, c: Chrome, [x, y]: [AxisGuides; 2], size: (f32, f32)) -> Self {
-        let mut world = self.0;
+        let mut world = self.world;
         let color = accents::alignment(c.dark);
         if let Some(x) = x.edge {
             world = world.child(
@@ -116,7 +116,7 @@ impl Surface<'_> {
                 }
             }
         }
-        Self(world, self.1)
+        Self { world, ..self }
     }
 }
 

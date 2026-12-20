@@ -399,6 +399,7 @@ impl Desktop {
                     let page = chrome.board::<Self>(
                         Board {
                             hidden: entry.activity.hidden,
+                            following: entry.activity.follow,
                             name: &entry.details.name,
                             size,
                             thread: self.thread_view(entry),
@@ -412,15 +413,12 @@ impl Desktop {
                     if entry.activity.hidden {
                         return page;
                     }
-                    let activity = &entry.activity;
                     let page = if self.drafting() || self.connections.menu.is_some() {
                         page
                     } else {
                         chrome.activity::<Self>(
                             page,
                             available,
-                            activity.follow,
-                            activity.working.is_some(),
                             self.playing().is_some(),
                             entry.latest().is_some(),
                         )

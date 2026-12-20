@@ -63,10 +63,15 @@ impl Gestures {
     }
 
     pub fn reconcile(&mut self, library: &Library) {
-        if let Some((id, _)) = self.menu
-            && library
-                .entry(id.project)
-                .is_none_or(|entry| entry.activity.hidden || entry.project.frame(id).is_none())
+        if let Some((id, menu)) = self.menu
+            && library.entry(id.project).is_none_or(|entry| {
+                entry.activity.hidden
+                    || entry.project.frame(id).is_none()
+                    || (menu == FrameMenu::Breakpoints
+                        && entry
+                            .meta(id)
+                            .is_none_or(|meta| meta.breakpoints.is_empty()))
+            })
         {
             self.menu = None;
         }

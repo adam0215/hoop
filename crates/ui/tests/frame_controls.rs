@@ -85,14 +85,27 @@ fn click(rt: &mut Runtime<Desktop>, key: &str) {
 }
 
 #[test]
-fn title_widths_reflow_without_dragging_and_remain_reachable_when_narrow()
--> Result<(), &'static str> {
+fn breakpoint_menu_reflows_neighbors_and_remains_reachable_when_narrow() -> Result<(), &'static str>
+{
     let host = Recorder::default();
     let mut rt = canvas(&host)?;
     assert!(rt.find("frame-1-0-working").is_some());
     assert!(rt.find("frame-1-1-working").is_none());
+    let more = rt.find("frame-1-0-more").ok_or("actions")?;
+    let widths = rt.find("frame-1-0-breakpoints").ok_or("breakpoints")?;
+    let heart = rt.find("frame-1-0-favorite").ok_or("favorite")?;
+    assert!(more.0 < widths.0 && widths.0 < heart.0);
+    assert_eq!(more.1, widths.1);
+    assert_eq!(widths.1, heart.1);
+    assert!(rt.find("frame-1-1-breakpoints").is_none());
+    assert!(rt.find("frame-1-0-width-320").is_none());
+    click(&mut rt, "frame-1-0-breakpoints");
+    assert!(rt.find("frame-1-0-info").is_none());
+    assert!(rt.find("frame-1-0-width-420").is_some());
     click(&mut rt, "frame-1-0-width-320");
+    assert!(rt.find("frame-breakpoints").is_none());
     assert!(host.0.borrow().is_empty());
+    click(&mut rt, "frame-1-0-breakpoints");
     click(&mut rt, "frame-1-0-width-96");
     assert!(matches!(
         host.0.take().as_slice(),
@@ -113,7 +126,7 @@ fn title_widths_reflow_without_dragging_and_remain_reachable_when_narrow()
     assert_eq!(entry.project.scene().0[1].bounds.geometry().0.x, 256.);
     rt.frame(1.);
     assert!(rt.find("frame-1-0-width-320").is_none());
-    click(&mut rt, "frame-1-0-more");
+    click(&mut rt, "frame-1-0-breakpoints");
     click(&mut rt, "frame-1-0-width-320");
     assert!(matches!(
         host.0.take().as_slice(),
@@ -136,11 +149,40 @@ fn title_widths_reflow_without_dragging_and_remain_reachable_when_narrow()
 }
 
 #[test]
+fn frame_popovers_paint_above_comment_pins() -> Result<(), &'static str> {
+    let mut rt = canvas(&Recorder::default())?;
+    rt.update(|s, _| {
+        s.library
+            .comment(FRAME, CanvasPoint { x: 150., y: 100. }, None, "Note", 1);
+    });
+    rt.frame(0.016);
+    let pin = rt.find("pin-1").ok_or("pin")?;
+    for (button, panel) in [
+        ("frame-1-0-more", "frame-menu"),
+        ("frame-1-0-delete", "frame-confirm"),
+    ] {
+        click(&mut rt, button);
+        let elements = rt.elements();
+        let order = |key| elements.iter().position(|e| e.key.as_deref() == Some(key));
+        assert!(order("pin-1").ok_or("pin")? < order(panel).ok_or("panel")?);
+    }
+    rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Default::default(),
+    });
+    rt.frame(0.016);
+    assert_eq!(rt.find("pin-1"), Some(pin));
+    Ok(())
+}
+
+#[test]
 fn frame_menu_dismisses_and_only_confirmation_deletes() -> Result<(), &'static str> {
     let host = Recorder::default();
     let mut rt = canvas(&host)?;
     click(&mut rt, "frame-1-0-more");
     assert!(rt.find("frame-1-0-history").is_some());
+    assert!(rt.find("frame-1-0-info").is_some());
+    assert!(rt.find("frame-1-0-width-320").is_none());
     rt.key(KeyEvent {
         key: Key::Down,
         mods: Default::default(),
@@ -160,12 +202,27 @@ fn frame_menu_dismisses_and_only_confirmation_deletes() -> Result<(), &'static s
     assert!(rt.find("frame-menu").is_none());
     click(&mut rt, "frame-1-0-more");
     click(&mut rt, "frame-1-0-delete");
-    assert!(
-        rt.elements()
-            .iter()
-            .any(|e| e.key.as_deref() == Some("frame-1-0-cancel") && e.focused)
-    );
-    click(&mut rt, "frame-1-0-cancel");
+    assert!(rt.find("frame-1-0-cancel").is_none());
+    assert!(rt.find("frame-1-0-confirm-delete").is_some());
+    // Repeating Enter after opening the prompt must not delete the frame.
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Default::default(),
+    });
+    rt.frame(0.016);
+    assert!(rt.find("frame-confirm").is_some());
+    rt.pointer_down(40., 630.);
+    rt.pointer_up(40., 630.);
+    rt.frame(0.016);
+    assert!(rt.find("frame-confirm").is_none());
+    click(&mut rt, "frame-1-0-more");
+    click(&mut rt, "frame-1-0-delete");
+    rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Default::default(),
+    });
+    rt.frame(0.016);
+    assert!(rt.find("frame-confirm").is_none());
     assert!(host.0.borrow().is_empty());
     click(&mut rt, "frame-1-0-more");
     click(&mut rt, "frame-1-0-delete");
@@ -282,5 +339,22 @@ fn hidden_artwork_never_starts_a_draft_and_native_comments_end_web_input()
     });
     rt.frame(0.016);
     rt.update(|s, _| s.agent_update(|lib, _| assert!(lib.delete_frame(other).is_some())));
+    Ok(())
+}
+
+#[test]
+fn removing_breakpoints_remotely_dismisses_their_open_menu() -> Result<(), &'static str> {
+    let mut rt = canvas(&Recorder::default())?;
+    click(&mut rt, "frame-1-0-breakpoints");
+    rt.update(|s, _| {
+        s.agent_update(|lib, _| {
+            assert!(lib.breakpoint(FRAME, Some(vec![]), None).is_some());
+        })
+    });
+    rt.frame(0.016);
+    assert!(rt.find("frame-breakpoints").is_none());
+    assert!(rt.find("frame-1-0-breakpoints").is_none());
+    click(&mut rt, "frame-1-0-more");
+    assert!(rt.find("frame-1-0-info").is_some());
     Ok(())
 }

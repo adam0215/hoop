@@ -68,6 +68,7 @@ impl Motion {
 
 pub struct Board<'a> {
     pub hidden: bool,
+    pub following: bool,
     pub name: &'a str,
     pub size: (f32, f32),
     pub thread: Option<ThreadView<'a>>,
@@ -475,7 +476,7 @@ impl Chrome {
             .child(list)
     }
 
-    pub fn board<S: crate::gestures::Interaction>(
+    pub fn board<S: crate::gestures::Interaction + crate::live::LiveControls>(
         &self,
         b: Board<'_>,
         surface: Surface<'_>,
@@ -489,7 +490,7 @@ impl Chrome {
             .origin(0., 0.)
             .live_scale(&b.motion.scale)
             .live_offset(&b.motion.offset)
-            .child(surface.0.fill(rune::Color::TRANSPARENT));
+            .child(rune::El::from(surface).fill(rune::Color::TRANSPARENT));
         let mut root = el().w_full().h_full().fill(self.bg).clip_soft(0.);
         let field = crate::gestures::field::<S>(b.size, self.dark, b.space, stage);
         root = root.child(field);
@@ -533,7 +534,8 @@ impl Chrome {
         right -= button_width + 10.;
         // Keep the link button stationary when a status or review action appears.
         let width = right - TITLE_LEFT;
-        let compact = width < 400.;
+        let follow_width = BUTTON_SIZE + 4.;
+        let compact = width < 400. + follow_width;
         let connection = b.thread.as_ref().filter(|_| width > 168.);
         let bar = row()
             .key("project-title")
@@ -546,24 +548,27 @@ impl Chrome {
             .border(1., self.line)
             .px(corners::CONTROL_INSET)
             .child(self.button::<S>("back", "Back to projects", Symbol::Back, Action::Back));
-        let bar = if width > 100. {
-            let controls = if connection.is_some() {
-                let review = if compact { BUTTON_SIZE + 9. } else { 176. };
-                BAR_HEIGHT + 20. + BUTTON_SIZE + review
-            } else {
-                BAR_HEIGHT + 16.
-            };
+        let controls = if connection.is_some() {
+            let review = if compact { BUTTON_SIZE + 9. } else { 176. };
+            BAR_HEIGHT + 20. + BUTTON_SIZE + review + follow_width
+        } else {
+            BAR_HEIGHT + 16. + follow_width
+        };
+        let mut bar = bar;
+        if width > controls + 24. {
             let title = label(b.name, typeface::BODY, self.fg)
                 .max_w((width - controls).min(332.))
                 .key("canvas-project-name")
                 .tip_if_cut::<S>(b.name, typeface::BODY);
-            bar.child(title).child(el().w(8.))
-        } else {
-            bar
-        };
-        let mut bar = bar;
-        if let Some(view) = connection {
-            bar = bar.child(self.connection::<S>(view, compact));
+            bar = bar.child(title).child(el().w(8.));
+        }
+        if width >= BAR_HEIGHT + follow_width {
+            let follow = self.follow_button::<S>(b.following);
+            bar = bar.child(if let Some(view) = connection {
+                self.connection::<S>(view, compact, follow)
+            } else {
+                follow
+            });
         }
         root = root.child(bar);
         if let Some(view) = &b.thread

@@ -197,7 +197,7 @@ impl Chrome {
             Some((user, name, initials)) => (name, initials, accents::avatar(user, self.dark)),
             None => ("Unknown author", "?", (self.panel, self.fg)),
         };
-        let mut world = surface.0;
+        let mut world = surface.world;
         let r = pin.stage;
         let radius = corners::AVATAR;
         let mut badge = el()
@@ -300,7 +300,10 @@ impl Chrome {
                     ),
             ));
         }
-        Surface(world.child(badge), surface.1)
+        Surface {
+            world: world.child(badge),
+            ..surface
+        }
     }
 }
 
