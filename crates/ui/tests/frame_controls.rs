@@ -206,3 +206,41 @@ fn hiding_controls_dismisses_the_menu_but_keeps_the_artwork() -> Result<(), &'st
     }
     Ok(())
 }
+
+#[test]
+fn live_controls_match_agent_state_and_close_stale_sessions() -> Result<(), &'static str> {
+    let mut rt = canvas(&Recorder::default())?;
+    click(&mut rt, "follow-agent");
+    assert!(rt.state.library.projects[0].activity.follow);
+    rt.update(|s, _| {
+        s.tick_activity();
+    });
+    assert_eq!(rt.state.library.projects[0].activity.focus, None);
+    rt.settle_all();
+    click(&mut rt, "frame-1-0-more");
+    click(&mut rt, "frame-1-0-play");
+    assert_eq!(rt.state.playing(), Some(FRAME));
+    assert_eq!(rt.state.library.projects[0].activity.playing, Some(FRAME));
+    assert!(rt.find("web-1-0").is_some());
+    rt.update(|s, _| {
+        assert!(s.toggle_canvas_ui());
+    });
+    rt.frame(0.016);
+    assert!(rt.find("stop-preview").is_none());
+    assert!(rt.find("web-1-0").is_some());
+    rt.update(|s, _| {
+        s.agent_update(|lib, _| {
+            let e = &mut lib.projects[0];
+            e.play(None);
+            e.activity.expires = 1;
+            e.activity.hidden = false;
+        });
+        assert_eq!(s.tick_activity(), (true, None));
+        assert!(!s.web_ready(0, Err(())));
+    });
+    rt.frame(0.016);
+    assert!(rt.find("web-1-0").is_none());
+    assert!(rt.find("frame-1-0-working").is_none());
+    assert!(rt.find("follow-agent").is_some());
+    Ok(())
+}

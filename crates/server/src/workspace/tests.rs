@@ -334,7 +334,7 @@ fn activity_and_breakpoints_follow_the_live_project() -> Result<(), String> {
     w.call("set_working_frame", json!({"frame":0}))?;
     assert_eq!(
         w.call("get_activity", json!({}))?,
-        json!({"working":0,"latest":1,"follow":true,"canvas_ui":false})
+        json!({"playing":null,"working":0,"latest":1,"follow":true,"canvas_ui":false})
     );
     assert!(w.call("set_working_frame", json!({"frame":99})).is_err());
     assert_eq!(w.call("jump_to_latest", json!({}))?["frame"], 1);
@@ -346,7 +346,16 @@ fn activity_and_breakpoints_follow_the_live_project() -> Result<(), String> {
     )?;
     w.call("select_breakpoint", json!({"frame":0,"width":140}))?;
     assert_eq!(w.frame(1)?["x"], 180.0);
+    assert!(w.call("set_playing_frame", json!({"frame":1})).is_err());
+    {
+        let mut lib = w.lib.borrow_mut();
+        lib.register("Alma");
+        lib.apply_tab(hoop_core::tabs::Command::New(Some(ProjectId(1))))?;
+    }
+    w.call("set_playing_frame", json!({"frame":1}))?;
+    assert_eq!(w.call("get_activity", json!({}))?["playing"], 1);
     w.call("delete_frame", json!({"frame":1}))?;
+    assert!(w.call("get_activity", json!({}))?["playing"].is_null());
     assert_eq!(w.call("get_activity", json!({}))?["latest"], 0);
     assert!(
         w.call("get_module", json!({"path":"frames/1.tsx"}))

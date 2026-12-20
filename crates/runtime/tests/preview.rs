@@ -35,14 +35,17 @@ export default function Frame(){const [on,toggle]=useState(false);return <><butt
     doc["event"] = json!({"type":"scroll","x":20,"y":20,"dx":0,"dy":110});
     let _ = shot(&doc)?;
     doc["event"] = json!({"type":"tick"});
-    let scrolled=shot(&doc)?;
-    for pixel in [0,99*100*4]{
-        let rgb=&scrolled.rgba[pixel..pixel+3];
-        assert!(rgb[2]>150 && rgb[0]<100, "expected blue at {pixel}, saw {rgb:?}");
+    let scrolled = shot(&doc)?;
+    for pixel in [0, 99 * 100 * 4] {
+        let rgb = &scrolled.rgba[pixel..pixel + 3];
+        assert!(
+            rgb[2] > 150 && rgb[0] < 100,
+            "expected blue at {pixel}, saw {rgb:?}"
+        );
     }
-    doc["event"]=json!([]);
-    assert!(r.live_pixels(doc.clone(),100,100)?.is_some());
-    assert!(r.live_pixels(doc,100,100)?.is_none());
+    doc["event"] = json!([]);
+    assert!(r.live_pixels(doc.clone(), 100, 100)?.is_some());
+    assert!(r.live_pixels(doc, 100, 100)?.is_none());
     Ok(())
 }
 

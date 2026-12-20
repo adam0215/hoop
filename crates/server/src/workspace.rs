@@ -249,6 +249,7 @@ pub fn snapshot(v: &Value, lib: &Library) -> Result<Output, String> {
         projects: vec![Entry {
             files: e.files.clone(),
             generation: e.generation,
+            last_commit: e.last_commit,
             activity: Default::default(),
             project: e.project.clone(),
             metadata: e.metadata.clone(),
