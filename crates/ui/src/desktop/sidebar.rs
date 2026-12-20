@@ -137,7 +137,7 @@ impl SidebarControls for Desktop {
             return;
         }
         self.clear_history_hover();
-        if let Some(change) = self
+        if let Ok(change) = self
             .library
             .use_version(frame, iteration, duplicate, self.host.now())
         {
@@ -145,6 +145,7 @@ impl SidebarControls for Desktop {
                 && let Change::Commit(revisions) = &change
                 && let Some(copy) = revisions.first()
             {
+                self.arriving = Some((copy.frame.id, self.host.now()));
                 self.focus_frame(copy.frame.id, self.available(self.size.get()));
             }
             self.host.save(change);

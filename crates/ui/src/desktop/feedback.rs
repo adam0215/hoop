@@ -188,7 +188,11 @@ impl Desktop {
     }
 
     pub(super) fn cancel_draft(&mut self) {
-        self.feedback.draft = None;
+        if let Some(draft) = self.feedback.draft.take()
+            && let Some(entry) = self.library.entry_mut(draft.anchor.frame.project)
+        {
+            entry.activity.draft_frame = None;
+        }
         self.feedback.editing = false;
         self.feedback.text = TextEdit::new("");
     }
@@ -216,6 +220,9 @@ impl Desktop {
             anchor: Anchor { frame, point, area },
             bounds: f.bounds,
         });
+        if let Some(entry) = self.library.entry_mut(frame.project) {
+            entry.activity.draft_frame = Some(frame);
+        }
         self.feedback.editing = released;
     }
 

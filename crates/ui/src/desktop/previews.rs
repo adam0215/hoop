@@ -212,9 +212,7 @@ impl Desktop {
     fn current_preview(&self, entry: &Entry, id: FrameId, count: usize) -> Option<&Preview> {
         let request = PreviewRequest::new(entry, id, count)?;
         let mut fallback = None;
-        if let Some(&(previous, loaded)) = self.versions.get(&id)
-            && previous.iteration == request.iteration
-        {
+        if let Some(&(previous, loaded)) = self.versions.get(&id) {
             if loaded {
                 fallback = self.previews.get(id);
             }
@@ -223,7 +221,8 @@ impl Desktop {
             }
         }
         self.host.request(entry, request);
-        // Keep showing the same design while a different resolution loads.
+        // Keep the last paint until the worker swaps in the new revision.
+        // A failed render clears it in preview_ready.
         fallback
     }
 }

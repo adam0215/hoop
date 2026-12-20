@@ -1,5 +1,6 @@
 use super::*;
 use hoop_core::library::Details;
+use hoop_core::workspace::{MAX_PROJECT_BYTES, MAX_PROJECT_FILES};
 use std::cell::Cell;
 
 const TOKENS: &str = r#"

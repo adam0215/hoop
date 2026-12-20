@@ -78,7 +78,7 @@ pub struct Desktop {
     motion: Motion,
     sidebar: sidebar::Sidebar,
     playback: live::Playback,
-    opened_at: i64,
+    arriving: Option<(FrameId, i64)>,
     gestures: gestures::Gestures,
     feedback: feedback::Feedback,
     size: Cell<(f32, f32)>,
@@ -95,7 +95,7 @@ impl Desktop {
             Self::active_view(&library)
         };
         Self {
-            opened_at: host.now(),
+            arriving: None,
             library,
             host,
             save_failed: false,
@@ -176,10 +176,27 @@ impl Desktop {
     pub fn agent_update<T>(&mut self, apply: impl FnOnce(&mut Library, &mut dyn Host) -> T) -> T {
         let previous = self.library.tabs.active().camera;
         let hidden = self.hidden();
+        let first = self.library.tabs.active().project.and_then(|project| {
+            Some(FrameId {
+                project,
+                number: self.library.entry(project)?.project.next_number(),
+            })
+        });
         self.library.tabs.draft = self.has_draft();
         let result = apply(&mut self.library, self.host.as_mut());
         self.library.tabs.draft = false;
         self.sync_tabs();
+        // MCP validation can finish well after the revision timestamp.
+        // Animate on publication, never when reopening an existing project.
+        if let Some(first) = first
+            && self.route == Route::Canvas(first.project)
+            && self
+                .library
+                .entry(first.project)
+                .is_some_and(|e| e.project.next_number() > first.number)
+        {
+            self.arriving = Some((first, self.host.now()));
+        }
         if !hidden && self.hidden() {
             self.interrupt_gesture();
             self.tips.clear();
@@ -359,10 +376,10 @@ impl Desktop {
                                 chrome,
                                 hoop_design::gestures::FrameControls {
                                     playing,
-                                    fresh: entry.meta(frame).is_some_and(|m| {
-                                        m.iteration == 1
-                                            && m.created > self.opened_at
-                                            && m.created >= now - 1
+                                    fresh: self.arriving.is_some_and(|(first, at)| {
+                                        first.project == id
+                                            && frame.number >= first.number
+                                            && now - at <= 1
                                     }),
                                     ..self.gestures.controls(entry, frame)
                                 },

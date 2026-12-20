@@ -7,6 +7,70 @@ use crate::{
 use alloc::{collections::BTreeMap, format, string::String, sync::Arc, vec, vec::Vec};
 
 pub type Files = BTreeMap<String, Arc<str>>;
+pub const MAX_PROJECT_FILES: usize = 1024;
+const MIB: usize = 1 << 20;
+pub const MAX_PROJECT_BYTES: usize = 16 * MIB;
+pub const MAX_ASSET_BYTES: usize = MIB;
+pub const MAX_ASSETS_BYTES: usize = 8 * MIB;
+
+#[derive(Default)]
+struct Usage {
+    files: usize,
+    bytes: usize,
+    assets: usize,
+}
+
+impl Usage {
+    fn shared(files: &Files) -> Self {
+        let mut usage = Self::default();
+        for (path, source) in files {
+            if path.starts_with("legacy/") {
+                continue;
+            }
+            usage.files += 1;
+            usage.bytes += source.len();
+            if path.starts_with("assets/") {
+                usage.assets += source.len();
+            }
+        }
+        usage
+    }
+}
+
+// Count live source once. Archived files and historical dependency snapshots
+// are immutable. Never truncate them or block cleanup of an oversized project.
+pub fn check_limits(
+    e: &Entry,
+    files: &Files,
+    frames: impl Iterator<Item = (FrameId, usize)>,
+) -> Result<(), String> {
+    let old = Usage::shared(&e.files);
+    let new = Usage::shared(files);
+    if new.files > MAX_PROJECT_FILES && new.files > old.files {
+        return Err(format!(
+            "Project has {} shared files. Limit is {MAX_PROJECT_FILES}. Remove unused files.",
+            new.files
+        ));
+    }
+    if new.assets > MAX_ASSETS_BYTES && new.assets > old.assets {
+        return Err(format!(
+            "Asset data URLs total {} bytes. Limit is 8 MiB. Remove or compress assets.",
+            new.assets
+        ));
+    }
+    let current: usize = e.metadata.values().map(|m| m.content.len()).sum();
+    let mut total = new.bytes + current;
+    for (id, len) in frames {
+        total = total - e.meta(id).map_or(0, |m| m.content.len()) + len;
+    }
+    if total > MAX_PROJECT_BYTES && total > old.bytes + current {
+        return Err(format!(
+            "Project source and assets total {total} bytes. Limit is 16 MiB. Remove unused files or reduce frame source."
+        ));
+    }
+    Ok(())
+}
+
 pub const EMPTY: &str = "export default function Empty() { return null }";
 pub fn path(id: FrameId) -> String {
     format!("frames/{}.tsx", id.number)
@@ -26,6 +90,7 @@ pub struct Activity {
     pub focus: Option<FrameId>,
     pub hidden: bool,
     pub playing: Option<FrameId>,
+    pub draft_frame: Option<FrameId>,
 }
 impl Entry {
     pub fn version(&self, id: FrameId, iteration: u64) -> Option<&Snapshot> {
@@ -67,6 +132,9 @@ impl Entry {
 impl Library {
     pub fn delete_frame(&mut self, id: FrameId) -> Option<Change> {
         let entry = self.entry_mut(id.project)?;
+        if entry.activity.draft_frame == Some(id) {
+            return None;
+        }
         let index = entry.project.index(id)?;
         entry.project.frames.remove(index);
         entry.project.labels.remove(index);
@@ -96,10 +164,30 @@ impl Library {
         iteration: u64,
         duplicate: bool,
         now: i64,
-    ) -> Option<Change> {
-        let entry = self.entry(id.project)?;
-        let version = entry.version(id, iteration)?;
-        let (mut origin, w, _) = entry.project.frame(id)?.bounds.geometry();
+    ) -> Result<Change, String> {
+        let entry = self.entry(id.project).ok_or("Unknown project")?;
+        let version = entry
+            .version(id, iteration)
+            .ok_or("No saved source for this version")?;
+        let target = if duplicate {
+            FrameId {
+                number: entry.project.next_number(),
+                ..id
+            }
+        } else {
+            id
+        };
+        check_limits(
+            entry,
+            &entry.files,
+            core::iter::once((target, version.meta.content.len())),
+        )?;
+        let (mut origin, w, _) = entry
+            .project
+            .frame(id)
+            .ok_or("Unknown frame")?
+            .bounds
+            .geometry();
         let (_, width, height) = version.bounds.geometry();
         if duplicate {
             // Find the first gap in this row, including when duplicating
@@ -122,7 +210,7 @@ impl Library {
                 origin.x = origin.x.max(right + 40.);
             }
         }
-        let bounds = Bounds::new(origin, width, height).ok()?;
+        let bounds = Bounds::new(origin, width, height).map_err(|_| "Invalid bounds")?;
         let edit = if duplicate {
             Edit::Create {
                 name: format!("{} · v{}", version.name, iteration),
@@ -138,9 +226,10 @@ impl Library {
             }
         };
         let verb = if duplicate { "Duplicate" } else { "Restore" };
-        let mut revisions =
-            self.stage(id.project, vec![edit], &format!("{verb} v{iteration}"), now)?;
-        let meta = &mut revisions.first_mut()?.meta;
+        let mut revisions = self
+            .stage(id.project, vec![edit], &format!("{verb} v{iteration}"), now)
+            .ok_or("Cannot stage version")?;
+        let meta = &mut revisions.first_mut().ok_or("Empty revision")?.meta;
         meta.breakpoints = version.meta.breakpoints.clone();
         meta.dependencies = version.meta.dependencies.clone();
         // Pin only when applying live resources would change the old design.
@@ -159,6 +248,7 @@ impl Library {
                 .is_some_and(|stem| entry.files.contains_key(stem))
         });
         self.publish(id.project, revisions, None)
+            .ok_or_else(|| String::from("Project changed"))
     }
 
     /// Keep the leading edge fixed. Every origin beyond the trailing edge

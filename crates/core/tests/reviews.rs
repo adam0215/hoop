@@ -167,7 +167,9 @@ fn restored_index_dependency_stays_pinned_if_a_new_sibling_shadows_it() -> Resul
     library
         .publish(id.project, vec![], Some(files))
         .ok_or("add file")?;
-    library.use_version(id, 1, false, 2).ok_or("restore")?;
+    library
+        .use_version(id, 1, false, 2)
+        .map_err(|_| "restore")?;
     assert!(library.projects[0].meta(id).ok_or("frame")?.pinned);
     Ok(())
 }

@@ -272,5 +272,15 @@ fn hidden_artwork_never_starts_a_draft_and_native_comments_end_web_input()
     assert!(!rt.state.web_focused());
     assert_eq!(rt.state.playing(), None);
     assert!(!rt.state.toggle_canvas_ui());
+    let other = FrameId { number: 1, ..FRAME };
+    rt.update(|s, _| s.agent_update(|lib, _| assert!(lib.delete_frame(other).is_none())));
+    rt.frame(0.016);
+    assert!(rt.find("comment-input").is_some());
+    rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Default::default(),
+    });
+    rt.frame(0.016);
+    rt.update(|s, _| s.agent_update(|lib, _| assert!(lib.delete_frame(other).is_some())));
     Ok(())
 }

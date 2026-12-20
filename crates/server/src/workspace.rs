@@ -5,7 +5,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use hoop_core::{
     FrameId, ProjectId,
     library::{Change, Destination, Edit, Entry, Library, Revision},
-    workspace::{EMPTY, Files, path, valid_points},
+    workspace::{EMPTY, Files, MAX_ASSET_BYTES, check_limits, path, valid_points},
 };
 use hoop_runtime::Renderer;
 use serde_json::{Map, Value, json};
@@ -19,12 +19,6 @@ use std::{
 mod tests;
 
 const MAX_FILES: usize = 256;
-const MAX_PROJECT_FILES: usize = 1024;
-const MIB: usize = 1 << 20;
-const MAX_PROJECT_BYTES: usize = 16 * MIB;
-const MAX_ASSET_BYTES: usize = MIB;
-const MAX_ASSETS_BYTES: usize = 8 * MIB;
-
 pub enum Phase {
     Normal,
     Read,
@@ -496,64 +490,6 @@ fn check_detach(output: &Value, existing: &Files) -> Result<(), String> {
     Ok(())
 }
 
-#[derive(Default)]
-struct Usage {
-    files: usize,
-    bytes: usize,
-    assets: usize,
-}
-
-impl Usage {
-    fn shared(files: &Files) -> Self {
-        let mut usage = Self::default();
-        for (path, source) in files {
-            if path.starts_with("legacy/") {
-                continue;
-            }
-            usage.files += 1;
-            usage.bytes += source.len();
-            if path.starts_with("assets/") {
-                usage.assets += source.len();
-            }
-        }
-        usage
-    }
-}
-
-// Count live source once. Archived files and historical dependency snapshots
-// are immutable. Never truncate them or block cleanup of an oversized project.
-fn check_limits(
-    e: &Entry,
-    files: &Files,
-    frames: impl Iterator<Item = (FrameId, usize)>,
-) -> Result<(), String> {
-    let old = Usage::shared(&e.files);
-    let new = Usage::shared(files);
-    if new.files > MAX_PROJECT_FILES && new.files > old.files {
-        return Err(format!(
-            "Project has {} shared files. Limit is {MAX_PROJECT_FILES}. Remove unused files.",
-            new.files
-        ));
-    }
-    if new.assets > MAX_ASSETS_BYTES && new.assets > old.assets {
-        return Err(format!(
-            "Asset data URLs total {} bytes. Limit is 8 MiB. Remove or compress assets.",
-            new.assets
-        ));
-    }
-    let current: usize = e.metadata.values().map(|m| m.content.len()).sum();
-    let mut total = new.bytes + current;
-    for (id, len) in frames {
-        total = total - e.meta(id).map_or(0, |m| m.content.len()) + len;
-    }
-    if total > MAX_PROJECT_BYTES && total > old.bytes + current {
-        return Err(format!(
-            "Project source and assets total {total} bytes. Limit is 16 MiB. Remove unused files or reduce frame source."
-        ));
-    }
-    Ok(())
-}
-
 // Stage explicit edits first so the graph sees the final source, even if a
 // frame was edited multiple times or created and then updated in one batch.
 fn stage(
@@ -908,29 +844,16 @@ pub fn command(
         | "set_breakpoints" => {
             let id = frame(v)?;
             let change = match tool {
-                "delete_frame" => lib.delete_frame(id),
-                "restore_version" | "duplicate_version" => {
-                    let iteration = number(v, "iteration")?;
-                    let duplicate = tool == "duplicate_version";
-                    let e = lib.entry(id.project).ok_or("Unknown project")?;
-                    let version = e
-                        .version(id, iteration)
-                        .ok_or("No saved source for this version")?;
-                    let target = if duplicate {
-                        FrameId {
-                            number: e.project.next_number(),
-                            ..id
-                        }
-                    } else {
-                        id
-                    };
-                    check_limits(
-                        e,
-                        &e.files,
-                        std::iter::once((target, version.meta.content.len())),
-                    )?;
-                    lib.use_version(id, iteration, duplicate, now)
-                }
+                "delete_frame" => Some(
+                    lib.delete_frame(id)
+                        .ok_or("Unknown frame or pending comment draft")?,
+                ),
+                "restore_version" | "duplicate_version" => Some(lib.use_version(
+                    id,
+                    number(v, "iteration")?,
+                    tool == "duplicate_version",
+                    now,
+                )?),
                 _ => {
                     let width = v
                         .get("width")

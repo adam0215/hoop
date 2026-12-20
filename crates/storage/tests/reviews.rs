@@ -234,8 +234,16 @@ fn blob_snapshots_layout_and_sparse_ids_survive_restart() -> Result<(), Box<dyn 
             .publish(project, Vec::new(), Some(changed.clone()))
             .ok_or("files")?,
     )?;
-    db.save(restored.use_version(id, 1, true, 2).ok_or("duplicate")?)?;
-    db.save(restored.use_version(id, 1, false, 3).ok_or("restore")?)?;
+    db.save(
+        restored
+            .use_version(id, 1, true, 2)
+            .map_err(|_| "duplicate")?,
+    )?;
+    db.save(
+        restored
+            .use_version(id, 1, false, 3)
+            .map_err(|_| "restore")?,
+    )?;
     assert_eq!(restored.projects[0].meta(id).ok_or("frame")?.iteration, 2);
     drop(db);
     let db = Store::open(&path.0)?;
