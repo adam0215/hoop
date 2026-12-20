@@ -126,31 +126,19 @@ pub struct Reviews<'a> {
     pub log: Vec<ReviewRow<'a>>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Panel {
-    Comments,
-    History,
+pub use hoop_domain::ReviewPanel as Panel;
+
+fn toggle<S: SidebarControls>(panel: Panel, s: &mut S) {
+    match panel {
+        Panel::Comments => s.act(Action::Comments),
+        Panel::History => s.toggle_history(),
+    }
 }
 
-impl Panel {
-    fn toggle<S: SidebarControls>(self, s: &mut S) {
-        match self {
-            Self::Comments => s.act(Action::Comments),
-            Self::History => s.toggle_history(),
-        }
-    }
-
-    fn key(self) -> &'static str {
-        match self {
-            Self::Comments => "comments",
-            Self::History => "history",
-        }
-    }
-    fn heading(self) -> &'static str {
-        match self {
-            Self::Comments => "Comments",
-            Self::History => "Version history",
-        }
+fn heading(panel: Panel) -> &'static str {
+    match panel {
+        Panel::Comments => "Comments",
+        Panel::History => "Version history",
     }
 }
 
@@ -178,9 +166,9 @@ impl Chrome {
             (Panel::History, false) => Symbol::History,
         };
         let title = if open {
-            format!("Close {}", panel.heading().to_lowercase())
+            format!("Close {}", heading(panel).to_lowercase())
         } else {
-            panel.heading().to_owned()
+            heading(panel).to_owned()
         };
         el().key(if open {
             format!("close-{key}")
@@ -197,7 +185,7 @@ impl Chrome {
         .hover_fill(self.hover)
         .center()
         .child(symbol.draw(18., self.fg))
-        .on_press(move |s: &mut S| panel.toggle(s))
+        .on_press(move |s: &mut S| toggle(panel, s))
     }
 
     fn panel<S: SidebarControls>(
@@ -250,7 +238,7 @@ impl Chrome {
         col()
             .key(format!("{}-panel", panel.key()))
             .focus_return(panel.key())
-            .on_escape(move |s: &mut S, _| panel.toggle(s))
+            .on_escape(move |s: &mut S, _| toggle(panel, s))
             .size(width, height)
             .padding(PANEL_PAD)
             .gap(spacing::SECTION)
@@ -262,7 +250,7 @@ impl Chrome {
             .child(
                 row()
                     .center_y()
-                    .child(label(panel.heading(), typeface::HEADING, self.fg).grow(1.))
+                    .child(label(heading(panel), typeface::HEADING, self.fg).grow(1.))
                     .child(self.panel_button::<S>(panel, true)),
             )
             .child(list)

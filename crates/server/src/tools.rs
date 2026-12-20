@@ -9,8 +9,8 @@ use crate::{
     workspace::Phase,
 };
 use hoop_core::{
-    Camera, CommentId, FramePoint, ProjectId,
-    library::{Appearance, Change, Destination, Details, LOCAL_USER, Library},
+    Camera, CommentId, FramePoint, Iteration, ProjectId,
+    library::{Appearance, Change, Destination, Details, LOCAL_USER, Library, ReviewPanel},
     tabs::Command as TabCommand,
 };
 use serde_json::{Value, json};
@@ -29,6 +29,8 @@ pub(crate) enum Action {
     SetAppearance,
     SetCamera,
     FocusFrame,
+    SelectFrame,
+    SetReviewPanel,
     ClearSelection,
     AddComment,
     SolveComment,
@@ -76,7 +78,9 @@ pub(super) fn run(
         }
         Action::Canvas(canvas) => return canvas::run(canvas, v, lib, &mut save, now),
         Action::Tab(tab) => return tabs::run(tab, v, lib),
-        Action::OpenProject | Action::FocusFrame if !lib.users.contains_key(&LOCAL_USER) => {
+        Action::OpenProject | Action::FocusFrame | Action::SetReviewPanel
+            if !lib.users.contains_key(&LOCAL_USER) =>
+        {
             return Err("Register a local user before opening a project".into());
         }
         Action::OpenProject => {
@@ -101,6 +105,32 @@ pub(super) fn run(
                 focus: Some(Destination::Frame(id)),
                 ..query::describe(e, f).into()
             });
+        }
+        Action::SetReviewPanel => {
+            let p = project()?;
+            lib.entry(p).ok_or("Unknown project")?;
+            let panel = if v["panel"].is_null() {
+                None
+            } else {
+                let key = string(v, "panel")?;
+                Some(
+                    ReviewPanel::ALL
+                        .into_iter()
+                        .find(|panel| panel.key() == key)
+                        .ok_or("Unknown panel")?,
+                )
+            };
+            return Ok(Output {
+                focus: Some(Destination::Review(p, panel)),
+                ..json!({"project":p.0,"panel":v["panel"]}).into()
+            });
+        }
+        Action::SelectFrame => {
+            let id = frame(v)?;
+            let entry = lib.entry_mut(id.project).ok_or("Unknown project")?;
+            hoop_mcp::dispatch(&mut entry.project, hoop_mcp::Tool::SelectFrame { id })
+                .map_err(|_| "Unknown frame")?;
+            return Ok(json!({"selected_frame":id.number}).into());
         }
         Action::ClearSelection => {
             let entry = lib.entry_mut(project()?).ok_or("Unknown project")?;
@@ -161,7 +191,13 @@ pub(super) fn run(
             };
             let id = frame(v)?;
             let (x, y) = coordinates(v)?;
-            lib.comment(id, FramePoint { x, y }, area, string(v, "text")?, now)
+            let point = FramePoint { x, y };
+            let text = string(v, "text")?;
+            if v.get("iteration").is_some() {
+                lib.comment_at(id, Iteration(int(v, "iteration")?), point, area, text, now)
+            } else {
+                lib.comment(id, point, area, text, now)
+            }
         }
     };
     let change = change.ok_or("Rejected change: check IDs, geometry, edits and local profile")?;

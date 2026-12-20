@@ -357,3 +357,33 @@ fn preload_is_bounded_and_follows_the_hovered_iteration() -> Result<(), String> 
     assert_eq!(pixel(&mut rt, "frame-1-0")?, [0, 0, 255]);
     Ok(())
 }
+
+#[test]
+fn explicit_review_destinations_and_ui_buttons_share_the_same_panel() -> Result<(), &'static str> {
+    use hoop_core::library::{Destination, ReviewPanel};
+    let mut rt = canvas(&Recorder::default())?;
+    for (panel, key) in [
+        (ReviewPanel::Comments, "comments"),
+        (ReviewPanel::History, "history"),
+    ] {
+        let target = Destination::Review(FRAME.project, Some(panel));
+        rt.click(key);
+        rt.frame(0.016);
+        let view = format!("{key}-panel");
+        assert!(rt.find(&view).is_some());
+        rt.update(|desktop, _| {
+            assert_eq!(desktop.show_destination(target), Ok(()));
+        });
+        rt.frame(0.016);
+        assert!(rt.find(&view).is_some());
+        rt.update(|desktop, _| {
+            assert_eq!(
+                desktop.show_destination(Destination::Review(FRAME.project, None)),
+                Ok(())
+            );
+        });
+        rt.frame(0.016);
+        assert!(rt.find(&view).is_none());
+    }
+    Ok(())
+}
