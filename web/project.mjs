@@ -1,6 +1,6 @@
 import ts from 'typescript'
 import { posix as path } from 'node:path'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 
 const external = new Set(['react', 'react/jsx-runtime', '@hoop/sdk'])
 const fail = message => { throw new Error(message) }
@@ -125,8 +125,11 @@ export function project(files) {
     if (nodes[file]) return nodes[file]
     visiting.add(file)
     const source = files[file]
-    if (typeof source !== 'string' || path.normalize(file) !== file || file.includes('..') || file.length > 200)
+    // Match storage's manifest validation before accepting any project file.
+    if (typeof source !== 'string' || file.length > 200 || /[\\:\0]/.test(file) ||
+        file.startsWith('legacy/') || file.split('/').some(part => !part || part === '.' || part === '..')) {
       fail('Invalid file ' + file)
+    }
     let declarations = [], instances = [], imports = []
     if (/^assets\/[\w./-]+$/.test(file)) {
       if (!/^data:(image\/(png|jpeg|webp|gif|avif)|font\/(woff2?|ttf));base64,[A-Za-z0-9+/]+=*$/.test(source))
@@ -156,11 +159,18 @@ function replace(source, edits) {
 
 // Pin an independent module closure. Edits to the original files can no longer
 // reach the detached component, even through relative imports or shared tokens.
-export function freeze(files, entry) {
+export function freeze(files, entry, owner, instanceId) {
   const graph = project(files)
   const paths = [entry, ...graph[entry].dependencies]
-  const hash = createHash('sha256').update(JSON.stringify(paths.map(p=>[p,files[p]]))).digest('hex').slice(0,24)
+  // Edits receive only the current frame's dependencies. A fresh namespace
+  // also protects previous forks outside that snapshot after a restore.
+  const key = JSON.stringify([owner, instanceId, randomUUID()])
+  const hash = createHash('sha256').update(key).digest('hex').slice(0, 32)
   const target = p => (p.startsWith('assets/') ? 'assets/' : 'modules/') + 'frozen/' + hash + '/' + p
+  for (const p of paths) {
+    if (Object.hasOwn(files, target(p))) fail('Detach would overwrite ' + target(p))
+    if (target(p).length > 200) fail('Detached path too long for ' + p)
+  }
   const copies = {}
   for (const p of paths) {
     if (p.startsWith('assets/')) copies[target(p)] = files[p]
@@ -245,7 +255,7 @@ export function editInstance(files, file, id, action, values) {
     if (!binding && clause?.name?.text !== item.component) continue
     const dep = resolve(files, file, node.moduleSpecifier.text)
     if (external.has(dep) || dep.startsWith('assets/')) fail('Detach requires a project component')
-    const { copies, root: frozen } = freeze(files, dep)
+    const { copies, root: frozen } = freeze(files, dep, file, id)
     const local = 'Detached_' + createHash('sha256').update(source + id).digest('hex').slice(0, 12)
     const symbol = binding ? '{' + (binding.propertyName ?? binding.name).getText(root) + ' as ' + local + '}' : local
     const header = 'import ' + symbol + ' from "@/' + frozen + '"\n'
