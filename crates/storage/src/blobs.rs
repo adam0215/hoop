@@ -113,9 +113,9 @@ fn publish(root: &Path, id: &str, data: &str) -> Result<()> {
 }
 
 impl Blobs {
-    pub fn new(db: &Path) -> Self {
+    pub fn new(db: Option<&Path>) -> Self {
         Self {
-            root: (db != Path::new(":memory:")).then(|| db.with_extension("blobs")),
+            root: db.map(|path| path.with_extension("blobs")),
             memory: RefCell::default(),
             known: RefCell::default(),
             sources: RefCell::default(),
@@ -315,8 +315,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn temporary_sources_are_never_written_to_disk() -> Result<()> {
+        for name in [":memory:", "", "file:hoop?mode=memory&cache=private"] {
+            let store = crate::Store::open(name)?;
+            assert!(store.blobs.root.is_none());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn one_load_reuses_decoded_manifests_but_keeps_row_iterations() -> Result<()> {
-        let blobs = Blobs::new(Path::new(":memory:"));
+        let blobs = Blobs::new(None);
         let files = Files::from([(
             "components/title.tsx".into(),
             "export const title = 1".into(),

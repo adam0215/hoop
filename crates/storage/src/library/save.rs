@@ -1,10 +1,10 @@
 use super::{sql_id, thread_columns};
 use crate::Store;
 use hoop_core::{
-    ProjectId,
+    Frame, FrameId, ProjectId,
     library::{Change, LOCAL_USER, Revision},
     tabs::Session,
-    workspace::Files,
+    workspace::{Files, valid_points},
 };
 use rusqlite::{Error, Result, params};
 use std::{
@@ -67,12 +67,89 @@ impl Store {
             return Err(Error::QueryReturnedNoRows);
         }
         for rev in revisions {
-            if rev.frame.id.project != project || Some(rev.log.commit) != batch {
+            if rev.frame.id.project != project
+                || Some(rev.log.commit) != batch
+                || rev.log.frame != rev.frame.id
+                || rev.log.iteration != rev.meta.iteration
+            {
                 return Err(Error::InvalidQuery);
             }
             write_revision(&tx, rev, &self.blobs)?;
         }
         self.blobs.commit(tx)
+    }
+
+    fn save_layout(&self, id: FrameId, points: &[u32], updates: &[Frame]) -> Result<()> {
+        let tx = self.connection.unchecked_transaction()?;
+        let project = sql_id(id.project.0)?;
+        let number = sql_id(id.number)?;
+        let (old_width, height): (f64, f64) = tx.query_row(
+            "SELECT width,height FROM frames WHERE project=? AND number=?",
+            params![project, number],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        if !valid_points(points, height) {
+            return Err(Error::InvalidQuery);
+        }
+
+        // A reflow is one change. Never apply just the surviving neighbors,
+        // or use another project's frame number against this project.
+        let mut width = None;
+        {
+            let mut update =
+                tx.prepare("UPDATE frames SET x=?,width=? WHERE project=? AND number=?")?;
+            for frame in updates {
+                let (origin, w, _) = frame.bounds.geometry();
+                if frame.id.project != id.project {
+                    return Err(Error::InvalidQuery);
+                }
+                if frame.id == id {
+                    if width.is_some() {
+                        return Err(Error::InvalidQuery);
+                    }
+                    width = Some(w);
+                }
+                if update.execute(params![origin.x, w, project, sql_id(frame.id.number)?])? != 1 {
+                    return Err(Error::QueryReturnedNoRows);
+                }
+            }
+        }
+        let width = width.ok_or(Error::InvalidQuery)?;
+        if width != old_width {
+            scale_comments(&tx, id, width / old_width, 1.)?;
+        }
+        tx.execute(
+            "INSERT INTO frame_metadata(project,frame,points) VALUES(?,?,?)
+                ON CONFLICT(project,frame) DO UPDATE SET points=excluded.points",
+            params![project, number, serde_json::json!(points).to_string()],
+        )?;
+        tx.commit()
+    }
+
+    fn delete_frame(&self, id: FrameId) -> Result<()> {
+        let tx = self.connection.unchecked_transaction()?;
+        let project = sql_id(id.project.0)?;
+        let number = sql_id(id.number)?;
+
+        // Archived originals are read-only project files and outlive their frames.
+        for table in ["comments", "revisions", "frame_metadata"] {
+            tx.execute(
+                &format!("DELETE FROM {table} WHERE project=? AND frame=?"),
+                params![project, number],
+            )?;
+        }
+        if tx.execute(
+            "DELETE FROM frames WHERE project=? AND number=?",
+            params![project, number],
+        )? != 1
+        {
+            return Err(Error::QueryReturnedNoRows);
+        }
+        tx.execute(
+            "UPDATE projects SET next_frame=max(next_frame,?+1) WHERE id=?",
+            params![number, project],
+        )?;
+        tx.commit()
     }
 
     pub fn save(&self, change: Change) -> Result<()> {
@@ -106,34 +183,8 @@ impl Store {
                  ON CONFLICT(project,frame) DO UPDATE SET favorite=?3",
                 params![sql_id(id.project.0)?,sql_id(id.number)?,favorite],
             )?,
-            Change::Layout(id,points,updates)=>{
-                let tx=db.unchecked_transaction()?;
-                let p=sql_id(id.project.0)?;
-                let n=sql_id(id.number)?;
-                let old:f64=tx.query_row("SELECT width FROM frames WHERE project=? AND number=?",params![p,n],|r|r.get(0))?;
-                for frame in updates {
-                    let (origin,width,_)=frame.bounds.geometry();
-                    tx.execute("UPDATE frames SET x=?,width=? WHERE project=? AND number=?",params![origin.x,width,p,sql_id(frame.id.number)?])?;
-                    if frame.id==id && width!=old{
-                        tx.execute("UPDATE comments SET x=x*? WHERE project=? AND frame=?",params![width/old,p,n])?;
-                        tx.execute("UPDATE comment_info SET width=width*? WHERE id IN (SELECT id FROM comments WHERE project=? AND frame=?)",params![width/old,p,n])?;
-                    }
-                }
-                tx.execute("INSERT INTO frame_metadata(project,frame,points) VALUES(?,?,?) ON CONFLICT(project,frame) DO UPDATE SET points=excluded.points",params![p,n,serde_json::json!(points).to_string()])?;
-                return tx.commit()
-            }
-            Change::DeleteFrame(id)=>{
-                let tx=db.unchecked_transaction()?;
-                let (p,n)=(sql_id(id.project.0)?,sql_id(id.number)?);
-                tx.execute("UPDATE projects SET next_frame=max(next_frame,?+1) WHERE id=?",params![n,p])?;
-                // Archived originals are read-only project files, even after the
-                // corresponding placeholder frame has been removed.
-                for table in ["comments","revisions","frame_metadata"]{
-                    tx.execute(&format!("DELETE FROM {table} WHERE project=? AND frame=?"),params![p,n])?;
-                }
-                tx.execute("DELETE FROM frames WHERE project=? AND number=?",params![p,n])?;
-                return tx.commit()
-            }
+            Change::Layout(id, points, updates) => return self.save_layout(id, &points, &updates),
+            Change::DeleteFrame(id) => return self.delete_frame(id),
             Change::Workspace(project, files, revisions) => {
                 return self.save_batch(project, Some(files), revisions);
             }
@@ -255,15 +306,25 @@ fn write_revision(
         ],
     )?;
     if let Some((sx, sy)) = rev.anchor_scale {
-        tx.execute(
-            "UPDATE comments SET x=x*?,y=y*? WHERE project=? AND frame=?",
-            params![sx, sy, project, number],
-        )?;
-        tx.execute(
-            "UPDATE comment_info SET width=width*?,height=height*?
-             WHERE id IN (SELECT id FROM comments WHERE project=? AND frame=?)",
-            params![sx, sy, project, number],
-        )?;
+        scale_comments(tx, rev.frame.id, sx, sy)?;
     }
+    Ok(())
+}
+
+fn scale_comments(tx: &rusqlite::Transaction<'_>, id: FrameId, sx: f64, sy: f64) -> Result<()> {
+    if !sx.is_finite() || !sy.is_finite() || sx <= 0. || sy <= 0. {
+        return Err(Error::InvalidQuery);
+    }
+    let project = sql_id(id.project.0)?;
+    let number = sql_id(id.number)?;
+    tx.execute(
+        "UPDATE comments SET x=x*?,y=y*? WHERE project=? AND frame=?",
+        params![sx, sy, project, number],
+    )?;
+    tx.execute(
+        "UPDATE comment_info SET width=width*?,height=height*?
+         WHERE id IN (SELECT id FROM comments WHERE project=? AND frame=?)",
+        params![sx, sy, project, number],
+    )?;
     Ok(())
 }
