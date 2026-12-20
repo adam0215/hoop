@@ -64,6 +64,7 @@ mod tests {
 
 pub use rune::{Cx, Waker};
 pub mod feedback;
+pub mod live;
 
 /// Keep Rune builders and visual literals in this crate.
 pub struct Surface<'a>(El, &'a Tokens);

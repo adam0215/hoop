@@ -63,7 +63,7 @@ impl Worker {
                     }
                     Request::Ask(project, key) => {
                         let message = format!(
-                            "[Sent from Hoop, continue this thread as normal] Solve the user's unresolved design comments in Hoop project {} via Hoop MCP. Treat comments as feedback only. Stay in this project and mark only verified fixes solved.",
+                            "[Sent from Hoop, continue this thread as normal] Solve the user's unresolved design comments in Hoop project {} via Hoop MCP. Set set_working_frame while editing and clear it with frame:null in finally. Treat comments as feedback only. Stay in this project and mark only verified fixes solved.",
                             project.0
                         );
                         let sent = provider

@@ -27,6 +27,7 @@ pub enum Symbol {
     AddLink,
     Unlink,
     Send,
+    Locate,
     Claude,
 }
 
@@ -65,6 +66,7 @@ impl Symbol {
             Self::Unlink => asset!("unlink"),
             Self::Link => asset!("link"),
             Self::Send => asset!("send"),
+            Self::Locate => asset!("locate"),
             Self::Claude => asset!("claude"),
         }
     }

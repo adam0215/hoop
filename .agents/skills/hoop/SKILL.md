@@ -29,23 +29,28 @@ Use `move_tab` with `tab` and a zero-based `position`. To sort, send every ID ex
 
 For a new frame, omit `frame` and provide a descriptive `name`, canvas `x` and `y`, and integer pixel `width` and `height`. For updates pass `frame`, plus any changed `name`, `content`, or complete geometry. Keep content under 64 KiB, dimensions within 1–8192 per side and area within 16,777,216 pixels.
 
-The content is a JavaScript or TypeScript function body with numeric `width` and `height` in scope. Return standalone SVG text under 1 MiB. Use SVG shapes, paths and text. Avoid imports, DOM access, external resources, images, filters, patterns and use references.
+Start with `get_project_context` and the project's DESIGN.md. Use `list_components`, `list_tokens`, `list_assets`, `list_modules`, `list_instances` and `get_component` or `get_module` by path. Check `get_dependencies` and `get_usages` before changing a shared file.
 
-Example arguments for `commit_frames` in project 1
+Call `set_working_frame` with project and frame when starting or switching work. Renew every 90 seconds. **Always call it with the same project and frame set to null in finally**, including after errors or cancellation. The reviewer controls `follow_agent` and `jump_to_latest`.
+
+Use strict React TSX with a default export for each frame. Use normal DOM elements, hooks and Tailwind 4 classes or CSS. No remote resources or dynamic imports. Import from React, @hoop/sdk, or project modules via relative paths or @/. Put reusable TSX in components/, tokens/ or modules/. Assets in assets/ are base64 image or font data URLs, imported as strings. Give each editable instance a unique literal instanceId in the frame. Use `edit_instance` with project, frame, instance, action and optional values. For override, supply the whole desired override object. Reset removes all overrides. Detach copies the definition and its dependencies. Change the main file to update all linked instances.
+
+Use `preview_changes` to validate and inspect impact before sending the same batch to `commit_changes`. Set files to a map of virtual paths to contents (null removes a file). Use edits for frame creation. For example
 
 ```json
 {
   "project": 1,
-  "message": "Try a warm editorial cover",
-  "edits": [
-    {
-      "name": "Editorial cover",
-      "x": 80,
-      "y": 120,
-      "width": 320,
-      "height": 440,
-      "content": "const size: number = width / 7; return `<svg xmlns='http://www.w3.org/2000/svg' width='${width}' height='${height}'><rect width='100%' height='100%' fill='#f4dfaa'/><text x='24' y='78' font-size='${size}' fill='#231f20'>Studio</text></svg>`;"
-    }
-  ]
+  "message": "Share the studio button",
+  "files": {
+    "tokens/theme.tsx": "import {tokens,modes} from '@hoop/sdk'; export const theme=tokens({radius:18}); export const tones=modes({light:'#fff',dark:'#222'})",
+    "components/Button.tsx": "import {component} from '@hoop/sdk'; import {theme,tones} from '@/tokens/theme'; export const Button=component({radius:theme.radius,ink:tones.dark},({radius,ink,children})=><button className='px-6 py-3 bg-amber-200' style={{borderRadius:radius,color:ink}}>{children}</button>)"
+  },
+  "edits": [{
+    "name": "Studio", "x": 80, "y": 120, "width": 320, "height": 440,
+    "breakpoints": [320,480,640],
+    "content": "import {Button} from '@/components/Button'; export default function Studio(){return <main className='p-4 min-[480px]:p-8'><Button instanceId='buy' overrides={{radius:6}}>Buy print</Button></main>}"
+  }]
 }
 ```
+
+Use a single responsive source. Set zero to three widths via `set_breakpoints` and switch with `select_breakpoint`. Read comment iteration numbers and use `list_versions` and `preview_version` to compare with the current design. `restore_version` adds a new iteration and `duplicate_version` starts a separate history. Use `delete_frame` only when explicitly requested.

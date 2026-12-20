@@ -2,14 +2,14 @@
 //! the renderer or an MCP client on the UI thread.
 use hoop_core::{FrameId, library::Entry};
 use hoop_design::Preview;
-use hoop_ui::desktop::{Desktop, PreviewRequest, Update};
+use hoop_ui::desktop::{Desktop, PreviewRequest, Update, WebRequest};
 use std::{cell::RefCell, collections::BTreeSet, sync::mpsc, thread};
 
 const MAX_PENDING: usize = 16;
 
 struct Job {
     request: PreviewRequest,
-    source: String,
+    source: hoop_core::library::Metadata,
     width: u32,
     height: u32,
 }
@@ -18,22 +18,28 @@ impl Job {
     fn new(entry: &Entry, request: PreviewRequest) -> Option<Self> {
         let id = request.id;
         let meta = entry.meta(id)?;
-        let (_, w, h) = entry.project.frame(id)?.bounds.geometry();
+        let (meta, bounds) = if request.iteration == meta.iteration {
+            (meta, entry.project.frame(id)?.bounds)
+        } else {
+            let version = entry.version(id, request.iteration)?;
+            (&version.meta, version.bounds)
+        };
+        let (_, w, h) = bounds.geometry();
         Some(Self {
             request,
-            source: meta.content.to_string(),
+            source: meta.clone(),
             width: w.round() as u32,
             height: h.round() as u32,
         })
     }
     fn render(&self) -> Option<Preview> {
         let target = self.request.target;
-        match hoop_runtime::Renderer::default().render_at(
-            &self.source,
-            self.width,
-            self.height,
-            target,
-        ) {
+        let document = hoop_runtime::document(
+            self.request.id.number,
+            &self.source.content,
+            &self.source.dependencies,
+        );
+        match hoop_runtime::Renderer::default().web(document, self.width, self.height, target) {
             Ok(p) => Preview::from_rgba(target.0, target.1, p.rgba.clone()),
             Err(e) => {
                 eprintln!("Hoop: preview {:?}: {e}", self.request.id);
@@ -59,7 +65,10 @@ pub fn preload(s: &mut Desktop) {
     }
 }
 
+mod browser;
+
 pub struct Bridge {
+    web: browser::Stream,
     pub threads: Option<crate::threads::Worker>,
     queue: mpsc::SyncSender<Job>,
     pending: RefCell<BTreeSet<FrameId>>,
@@ -69,6 +78,7 @@ pub struct Bridge {
 
 impl Bridge {
     pub fn start(wake: rune::Waker, serve: bool, simulated: bool) -> Self {
+        let web = browser::Stream::new(wake.clone());
         let (queue, rx) = mpsc::sync_channel::<Job>(MAX_PENDING);
         let (tx, ready) = mpsc::sync_channel(2);
         let notify = wake.clone();
@@ -94,6 +104,7 @@ impl Bridge {
             eprintln!("Hoop: cannot start local MCP server: {e}");
         }
         Self {
+            web,
             threads: online.then(|| {
                 let provider = if simulated {
                     hoop_integrations::Codex::simulator(
@@ -123,7 +134,13 @@ impl Bridge {
             pending.insert(request.id);
         }
     }
+    pub fn web(&self, req: WebRequest) -> bool {
+        self.web.send(req)
+    }
     pub fn poll(&mut self) -> Option<Update> {
+        if let Some(update) = self.web.poll() {
+            return Some(update);
+        }
         if let Some(response) = self.threads.as_ref().and_then(|w| w.poll()) {
             return Some(Box::new(move |s| {
                 s.thread_response(response);

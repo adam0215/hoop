@@ -46,6 +46,9 @@ struct Local {
     writer: Option<thread::JoinHandle<()>>,
 }
 impl Host for Local {
+    fn web(&self, req: hoop_ui::desktop::WebRequest) -> bool {
+        self.bridge.as_ref().is_some_and(|b| b.web(req))
+    }
     fn start(&mut self, wake: rune::Waker) {
         let _ = self.status.wake.set(wake.clone());
         let serve = self.updates.is_some();
@@ -275,6 +278,29 @@ fn sample(preload: bool) -> Desktop {
         });
     }
     let id = ProjectId(1);
+    let files = hoop_core::workspace::Files::from([
+        (
+            "components/Action.tsx".into(),
+            include_str!("demo/button.tsx").into(),
+        ),
+        (
+            "tokens/palette.tsx".into(),
+            include_str!("demo/palette.tsx").into(),
+        ),
+    ]);
+    let source = |i: usize, version: u32| {
+        include_str!("demo/print.tsx")
+            .replace("EDITION", ["orbit", "tide", "fold"][i])
+            .replace("ITERATION", &version.to_string())
+            .replace(
+                "LOCAL",
+                if i == 1 {
+                    "overrides={{radius: 6}}"
+                } else {
+                    ""
+                },
+            )
+    };
     let edits = ["Radial study", "Waveform", "Soft geometry"]
         .iter()
         .enumerate()
@@ -291,16 +317,38 @@ fn sample(preload: bool) -> Desktop {
             Some(Edit::Create {
                 name: (*name).into(),
                 bounds,
-                content: include_str!("forma.ts").replace("INDEX", &i.to_string()),
+                content: source(i, if i == 0 { 1 } else { 3 }),
             })
         })
         .collect();
-    library.commit(
+    if let Some(mut rows) = library.stage(
         id,
         edits,
         "Explore three cover directions",
         chrono_now() - 86000,
-    );
+    ) {
+        for row in &mut rows {
+            row.meta.dependencies = files.clone();
+            row.meta.breakpoints = vec![280, 480, 640];
+        }
+        library.publish(id, rows, Some(files));
+    }
+    for (version, message) in [(2, "Add overlapping rings"), (3, "Increase density")] {
+        library.commit(
+            id,
+            vec![Edit::Update {
+                id: FrameId {
+                    project: id,
+                    number: 0,
+                },
+                name: None,
+                bounds: None,
+                content: Some(source(0, version)),
+            }],
+            message,
+            chrono_now() - 86000 + i64::from(version) * 10000,
+        );
+    }
     for (number, body) in [
         "Love this direction.",
         "Try a little more space above the title.",
@@ -353,6 +401,13 @@ fn arrow_key(event: &rune::KeyEvent) -> Option<Arrow> {
 
 fn poll_desktop(s: &mut Desktop, now: f64, tx: &mut rune::Tx) -> bool {
     let changed = s.poll();
+    let (activity, expiry) = s.tick_activity();
+    if let Some(after) = expiry {
+        tx.wake_at(now + after as f64);
+    }
+    if let Some(next) = s.tick_web(now) {
+        tx.wake_at(next);
+    }
     let tip = s.tips().tick(now, tx);
     let expired = s.expire_guides(now);
     let flight = s.tick_gestures(now);
@@ -364,7 +419,7 @@ fn poll_desktop(s: &mut Desktop, now: f64, tx: &mut rune::Tx) -> bool {
     if flight || expired {
         tx.instant();
     }
-    changed || flight || expired || tip
+    changed || flight || expired || tip || activity
 }
 
 fn main() {
@@ -418,6 +473,12 @@ fn main() {
         ("light", |s| s.library.appearance = Appearance::Light),
         ("settings", |s| s.act(Action::Settings)),
         ("canvas", |s| s.act(Action::Open(ProjectId(1)))),
+        ("working", |s| {
+            let project = ProjectId(1);
+            s.act(Action::Open(project));
+            s.library
+                .work(project, Some(FrameId { project, number: 1 }), chrono_now());
+        }),
         ("tabs", |s| {
             use hoop_design::tabs::{Action as TabAction, Controls as TabControls};
             s.act(Action::Open(ProjectId(1)));
@@ -449,6 +510,34 @@ fn main() {
             }
         })
         .on_key_capture(|s, e, tx| {
+            use hoop_design::live::{Input, LiveControls};
+            use rune::Key;
+            if matches!(e.key, Key::Tab) && !e.mods.ctrl && !e.mods.cmd && s.toggle_canvas_ui() {
+                tx.instant();
+                return true;
+            }
+            if s.playing().is_some() && !e.mods.cmd && !e.mods.ctrl {
+                let input = match &e.key {
+                    Key::Escape => {
+                        s.stop();
+                        return true;
+                    }
+                    Key::Text(t) => Input::Text(t.clone()),
+                    Key::Enter => Input::Key("Enter"),
+                    Key::Backspace => Input::Key("Backspace"),
+                    Key::Delete => Input::Key("Delete"),
+                    Key::Left => Input::Key("ArrowLeft"),
+                    Key::Right => Input::Key("ArrowRight"),
+                    Key::Up => Input::Key("ArrowUp"),
+                    Key::Down => Input::Key("ArrowDown"),
+                    Key::Home => Input::Key("Home"),
+                    Key::End => Input::Key("End"),
+                    _ => return false,
+                };
+                s.web_input(input);
+                tx.request_poll();
+                return true;
+            }
             if let Some(arrow) = arrow_key(e) {
                 if let Some(due) = s.nudge(arrow, e.mods.shift, tx.clock()) {
                     tx.instant();
@@ -688,7 +777,7 @@ mod tests {
             name: "Cover".into(),
             bounds: Bounds::new(CanvasPoint { x: 25., y: 120. }, 100., 100.)
                 .map_err(|_| "bounds")?,
-            content: "return '<svg/>'".into(),
+            content: "export default () => <div/>".into(),
         };
         desktop.agent_update(|lib, host| -> Result<(), &'static str> {
             host.save(lib.commit(id, vec![edit], "Cover", 1).ok_or("commit")?);

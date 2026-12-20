@@ -93,7 +93,25 @@ impl Library {
         let (mut origin, w, _) = entry.project.frame(id)?.bounds.geometry();
         let (_, width, height) = version.bounds.geometry();
         if duplicate {
+            // Find the first gap in this row, including when duplicating
+            // an older version that is wider than the current frame.
+            let mut occupied: Vec<_> = entry
+                .project
+                .scene()
+                .0
+                .iter()
+                .map(|f| f.bounds.geometry())
+                .filter(|(p, _, h)| p.y < origin.y + height && p.y + h > origin.y)
+                .map(|(p, w, _)| (p.x, p.x + w))
+                .collect();
+            occupied.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
             origin.x += w + 40.;
+            for (left, right) in occupied {
+                if left >= origin.x + width + 40. {
+                    break;
+                }
+                origin.x = origin.x.max(right + 40.);
+            }
         }
         let bounds = Bounds::new(origin, width, height).ok()?;
         let edit = if duplicate {
