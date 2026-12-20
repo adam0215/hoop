@@ -1,12 +1,16 @@
-use super::{Desktop, Route};
+use super::{Desktop, Route, previews::History};
 use alloc::collections::{BTreeMap, BTreeSet};
-use hoop_core::{FrameId, ProjectId, library::Entry};
+use hoop_core::{
+    Command, FrameId, ProjectId,
+    library::{Change, Entry},
+};
 use hoop_design::board::{Panel, ReviewKind, ReviewRow, Reviews, SidebarControls};
 
 #[derive(Default)]
 pub(super) struct Sidebar {
     panels: BTreeMap<ProjectId, Panel>,
     expanded: BTreeSet<u64>,
+    pub(super) history: History,
 }
 
 impl Desktop {
@@ -21,11 +25,26 @@ impl Desktop {
         let Route::Canvas(id) = self.route else {
             return;
         };
+        self.clear_history_hover();
         if self.panel() == Some(panel) {
             self.sidebar.panels.remove(&id);
         } else {
             self.sidebar.panels.insert(id, panel);
         }
+    }
+
+    pub(super) fn frame_history(&mut self, id: FrameId) {
+        if self.route == Route::Canvas(id.project)
+            && let Some(entry) = self.library.entry_mut(id.project)
+            && entry.project.execute(Command::Select(id)).is_ok()
+        {
+            self.clear_history_hover();
+            self.sidebar.panels.insert(id.project, Panel::History);
+        }
+    }
+
+    pub(super) fn clear_history_hover(&mut self) {
+        self.sidebar.history.hovered = None;
     }
 
     pub(super) fn reviews<'a>(&'a self, entry: &'a Entry) -> Reviews<'a> {
@@ -43,6 +62,7 @@ impl Desktop {
                     time: self.host.time(comment.created),
                     kind: ReviewKind::Comment {
                         id: comment.id,
+                        iteration: comment.iteration,
                         solved: comment.solved,
                         expanded: self.sidebar.expanded.contains(&comment.id),
                         author: comment.author.and_then(|id| {
@@ -56,10 +76,13 @@ impl Desktop {
                 .collect();
         }
         if self.panel() == Some(Panel::History) {
+            let selected = entry.project.selected();
+            self.preload_history(entry);
             reviews.log = entry
                 .log
                 .iter()
                 .rev()
+                .filter(|change| selected.is_none_or(|id| id == change.frame))
                 .map(|change| ReviewRow {
                     frame: change.frame,
                     frame_name: entry.project.frame_name(change.frame).unwrap_or_default(),
@@ -69,6 +92,10 @@ impl Desktop {
                     kind: ReviewKind::Revision {
                         commit: change.commit,
                         iteration: change.iteration,
+                        available: change.snapshot.is_some(),
+                        current: entry
+                            .meta(change.frame)
+                            .is_some_and(|m| m.iteration == change.iteration),
                     },
                 })
                 .collect();
@@ -79,7 +106,48 @@ impl Desktop {
 
 impl SidebarControls for Desktop {
     fn toggle_history(&mut self) {
-        self.toggle_panel(Panel::History);
+        if self.panel() != Some(Panel::History)
+            && let Route::Canvas(project) = self.route
+            && let Some(id) = self
+                .library
+                .entry(project)
+                .and_then(|e| e.project.selected())
+        {
+            self.frame_history(id);
+        } else {
+            self.toggle_panel(Panel::History);
+        }
+    }
+
+    fn hover_version(&mut self, frame: FrameId, iteration: u64, inside: bool) {
+        let version = Some((frame, iteration));
+        if inside
+            && self.route == Route::Canvas(frame.project)
+            && self.panel() == Some(Panel::History)
+        {
+            self.sidebar.history.hovered = version;
+        } else if self.sidebar.history.hovered == version {
+            self.clear_history_hover();
+        }
+    }
+
+    fn use_version(&mut self, frame: FrameId, iteration: u64, duplicate: bool) {
+        if self.route != Route::Canvas(frame.project) || self.panel() != Some(Panel::History) {
+            return;
+        }
+        self.clear_history_hover();
+        if let Some(change) = self
+            .library
+            .use_version(frame, iteration, duplicate, self.host.now())
+        {
+            if duplicate
+                && let Change::Commit(revisions) = &change
+                && let Some(copy) = revisions.first()
+            {
+                self.focus_frame(copy.frame.id, self.available(self.size.get()));
+            }
+            self.host.save(change);
+        }
     }
 
     fn review_frame(&mut self, frame: FrameId, size: (f32, f32)) {
