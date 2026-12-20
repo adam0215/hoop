@@ -61,6 +61,13 @@ impl PendingReply {
 }
 
 impl Request {
+    pub fn reject(self, reason: &str) -> PendingReply {
+        PendingReply {
+            response: self.response,
+            result: Err(reason.into()),
+        }
+    }
+
     /// Apply exactly once from a Rune update, passing the desktop's save sink.
     pub fn apply(
         self,

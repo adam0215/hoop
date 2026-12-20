@@ -346,7 +346,7 @@ impl Store {
     }
 
     /// Coalesce each burst, including its final position on disconnect.
-    pub fn writer(self, rx: Receiver<Change>) -> Result<()> {
+    pub fn writer(&self, rx: &Receiver<Change>) -> Result<()> {
         let mut next = None;
         while let Some(mut change) = next.take().or_else(|| rx.recv().ok()) {
             if let Change::Camera(id, _) = change {
@@ -565,7 +565,8 @@ mod tests {
             assert!(tx.send(event).is_ok());
         }
         drop(tx);
-        store.writer(rx)?;
+        store.writer(&rx)?;
+        drop(store);
         let saved = Store::open(&file)?.load()?;
         assert_eq!(saved.entry(ProjectId(1)).map(|e| e.camera), Some(c));
         assert_eq!(
