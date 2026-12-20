@@ -150,11 +150,11 @@ impl Store {
     }
 
     fn migrate(&self) -> Result<()> {
-        const VERSION: u32 = 5;
+        const VERSION: u32 = 6;
         let version = self.schema_version()?;
         match version {
             VERSION => return Ok(()),
-            0..=4 => {}
+            0..=5 => {}
             _ => return Err(Error::InvalidQuery),
         }
         let tx = self.connection.unchecked_transaction()?;
@@ -235,6 +235,19 @@ impl Store {
                 }
             }
             tx.execute_batch("ALTER TABLE frame_metadata DROP COLUMN content;")?;
+        }
+        if !tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('projects') WHERE name='last_commit')",
+            [],
+            |r| r.get::<_, bool>(0),
+        )? {
+            // The revisions primary key starts with (project,batch). Seed
+            // once from surviving history, then keep the counter on deletion.
+            tx.execute_batch(
+                "ALTER TABLE projects ADD COLUMN last_commit INTEGER NOT NULL DEFAULT 0;
+                 UPDATE projects SET last_commit=COALESCE(
+                    (SELECT MAX(batch) FROM revisions WHERE project=projects.id),0);",
+            )?;
         }
         tx.pragma_update(None, "user_version", VERSION)?;
         self.blobs.commit(tx)
@@ -325,7 +338,7 @@ impl Store {
         // day label without building a second index of the entire library.
         let mut last_day: Option<(chrono::NaiveDate, String)> = None;
         let mut statement = db.prepare(
-            "SELECT id,name,provider,thread_id,created,x,y,zoom
+            "SELECT id,name,provider,thread_id,created,x,y,zoom,last_commit
              FROM projects ORDER BY id",
         )?;
         let projects = statement
@@ -338,6 +351,7 @@ impl Store {
                     files: Files::new(),
                     generation: 0,
                     activity: Default::default(),
+                    last_commit: read_id(r, 8)?,
                     log: Vec::new(),
                     metadata: BTreeMap::new(),
                     comments: Vec::new(),
@@ -586,6 +600,39 @@ impl Store {
         tx.commit()
     }
 
+    fn save_batch(
+        &self,
+        project: ProjectId,
+        files: Option<Files>,
+        revisions: Vec<Revision>,
+    ) -> Result<()> {
+        let tx = self.connection.unchecked_transaction()?;
+        let root = files
+            .map(|mut files| {
+                files.retain(|path, _| !path.starts_with("legacy/"));
+                self.blobs.save_files(&files)
+            })
+            .transpose()?;
+        let batch = revisions.first().map(|rev| rev.log.commit);
+        // Advance the counter once per batch in the same transaction as the
+        // manifest and revisions. File-only saves leave it untouched.
+        if tx.execute(
+            "UPDATE projects SET files=COALESCE(?1,files), last_commit=COALESCE(?2,last_commit)
+             WHERE id=?3 AND (?2 IS NULL OR ?2>last_commit)",
+            params![root, batch.map(sql_id).transpose()?, sql_id(project.0)?],
+        )? != 1
+        {
+            return Err(Error::QueryReturnedNoRows);
+        }
+        for rev in revisions {
+            if rev.frame.id.project != project || Some(rev.log.commit) != batch {
+                return Err(Error::InvalidQuery);
+            }
+            write_revision(&tx, rev, &self.blobs)?;
+        }
+        self.blobs.commit(tx)
+    }
+
     pub fn save(&self, change: Change) -> Result<()> {
         let db = &self.connection;
         let count = match change {
@@ -645,24 +692,14 @@ impl Store {
                 tx.execute("DELETE FROM frames WHERE project=? AND number=?",params![p,n])?;
                 return tx.commit()
             }
-            Change::Workspace(project, mut files, revisions) => {
-                let tx = db.unchecked_transaction()?;
-                files.retain(|path, _| !path.starts_with("legacy/"));
-                let root = self.blobs.save_files(&files)?;
-                if tx.execute("UPDATE projects SET files=? WHERE id=?", params![root, sql_id(project.0)?])? != 1 {
-                    return Err(Error::QueryReturnedNoRows);
-                }
-                for rev in revisions {
-                    write_revision(&tx, rev, &self.blobs)?;
-                }
-                return self.blobs.commit(tx);
+            Change::Workspace(project, files, revisions) => {
+                return self.save_batch(project, Some(files), revisions);
             }
             Change::Commit(revisions) => {
-                let tx = db.unchecked_transaction()?;
-                for rev in revisions {
-                    write_revision(&tx, rev, &self.blobs)?;
-                }
-                return self.blobs.commit(tx);
+                let Some(first) = revisions.first() else {
+                    return Ok(());
+                };
+                return self.save_batch(first.frame.id.project, None, revisions);
             }
             Change::Register(name) => db.execute(
                 "INSERT INTO users(id,name) VALUES(?,?)",
@@ -848,7 +885,7 @@ mod tests {
             "DROP TABLE open_tabs; DROP TABLE tab_session; PRAGMA user_version=1;",
         )?;
         let upgraded = store.load()?;
-        assert_eq!(store.schema_version()?, 5);
+        assert_eq!(store.schema_version()?, 6);
         assert_eq!(upgraded.projects[0].details.name, "Archive");
         assert_eq!(upgraded.tabs.active().project, None);
         store.connection.execute_batch("PRAGMA query_only=ON;")?;
@@ -996,7 +1033,7 @@ mod tests {
         tx.commit()?;
         for _ in 0..2 {
             let library = store.load()?;
-            assert_eq!(store.schema_version()?, 5);
+            assert_eq!(store.schema_version()?, 6);
             assert_eq!(library.tabs.active().project, Some(ProjectId(1)));
             let poster = &library.projects[0];
             assert_eq!(poster.camera.scale(), 0.5);
