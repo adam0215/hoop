@@ -1,6 +1,7 @@
 //! Shared project navigation and review state. Dates are formatted by the host.
+use crate::workspace::{Activity, Files, Snapshot};
 use crate::{Bounds, Camera, CanvasPoint, Command, Frame, FrameId, Project, ProjectId};
-use alloc::{collections::BTreeMap, string::String, vec::Vec};
+use alloc::{collections::BTreeMap, string::String, sync::Arc, vec::Vec};
 
 pub use hoop_domain::{Appearance, Provider, Sort, UserId};
 
@@ -73,6 +74,7 @@ impl User {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Comment {
+    pub iteration: u64,
     pub id: u64,
     pub created: i64,
     pub solved: bool,
@@ -86,6 +88,9 @@ pub struct Comment {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Metadata {
+    pub dependencies: Files,
+    pub breakpoints: Vec<u32>,
+    pub pinned: bool,
     pub favorite: bool,
     pub created: i64,
     pub updated: i64,
@@ -95,6 +100,7 @@ pub struct Metadata {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Log {
+    pub snapshot: Option<Arc<Snapshot>>,
     pub frame: FrameId,
     pub created: i64,
     pub iteration: u64,
@@ -128,6 +134,9 @@ pub struct Revision {
 }
 
 pub struct Entry {
+    pub files: Files,
+    pub generation: u64,
+    pub activity: Activity,
     pub metadata: BTreeMap<FrameId, Metadata>,
     pub log: Vec<Log>,
     pub project: Project,
@@ -172,6 +181,9 @@ pub enum Change {
     Favorite(FrameId, bool),
     Move(FrameId, CanvasPoint),
     Commit(Vec<Revision>),
+    Workspace(ProjectId, Files, Vec<Revision>),
+    Layout(FrameId, Vec<u32>, Vec<Frame>),
+    DeleteFrame(FrameId),
     Register(String),
     FrameCreated(crate::Frame, String),
     Appearance(Appearance),
@@ -240,6 +252,9 @@ impl Library {
                 + 1,
         );
         self.projects.push(Entry {
+            files: Files::new(),
+            generation: 0,
+            activity: Activity::default(),
             metadata: BTreeMap::new(),
             log: Vec::new(),
             project: Project::new(id),
@@ -339,6 +354,7 @@ impl Library {
             return None;
         }
         let comment = Comment {
+            iteration: entry.meta(id).map_or(0, |m| m.iteration),
             id: number,
             author: Some(LOCAL_USER),
             frame: id,
@@ -397,9 +413,10 @@ impl Library {
             .last()
             .map_or(0, |row| row.commit)
             .checked_add(1)?;
-        let mut next = entry.project.frames.len() as u64;
+        let mut next = entry.project.next_number();
         let mut staged = BTreeMap::new();
         let log = |frame, iteration| Log {
+            snapshot: None,
             frame,
             iteration,
             message: message.into(),
@@ -432,7 +449,7 @@ impl Library {
                                 updated: created,
                                 content,
                                 iteration: 1,
-                                favorite: false,
+                                ..Metadata::default()
                             },
                             log: log(id, 1),
                             anchor_scale: None,
@@ -501,17 +518,45 @@ impl Library {
         created: i64,
     ) -> Option<Change> {
         let revisions = self.stage(project, edits, message, created)?;
+        self.publish(project, revisions, None)
+    }
+
+    pub fn publish(
+        &mut self,
+        project: ProjectId,
+        mut revisions: Vec<Revision>,
+        files: Option<Files>,
+    ) -> Option<Change> {
         let entry = self.entry_mut(project)?;
+        let mut next = entry.project.next_number();
         for rev in &revisions {
+            if rev.frame.id.project != project {
+                return None;
+            }
+            if entry.project.frame(rev.frame.id).is_none() {
+                if rev.frame.id.number != next {
+                    return None;
+                }
+                next = next.checked_add(1)?;
+            }
+        }
+        entry.project.reserve_numbers(next);
+        entry.generation += 1;
+        for rev in &mut revisions {
             let id = rev.frame.id;
-            let index = id.number as usize;
-            if index == entry.project.frames.len() {
-                entry.project.frames.push(rev.frame);
-                entry.project.labels.push(rev.name.clone());
-            } else {
+            if let Some(index) = entry.project.index(id) {
                 entry.project.frames[index] = rev.frame;
                 entry.project.labels[index].clone_from(&rev.name);
+            } else {
+                entry.project.frames.push(rev.frame);
+                entry.project.labels.push(rev.name.clone());
             }
+            rev.log.snapshot = Some(Arc::new(Snapshot {
+                meta: rev.meta.clone(),
+                name: rev.name.clone(),
+                bounds: rev.frame.bounds,
+            }));
+            entry.activity.latest = Some(id);
             if let Some((sx, sy)) = rev.anchor_scale {
                 for comment in entry.comments.iter_mut().filter(|c| c.frame == id) {
                     comment.point.x *= sx;
@@ -522,6 +567,11 @@ impl Library {
             entry.log.push(rev.log.clone());
             entry.metadata.insert(id, rev.meta.clone());
         }
-        Some(Change::Commit(revisions))
+        if let Some(files) = files {
+            entry.files = files.clone();
+            Some(Change::Workspace(project, files, revisions))
+        } else {
+            Some(Change::Commit(revisions))
+        }
     }
 }

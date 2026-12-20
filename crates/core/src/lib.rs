@@ -2,6 +2,7 @@
 #![no_std]
 extern crate alloc;
 pub mod tabs;
+pub mod workspace;
 use alloc::{format, string::String, vec::Vec};
 pub use hoop_canvas::{
     Bounds, Camera, CanvasPoint, InvalidGeometry, ScreenPoint, ScreenRect, Viewport,
@@ -32,6 +33,7 @@ impl From<InvalidGeometry> for Error {
 pub struct Project {
     id: ProjectId,
     frames: Vec<Frame>,
+    next: u64,
     // Keep labels outside the densely scanned geometry buffer.
     labels: Vec<String>,
     selected: Option<FrameId>,
@@ -43,6 +45,7 @@ impl Project {
         Self {
             id,
             frames: Vec::new(),
+            next: 0,
             labels: Vec::new(),
             selected: None,
         }
@@ -59,17 +62,30 @@ impl Project {
         self.selected
     }
 
-    pub fn frame(&self, id: FrameId) -> Option<&Frame> {
-        self.frames
-            .get(usize::try_from(id.number).ok()?)
-            .filter(|f| f.id == id)
+    pub fn next_number(&self) -> u64 {
+        self.next
     }
 
+    pub fn reserve_numbers(&mut self, next: u64) {
+        self.next = self.next.max(next);
+    }
+
+    fn index(&self, id: FrameId) -> Option<usize> {
+        if id.project != self.id {
+            return None;
+        }
+        if let Ok(i) = usize::try_from(id.number)
+            && self.frames.get(i).is_some_and(|f| f.id == id)
+        {
+            return Some(i);
+        }
+        self.frames.binary_search_by_key(&id, |f| f.id).ok()
+    }
+    pub fn frame(&self, id: FrameId) -> Option<&Frame> {
+        self.frames.get(self.index(id)?)
+    }
     pub fn frame_name(&self, id: FrameId) -> Option<&str> {
-        self.frame(id)?;
-        self.labels
-            .get(usize::try_from(id.number).ok()?)
-            .map(String::as_str)
+        self.labels.get(self.index(id)?).map(String::as_str)
     }
 
     pub fn execute(&mut self, command: Command<'_>) -> Result<FrameId, Error> {
@@ -78,8 +94,9 @@ impl Project {
                 // Slots are append-only. Never recycle an ID when adding deletion.
                 let id = FrameId {
                     project: self.id,
-                    number: self.frames.len() as u64,
+                    number: self.next,
                 };
+                self.next = self.next.checked_add(1).ok_or(Error::InvalidGeometry)?;
                 let label = match name.map(str::trim).filter(|s| !s.is_empty()) {
                     Some(name) => String::from(name),
                     None => format!("Variant {}", id.number + 1),
@@ -89,12 +106,8 @@ impl Project {
                 Ok(id)
             }
             Command::Move(id, origin) => {
-                let slot = usize::try_from(id.number).map_err(|_| Error::UnknownFrame)?;
-                let frame = self
-                    .frames
-                    .get_mut(slot)
-                    .filter(|f| f.id == id)
-                    .ok_or(Error::UnknownFrame)?;
+                let slot = self.index(id).ok_or(Error::UnknownFrame)?;
+                let frame = &mut self.frames[slot];
                 frame.bounds = frame.bounds.moved(origin)?;
                 Ok(id)
             }

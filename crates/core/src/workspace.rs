@@ -1,0 +1,187 @@
+//! Project files are immutable shared blobs. Changing the directory only
+//! replaces references. Historical frames retain exactly their imported files.
+use crate::{
+    Bounds, FrameId, ProjectId,
+    library::{Change, Edit, Entry, Library, Metadata},
+};
+use alloc::{collections::BTreeMap, format, string::String, sync::Arc, vec, vec::Vec};
+
+pub type Files = BTreeMap<String, Arc<str>>;
+pub const EMPTY: &str = "export default function Empty() { return null }";
+pub fn path(id: FrameId) -> String {
+    format!("frames/{}.tsx", id.number)
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct Snapshot {
+    pub meta: Metadata,
+    pub name: String,
+    pub bounds: Bounds,
+}
+#[derive(Default, Debug)]
+pub struct Activity {
+    pub working: Option<FrameId>,
+    pub expires: i64,
+    pub latest: Option<FrameId>,
+    pub follow: bool,
+    pub focus: Option<FrameId>,
+    pub hidden: bool,
+}
+impl Entry {
+    pub fn version(&self, id: FrameId, iteration: u64) -> Option<&Snapshot> {
+        self.log
+            .iter()
+            .rev()
+            .find(|row| row.frame == id && row.iteration == iteration)?
+            .snapshot
+            .as_deref()
+    }
+    pub fn work(&mut self, frame: Option<FrameId>, now: i64) -> Option<()> {
+        if let Some(id) = frame {
+            self.project.frame(id)?;
+        }
+        if self.activity.follow && self.activity.working != frame {
+            self.activity.focus = frame
+        }
+        self.activity.working = frame;
+        self.activity.expires = now + 120;
+        Some(())
+    }
+    pub fn follow(&mut self, on: bool) {
+        self.activity.follow = on;
+        self.activity.focus = if on { self.activity.working } else { None };
+    }
+    pub fn latest(&self) -> Option<FrameId> {
+        self.activity
+            .latest
+            .or_else(|| self.log.last().map(|l| l.frame))
+    }
+}
+impl Library {
+    pub fn delete_frame(&mut self, id: FrameId) -> Option<Change> {
+        let entry = self.entry_mut(id.project)?;
+        let index = entry.project.index(id)?;
+        entry.project.frames.remove(index);
+        entry.project.labels.remove(index);
+        if entry.project.selected() == Some(id) {
+            entry.project.clear_selection()
+        }
+        entry.metadata.remove(&id);
+        entry.comments.retain(|c| c.frame != id);
+        entry.log.retain(|l| l.frame != id);
+        for slot in [
+            &mut entry.activity.latest,
+            &mut entry.activity.working,
+            &mut entry.activity.focus,
+        ] {
+            if *slot == Some(id) {
+                *slot = None
+            }
+        }
+        entry.generation += 1;
+        Some(Change::DeleteFrame(id))
+    }
+
+    pub fn use_version(
+        &mut self,
+        id: FrameId,
+        iteration: u64,
+        duplicate: bool,
+        now: i64,
+    ) -> Option<Change> {
+        let entry = self.entry(id.project)?;
+        let version = entry.version(id, iteration)?;
+        let (mut origin, w, _) = entry.project.frame(id)?.bounds.geometry();
+        let (_, width, height) = version.bounds.geometry();
+        if duplicate {
+            origin.x += w + 40.;
+        }
+        let bounds = Bounds::new(origin, width, height).ok()?;
+        let edit = if duplicate {
+            Edit::Create {
+                name: format!("{} · v{}", version.name, iteration),
+                bounds,
+                content: version.meta.content.clone(),
+            }
+        } else {
+            Edit::Update {
+                id,
+                name: Some(version.name.clone()),
+                bounds: Some(bounds),
+                content: Some(version.meta.content.clone()),
+            }
+        };
+        let verb = if duplicate { "Duplicate" } else { "Restore" };
+        let mut revisions =
+            self.stage(id.project, vec![edit], &format!("{verb} v{iteration}"), now)?;
+        let meta = &mut revisions.first_mut()?.meta;
+        meta.breakpoints = version.meta.breakpoints.clone();
+        meta.dependencies = version.meta.dependencies.clone();
+        // Pin only when applying live resources would change the old design.
+        meta.pinned = meta
+            .dependencies
+            .iter()
+            .any(|(p, s)| entry.files.get(p) != Some(s));
+        self.publish(id.project, revisions, None)
+    }
+
+    /// Keep the leading edge fixed. Every origin beyond the trailing edge
+    /// moves by the full width delta. Origins in between move proportionally.
+    pub fn breakpoint(
+        &mut self,
+        id: FrameId,
+        points: Option<Vec<u32>>,
+        width: Option<u32>,
+    ) -> Option<Change> {
+        let entry = self.entry_mut(id.project)?;
+        let (origin, w, h) = entry.project.frame(id)?.bounds.geometry();
+        let mut points = points.unwrap_or_else(|| {
+            entry
+                .meta(id)
+                .map(|m| m.breakpoints.clone())
+                .unwrap_or_default()
+        });
+        points.sort_unstable();
+        if !valid_points(&points, h) || width.is_some_and(|x| !points.contains(&x)) {
+            return None;
+        }
+        let next = width.map_or(w, f64::from);
+        let mut updates = Vec::new();
+        for f in entry.project.scene().0 {
+            let (mut p, fw, fh) = f.bounds.geometry();
+            let bounds = if f.id == id {
+                Bounds::new(origin, next, h).ok()?
+            } else {
+                if next == w || p.x <= origin.x {
+                    continue;
+                }
+                p.x += (next - w) * ((p.x - origin.x) / w).min(1.);
+                Bounds::new(p, fw, fh).ok()?
+            };
+            updates.push(crate::Frame { id: f.id, bounds });
+        }
+        for f in &updates {
+            let index = entry.project.index(f.id)?;
+            entry.project.frames[index] = *f;
+        }
+        for c in entry.comments.iter_mut().filter(|c| c.frame == id) {
+            c.point.x *= next / w;
+            if let Some((a, _)) = &mut c.area {
+                *a *= next / w;
+            }
+        }
+        entry.metadata.entry(id).or_default().breakpoints = points.clone();
+        entry.generation += 1;
+        Some(Change::Layout(id, points, updates))
+    }
+
+    pub fn work(&mut self, project: ProjectId, frame: Option<FrameId>, now: i64) -> Option<()> {
+        self.entry_mut(project)?.work(frame, now)
+    }
+}
+pub fn valid_points(points: &[u32], height: f64) -> bool {
+    points.len() <= 3
+        && points.windows(2).all(|p| p[0] < p[1])
+        && points
+            .iter()
+            .all(|w| (1..=8192).contains(w) && f64::from(*w) * height <= 16_777_216.)
+}
