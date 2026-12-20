@@ -52,7 +52,7 @@ impl Gestures {
                 .project
                 .frame(id)
                 .map_or(0., |f| f.bounds.geometry().1),
-            hidden: entry.activity.hidden,
+            hidden: !entry.canvas_ui(),
             working: entry.activity.working == Some(id),
             menu: self
                 .menu
@@ -65,7 +65,7 @@ impl Gestures {
     pub fn reconcile(&mut self, library: &Library) {
         if let Some((id, menu)) = self.menu
             && library.entry(id.project).is_none_or(|entry| {
-                entry.activity.hidden
+                !entry.canvas_ui()
                     || entry.project.frame(id).is_none()
                     || (menu == FrameMenu::Breakpoints
                         && entry
@@ -217,7 +217,7 @@ impl Desktop {
             let hint = Placement::at_rest(frame, entry.project.scene().0);
             return surface.guides(c, hint.guides(padded), size);
         }
-        if !entry.activity.hidden
+        if entry.canvas_ui()
             && let Some(id) = self.gestures.info
             && let Some(frame) = entry.project.frame(id)
             && let Ok(v) = padded.viewport((size.0 + 2. * PAD).into(), (size.1 + 2. * PAD).into())

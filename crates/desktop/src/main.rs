@@ -539,14 +539,18 @@ fn main() {
     spec.fonts = &[hoop_design::SERIF];
     spec.families = ("Geist Serif", "ui-monospace");
     spec.scenes = &[
-        ("dark", |s| s.library.appearance = Appearance::Dark),
+        ("dark", |s| {
+            let _ = s.library.set_appearance(Appearance::Dark);
+        }),
         ("empty", |s| {
             let mut library = Library::default();
             library.register("Alma Lind");
             *s = Desktop::new(library, Box::new(Local::default()));
         }),
         ("new", |s| s.act(Action::New)),
-        ("light", |s| s.library.appearance = Appearance::Light),
+        ("light", |s| {
+            let _ = s.library.set_appearance(Appearance::Light);
+        }),
         ("settings", |s| s.act(Action::Settings)),
         ("canvas", |s| s.act(Action::Open(ProjectId(1)))),
         ("working", |s| {
@@ -818,7 +822,7 @@ mod tests {
         });
         drop(rt);
         let reopened = open(path.clone(), false)?;
-        assert_eq!(reopened.library.appearance, Appearance::System);
+        assert_eq!(reopened.library.appearance(), Appearance::System);
         assert_eq!(reopened.library.users[&LOCAL_USER].name, "Alma");
         drop(reopened);
         fs::remove_file(path)?;
@@ -967,7 +971,7 @@ mod tests {
                 .map(|u| u.name.as_str()),
             Some("Adam")
         );
-        assert_eq!(reopened.library.appearance, Appearance::Dark);
+        assert_eq!(reopened.library.appearance(), Appearance::Dark);
         assert_eq!(
             reopened.library.entry(id).map(|p| p.camera),
             Some(Camera::default().pan(120., -300.))
@@ -1084,13 +1088,13 @@ mod tests {
         );
         click(&mut rt, "settings");
         click(&mut rt, "light");
-        assert_eq!(rt.state.library.appearance, Appearance::Light);
+        assert_eq!(rt.state.library.appearance(), Appearance::Light);
         click(&mut rt, "dark");
         rt.set_system_dark(false);
         rt.frame(0.016);
-        assert!(rt.state.library.appearance.dark(rt.env().system_dark));
+        assert!(rt.state.library.appearance().dark(rt.env().system_dark));
         click(&mut rt, "system");
-        assert!(!rt.state.library.appearance.dark(rt.env().system_dark));
+        assert!(!rt.state.library.appearance().dark(rt.env().system_dark));
         click(&mut rt, "back");
         assert_eq!(rt.state.route(), Route::Home);
     }
@@ -1112,7 +1116,7 @@ mod tests {
         click(&mut rt, "back");
         click(&mut rt, "project-1");
         assert!(rt.find("comments-panel").is_some());
-        assert_eq!(rt.state.library.appearance, Appearance::Dark);
+        assert_eq!(rt.state.library.appearance(), Appearance::Dark);
     }
 
     #[test]

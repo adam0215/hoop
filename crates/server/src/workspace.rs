@@ -251,33 +251,31 @@ pub fn snapshot(v: &Value, lib: &Library) -> Result<Output, String> {
     let e = lib
         .entry(ProjectId(number(v, "project")?))
         .ok_or("Unknown project")?;
-    let draft = Library {
-        projects: vec![Entry {
-            files: e.files.clone(),
-            generation: e.generation,
-            last_commit: e.last_commit,
-            activity: Default::default(),
-            project: e.project.clone(),
-            metadata: e.metadata.clone(),
-            details: e.details.clone(),
-            camera: e.camera,
-            comments: Vec::new(),
-            log: if v.get("iteration").is_some() {
-                let id = frame(v)?;
-                let iteration = number(v, "iteration")?;
-                e.log
-                    .iter()
-                    .rev()
-                    .find(|row| row.frame == id && row.iteration == iteration)
-            } else {
-                e.log.last()
-            }
-            .cloned()
-            .into_iter()
-            .collect(),
-        }],
-        ..Default::default()
-    };
+    let mut draft = Library::default();
+    draft.projects.push(Entry {
+        files: e.files.clone(),
+        generation: e.generation,
+        last_commit: e.last_commit,
+        activity: Default::default(),
+        project: e.project.clone(),
+        metadata: e.metadata.clone(),
+        details: e.details.clone(),
+        camera: e.camera,
+        comments: Vec::new(),
+        log: if v.get("iteration").is_some() {
+            let id = frame(v)?;
+            let iteration = number(v, "iteration")?;
+            e.log
+                .iter()
+                .rev()
+                .find(|row| row.frame == id && row.iteration == iteration)
+        } else {
+            e.log.last()
+        }
+        .cloned()
+        .into_iter()
+        .collect(),
+    });
     Ok(Output {
         draft: Some(Box::new(draft)),
         ..Value::Null.into()
@@ -809,20 +807,18 @@ pub fn command(
         }
         "follow_agent" | "set_canvas_ui" => {
             let enabled = enabled()?;
-            if tool == "set_canvas_ui" && !enabled && lib.tabs.draft {
-                return Err("Finish the current comment draft before hiding the canvas UI".into());
-            }
-            let e = lib.entry_mut(project()?).ok_or("Unknown project")?;
             if tool == "follow_agent" {
-                e.follow(enabled)
+                lib.entry_mut(project()?)
+                    .ok_or("Unknown project")?
+                    .follow(enabled);
             } else {
-                e.activity.hidden = !enabled
+                lib.set_canvas_ui(project()?, enabled)?;
             }
             json!({"enabled":enabled})
         }
         "get_activity" => {
             let e = lib.entry(project()?).ok_or("Unknown project")?;
-            json!({"playing":e.activity.playing.map(|id|id.number),"working":e.activity.working.filter(|_|now<e.activity.expires).map(|id|id.number),"latest":e.latest().map(|id|id.number),"follow":e.activity.follow,"canvas_ui":!e.activity.hidden})
+            json!({"playing":e.activity.playing.map(|id|id.number),"working":e.activity.working.filter(|_|now<e.activity.expires).map(|id|id.number),"latest":e.latest().map(|id|id.number),"follow":e.activity.follow,"canvas_ui":e.canvas_ui()})
         }
         "jump_to_latest" => {
             let id = lib

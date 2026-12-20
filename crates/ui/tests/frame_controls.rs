@@ -314,13 +314,59 @@ fn frame_menu_dismisses_and_only_confirmation_deletes() -> Result<(), &'static s
 }
 
 #[test]
+fn hiding_controls_releases_tab_overflow_for_space_pan() -> Result<(), &'static str> {
+    use hoop_core::tabs::Command;
+
+    for agent in [false, true] {
+        let mut rt = canvas(&Recorder::default())?;
+        rt.update(|s, _| {
+            for _ in 1..8 {
+                s.agent_update(|lib, _| {
+                    assert!(hoop_mcp::tab(lib, Command::New(Some(FRAME.project))).is_ok());
+                });
+            }
+        });
+        rt.frame(0.016);
+        click(&mut rt, "tab-overflow");
+        assert!(rt.find("hidden-tabs").is_some());
+        assert!(!rt.state.shortcut(" ", true));
+
+        rt.update(|s, _| {
+            if agent {
+                s.agent_update(|lib, _| assert!(lib.set_canvas_ui(FRAME.project, false).is_ok()));
+            } else {
+                assert!(s.toggle_canvas_ui());
+            }
+        });
+        rt.frame(0.016);
+        assert!(rt.find("tab-bar").is_none());
+        assert!(rt.state.shortcut(" ", true));
+
+        let start = rt.state.library.tabs.active().camera;
+        rt.pointer_down(180., 250.);
+        rt.pointer_move(220., 250.);
+        rt.frame(0.016);
+        assert_eq!(rt.state.library.tabs.active().camera, start.pan(40., 0.));
+        rt.pointer_up(220., 250.);
+        rt.update(|s, _| {
+            assert!(s.shortcut(" ", false));
+            assert!(s.toggle_canvas_ui());
+        });
+        rt.frame(0.016);
+        assert!(rt.find("tab-bar").is_some());
+        assert!(rt.find("hidden-tabs").is_none());
+    }
+    Ok(())
+}
+
+#[test]
 fn hiding_controls_dismisses_the_menu_but_keeps_the_artwork() -> Result<(), &'static str> {
     let mut rt = canvas(&Recorder::default())?;
     click(&mut rt, "frame-1-0-more");
     for hidden in [true, false] {
         rt.update(|s, _| {
             s.agent_update(|library, _| {
-                library.projects[0].activity.hidden = hidden;
+                assert!(library.set_canvas_ui(FRAME.project, !hidden).is_ok());
             })
         });
         rt.frame(0.016);
@@ -359,7 +405,7 @@ fn live_controls_match_agent_state_and_close_stale_sessions() -> Result<(), &'st
             let e = &mut lib.projects[0];
             e.play(None);
             e.activity.expires = 1;
-            e.activity.hidden = false;
+            assert!(lib.set_canvas_ui(FRAME.project, true).is_ok());
         });
         assert_eq!(s.tick_activity(), (true, None));
         assert!(!s.web_ready(0, Err(())));
@@ -398,6 +444,9 @@ fn hidden_artwork_never_starts_a_draft_and_native_comments_end_web_input()
     assert!(!rt.state.web_focused());
     assert_eq!(rt.state.playing(), None);
     assert!(!rt.state.toggle_canvas_ui());
+    rt.update(|s, _| {
+        s.agent_update(|lib, _| assert!(lib.set_canvas_ui(FRAME.project, false).is_err()));
+    });
     let other = FrameId { number: 1, ..FRAME };
     rt.update(|s, _| s.agent_update(|lib, _| assert!(lib.delete_frame(other).is_none())));
     rt.frame(0.016);

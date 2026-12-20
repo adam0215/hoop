@@ -143,22 +143,15 @@ impl Desktop {
         None
     }
     pub fn toggle_canvas_ui(&mut self) -> bool {
-        if let Route::Canvas(id) = self.route
-            && !self.drafting()
-            && let Some(e) = self.library.entry_mut(id)
-        {
-            e.activity.hidden = !e.activity.hidden;
-            self.interrupt_gesture();
-            self.clear_history_hover();
-            self.tips.clear();
-            self.close_threads();
-            self.overflow = false;
-            return true;
-        }
-        false
+        let Route::Canvas(id) = self.route else {
+            return false;
+        };
+        let enabled = self.hidden();
+        self.update_library(|lib, _| lib.set_canvas_ui(id, enabled))
+            .is_ok()
     }
     pub(super) fn hidden(&self) -> bool {
-        matches!(self.route, Route::Canvas(id) if self.library.entry(id).is_some_and(|e|e.activity.hidden))
+        matches!(self.route, Route::Canvas(id) if self.library.entry(id).is_some_and(|e| !e.canvas_ui()))
     }
     pub fn tick_activity(&mut self) -> (bool, Option<u64>) {
         let Route::Canvas(id) = self.route else {

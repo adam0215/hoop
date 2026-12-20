@@ -164,7 +164,7 @@ pub struct Library {
     pub users: BTreeMap<UserId, User>,
     /// Append-only, in ascending ID order. Sort the view via search_indices.
     pub projects: Vec<Entry>,
-    pub appearance: Appearance,
+    appearance: Appearance,
 }
 
 /// Navigation request. The desktop persists any resulting tab or camera change.
@@ -195,6 +195,33 @@ pub enum Change {
 }
 
 impl Library {
+    /// Restore the project index before loading canvases. No changes need saving.
+    pub fn restore(
+        tabs: crate::tabs::Tabs,
+        last_comment: u64,
+        users: BTreeMap<UserId, User>,
+        projects: Vec<Entry>,
+        appearance: Appearance,
+    ) -> Self {
+        Self {
+            tabs,
+            last_comment,
+            users,
+            projects,
+            appearance,
+        }
+    }
+
+    pub fn appearance(&self) -> Appearance {
+        self.appearance
+    }
+
+    #[must_use = "save the returned preference change"]
+    pub fn set_appearance(&mut self, appearance: Appearance) -> Change {
+        self.appearance = appearance;
+        Change::Appearance(appearance)
+    }
+
     pub fn register(&mut self, name: &str) -> Option<Change> {
         if name.contains('\0') || self.users.contains_key(&LOCAL_USER) {
             return None;

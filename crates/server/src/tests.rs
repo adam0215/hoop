@@ -328,6 +328,47 @@ fn recovery_reads_unsaved_designs_but_blocks_changes_and_navigation() -> Result<
 }
 
 #[test]
+fn appearance_changes_round_trip_and_reject_unknown_modes() -> Result<(), String> {
+    use hoop_core::library::Appearance;
+
+    let state = RefCell::new(Library::default());
+    let saved = RefCell::new(Vec::new());
+    let renderer = Renderer::default();
+    let invoke = |name: &str, args: Value| {
+        call(
+            json!({"name": name, "arguments": args}),
+            &|request| {
+                request
+                    .apply(
+                        &mut state.borrow_mut(),
+                        |change| saved.borrow_mut().push(change),
+                        details,
+                    )
+                    .finish(|_| Ok(()));
+            },
+            &renderer,
+        )
+    };
+    for (mode, key) in [
+        (Appearance::Light, "light"),
+        (Appearance::Dark, "dark"),
+        (Appearance::System, "system"),
+    ] {
+        invoke("set_appearance", json!({"appearance":key}))?;
+        assert_eq!(state.borrow().appearance(), mode);
+        assert!(matches!(saved.take().as_slice(), [Change::Appearance(a)] if *a == mode));
+        assert_eq!(
+            invoke("list_projects", json!({}))?["structuredContent"]["appearance"],
+            key
+        );
+    }
+    assert!(invoke("set_appearance", json!({"appearance":"unknown"})).is_err());
+    assert_eq!(state.borrow().appearance(), Appearance::System);
+    assert!(saved.borrow().is_empty());
+    Ok(())
+}
+
+#[test]
 fn tab_tools_validate_before_saving_and_preserve_ids() -> Result<(), String> {
     let state = RefCell::new(Library::default());
     let saved = RefCell::new(Vec::new());
