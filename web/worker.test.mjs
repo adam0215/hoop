@@ -1,7 +1,22 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { createInterface } from 'node:readline'
+
+test('worker exits cleanly if the desktop closes the reply pipe', async () => {
+  const child = spawn(process.execPath, ['worker.mjs'], {
+    cwd: import.meta.dirname,
+    stdio: ['pipe', 'pipe', 'inherit'],
+    timeout: 5000,
+  })
+  const closed = once(child, 'close')
+  child.stdout.destroy()
+  child.stdin.write('{"op":"close","session":"gone"}\n')
+  const [code, signal] = await closed
+  assert.equal(signal, null)
+  assert.equal(code, 0)
+})
 
 // Exercise the real sandbox and capture path, including repeated use of the
 // same worker. Comparing PNG bytes catches missing frames and stale pixels.

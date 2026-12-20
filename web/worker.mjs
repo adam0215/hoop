@@ -381,7 +381,15 @@ async function handle(request) {
   return render(request)
 }
 const lines = createInterface({ input: process.stdin, crlfDelay: Infinity })
+// The desktop can quit while a preview is rendering. Finish through the
+// normal shutdown path so Playwright can close Chromium and its profile.
+process.stdout.on('error', (error) => {
+  if (error.code !== 'EPIPE') throw error
+  lines.close()
+  process.stdin.destroy()
+})
 for await (const line of lines) {
+  if (process.stdout.destroyed) break
   const timeout = setTimeout(async () => {
     setTimeout(() => process.exit(124), 1000)
     try {
