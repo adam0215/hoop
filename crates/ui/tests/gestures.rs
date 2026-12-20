@@ -479,3 +479,72 @@ fn arrow_guides_require_exact_matches_and_expire_after_the_last_step() -> Result
     assert!(rt.find("guide-y").is_none() && rt.find("gap-x-1-band").is_none());
     Ok(())
 }
+
+#[test]
+fn draft_follows_agent_resizes_and_survives_settings() -> Result<(), &'static str> {
+    use hoop_core::library::Destination;
+    use rune::{Key, KeyEvent};
+    let id = FrameId {
+        project: ProjectId(1),
+        number: 0,
+    };
+    for area in [false, true] {
+        let host = Recorder::default();
+        let mut rt = canvas(&host)?;
+        let end = if area { (300., 440.) } else { (260., 380.) };
+        rt.pointer_down(260., 380.);
+        rt.frame(0.016);
+        rt.pointer_move(end.0, end.1);
+        rt.frame(0.016);
+        rt.pointer_up(end.0, end.1);
+        rt.frame(0.016);
+        rt.key(KeyEvent {
+            key: Key::Text("Keep my draft".into()),
+            mods: Default::default(),
+        });
+        rt.frame(0.016);
+        if area {
+            rt.update(|s, _| s.act(Action::Settings));
+            rt.frame(0.016);
+        }
+        let bounds =
+            Bounds::new(CanvasPoint { x: 140., y: 100. }, 100., 150.).map_err(|_| "bounds")?;
+        rt.update(|s, _| {
+            s.agent_update(|lib, host| {
+                let edit = Edit::Update {
+                    id,
+                    name: None,
+                    content: None,
+                    bounds: Some(bounds),
+                };
+                if let Some(change) = lib.commit(id.project, vec![edit], "Resize", 2) {
+                    host.save(change);
+                }
+                lib.add(host.local_details("Second".into()), ThreadId(0));
+            });
+            assert!(
+                s.show_destination(Destination::Project(ProjectId(2)))
+                    .is_err()
+            );
+            if area {
+                s.act(Action::Back);
+            }
+        });
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        assert!(rt.find("comment-input").is_some());
+        rt.key(KeyEvent {
+            key: Key::Enter,
+            mods: Default::default(),
+        });
+        rt.frame(0.016);
+        let entry = rt.state.library.entry(id.project).ok_or("entry")?;
+        let c = entry.comments.first().ok_or("missing comment")?;
+        assert_eq!(c.text, "Keep my draft");
+        assert_eq!(c.point, CanvasPoint { x: 80., y: 120. });
+        assert_eq!(c.area, area.then_some((20., 30.)));
+        assert!(matches!(host.0.borrow().last(), Some(Change::Comment(_))));
+    }
+    Ok(())
+}

@@ -296,7 +296,11 @@ impl Controls for Desktop {
             return;
         }
         if matches!(action, Action::Open(_) | Action::Back | Action::Settings) {
-            self.cancel_draft();
+            let settings_round_trip = matches!(action, Action::Settings)
+                || (self.route == Route::Settings && matches!(action, Action::Back));
+            if !settings_round_trip || !self.composing() {
+                self.cancel_draft();
+            }
             self.gestures = Default::default();
         }
         let menu = self.menu;
