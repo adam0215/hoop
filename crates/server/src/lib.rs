@@ -2,6 +2,8 @@
 //! A single background worker bounds concurrent rendering, dispatches requests
 //! in order and never holds a library lock while waiting for the UI.
 mod annotate;
+mod arguments;
+mod catalog;
 mod tools;
 mod transport;
 mod workspace;
@@ -22,7 +24,6 @@ const ADDRESS: &str = "127.0.0.1:39741";
 const VERSION: &str = "2025-11-25";
 
 pub struct Request {
-    params: Value,
     phase: workspace::Phase,
     response: Sender<Result<Output, String>>,
     expires: Instant,
@@ -33,6 +34,7 @@ struct Output {
     image: Option<annotate::FrameImage>,
     focus: Option<Destination>,
 }
+
 impl From<Value> for Output {
     fn from(data: Value) -> Self {
         Self {
@@ -69,7 +71,7 @@ impl Request {
         let result = if Instant::now() >= self.expires {
             Err("Hoop did not respond".into())
         } else {
-            tools::recover(&self.params, &self.phase, library)
+            tools::recover(&self.phase, library)
         };
         PendingReply {
             response: self.response,
@@ -88,9 +90,13 @@ impl Request {
             Err("Hoop did not respond".into())
         } else {
             match self.phase {
-                workspace::Phase::Read => workspace::snapshot(&self.params["arguments"], library),
+                workspace::Phase::Read(scope) | workspace::Phase::Discover(scope) => {
+                    workspace::snapshot(scope, library)
+                }
                 workspace::Phase::Publish(batch) => batch.publish(library, save),
-                workspace::Phase::Normal => tools::run(self.params, library, save, details),
+                workspace::Phase::Normal(action, args) => {
+                    tools::run(action, &args, library, save, details)
+                }
             }
         };
         PendingReply {
@@ -152,7 +158,7 @@ fn rpc(mut value: Value, send: &impl Fn(Request), renderer: &Renderer) -> Option
             json!({"protocolVersion":version,"capabilities":{"tools":{}},"serverInfo":{"name":"hoop","version":env!("CARGO_PKG_VERSION")}})
         }
         "ping" => json!({}),
-        "tools/list" => json!({"tools":tools::list()}),
+        "tools/list" => json!({"tools":catalog::list()}),
         "tools/call" => {
             if !params["name"].is_string() {
                 return Some(error(id, -32602, "Missing tool name"));
@@ -170,14 +176,9 @@ fn rpc(mut value: Value, send: &impl Fn(Request), renderer: &Renderer) -> Option
     Some(json!({"jsonrpc":"2.0","id":id,"result":result}))
 }
 
-fn dispatch(
-    params: Value,
-    phase: workspace::Phase,
-    send: &impl Fn(Request),
-) -> Result<Output, String> {
+fn dispatch(phase: workspace::Phase, send: &impl Fn(Request)) -> Result<Output, String> {
     let (response, rx) = channel();
     send(Request {
-        params,
         phase,
         response,
         expires: Instant::now() + WAIT,
@@ -185,27 +186,28 @@ fn dispatch(
     rx.recv_timeout(WAIT).map_err(|_| "Hoop did not respond")?
 }
 
-fn call(params: Value, send: &impl Fn(Request), renderer: &Renderer) -> Result<Value, String> {
-    tools::check_arguments(&params)?;
+fn call(mut params: Value, send: &impl Fn(Request), renderer: &Renderer) -> Result<Value, String> {
+    use catalog::Route;
+    use workspace::{Phase, Scope};
+    let route = catalog::resolve(&params)?;
+    let args = params["arguments"].take();
     let mut images = Vec::new();
-    let Output { data, image, .. } = if workspace::handles(&params) {
-        let snapshot = dispatch(params.clone(), workspace::Phase::Read, send)?;
-        let draft = snapshot.draft.ok_or("Project unavailable")?;
-        let tool = params["name"].as_str().ok_or("Missing tool name")?;
-        if workspace::discovery(tool) {
-            // Discovery has no publish channel. Keep recovery status through
-            // the off-thread graph lookup, including cached responses.
-            let mut data =
-                workspace::discover(tool, &params["arguments"], &draft.projects[0], renderer)?;
+    let Output { data, image, .. } = match route {
+        Route::Direct(action) => dispatch(Phase::Normal(action, args), send)?,
+        Route::Discover(tool) => {
+            let snapshot = dispatch(Phase::Discover(Scope::parse(&args)?), send)?;
+            let draft = snapshot.draft.ok_or("Project unavailable")?;
+            let mut data = workspace::discover(tool, &args, &draft.projects[0], renderer)?;
             if snapshot.data["saving_failed"] == true {
                 data["saving_failed"] = true.into();
             }
             data.into()
-        } else {
-            workspace::process(params, *draft, renderer, send, &mut images)?
         }
-    } else {
-        dispatch(params, workspace::Phase::Normal, send)?
+        Route::Prepare(tool) => {
+            let snapshot = dispatch(Phase::Read(Scope::parse(&args)?), send)?;
+            let draft = snapshot.draft.ok_or("Project unavailable")?;
+            workspace::process(tool, &args, *draft, renderer, send, &mut images)?
+        }
     };
     let mut content = vec![json!({"type":"text","text":data.to_string()})];
     content.extend(images);

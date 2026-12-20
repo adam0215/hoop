@@ -293,7 +293,7 @@ fn recovery_reads_unsaved_designs_but_blocks_changes_and_navigation() -> Result<
     let input = json!({"edits":[{"x":0,"y":0,"width":200,"height":120,"content":source}]});
     let id = hoop_core::ProjectId(1);
     library
-        .commit(id, tools::edits(&input, id)?, "Unsaved", 1)
+        .commit(id, arguments::edits(&input, id)?, "Unsaved", 1)
         .ok_or("commit")?;
     let renderer = Renderer::default();
     let recover = |name: &str, args: Value| {

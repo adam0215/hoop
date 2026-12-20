@@ -1,4 +1,11 @@
+use super::stage::{check_detach, edit_instance};
 use super::*;
+use crate::{Request, catalog};
+use hoop_core::workspace::{EMPTY, MAX_ASSET_BYTES};
+use hoop_runtime::Renderer;
+use serde_json::{Map, json};
+use std::cell::RefCell;
+
 use hoop_core::library::Details;
 use hoop_core::workspace::{MAX_PROJECT_BYTES, MAX_PROJECT_FILES};
 use std::cell::Cell;
@@ -480,14 +487,9 @@ fn recovery_exposes_unsaved_discovery_without_a_write_channel() -> Result<(), St
     // The old single-phase path must not bypass workspace validation.
     let legacy = json!({"name":"commit_frames","arguments":{"project":1,
         "message":"Bypass","edits":[{"frame":0,"name":"Changed"}]}});
-    assert!(
-        tools::run(
-            legacy,
-            &mut w.lib.borrow_mut(),
-            |_| unreachable!(),
-            |_| unreachable!()
-        )
-        .is_err()
+    assert_eq!(
+        catalog::resolve(&legacy)?,
+        catalog::Route::Prepare(Preparation::CommitFrames)
     );
     assert_eq!(w.lib.borrow().projects[0].generation, generation);
     assert_eq!(w.frame(0)?["name"], "Checkout");
@@ -502,7 +504,7 @@ fn saving_failure_between_snapshot_and_publish_cannot_commit() -> Result<(), Str
             "project":1,"message":"Discard","files":{"DESIGN.md":"Discard"}
         }}),
         &|request| {
-            if matches!(request.phase, Phase::Read) {
+            if matches!(request.phase, Phase::Read(_)) {
                 request
                     .apply(
                         &mut w.lib.borrow_mut(),
