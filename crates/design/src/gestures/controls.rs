@@ -179,7 +179,7 @@ impl FrameControls<'_> {
         let (panel_key, anchor, width) = match menu {
             FrameMenu::Actions => ("frame-menu", "more", 184.),
             FrameMenu::Breakpoints => ("frame-breakpoints", "breakpoints", 132.),
-            FrameMenu::ConfirmDelete => ("frame-confirm", "more", 224.),
+            FrameMenu::ConfirmDelete => ("frame-confirm", "more", 184.),
         };
         let trigger = format!("{key}-{anchor}");
         let confirm = menu == FrameMenu::ConfirmDelete;
@@ -243,23 +243,7 @@ impl FrameControls<'_> {
                 .child(
                     label("Delete frame?", typography::BODY, c.fg)
                         .px(10.)
-                        .mt(8.),
-                )
-                .child(
-                    label(name, typography::TOOLBAR, c.fg)
-                        .w_full()
-                        .px(10.)
-                        .mt(4.),
-                )
-                .child(
-                    rune::text("Its comments and history will also be deleted.")
-                        .font(typography::CAPTION)
-                        .color(c.muted)
-                        .wrap()
-                        .w_full()
-                        .px(10.)
-                        .mt(4.)
-                        .mb(8.),
+                        .my(8.),
                 )
                 .child(item(
                     "confirm-delete",

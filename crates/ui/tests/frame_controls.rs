@@ -204,6 +204,13 @@ fn frame_menu_dismisses_and_only_confirmation_deletes() -> Result<(), &'static s
     click(&mut rt, "frame-1-0-delete");
     assert!(rt.find("frame-1-0-cancel").is_none());
     assert!(rt.find("frame-1-0-confirm-delete").is_some());
+    let elements = rt.elements();
+    let dialog_text = elements
+        .iter()
+        .filter(|e| e.path.contains("/frame-confirm/"))
+        .filter_map(|e| e.text.as_deref())
+        .collect::<Vec<_>>();
+    assert_eq!(dialog_text, ["Delete frame?", "Delete frame"]);
     // Repeating Enter after opening the prompt must not delete the frame.
     rt.key(KeyEvent {
         key: Key::Enter,
