@@ -235,8 +235,8 @@ async function thumbnail({ files, entry, width, height, target, previewProject, 
 
 async function paintThumbnail(view, compiled, width, height, target) {
   const size = view.page.viewportSize()
-  if (size.width !== width || size.height !== height)
-    await view.page.setViewportSize({ width, height })
+  const resized = size.width !== width || size.height !== height
+  if (resized) await view.page.setViewportSize({ width, height })
   view.error = undefined
   await view.page.evaluate(
     ({ prefix, suffix, width, height, target }) =>
@@ -261,6 +261,13 @@ async function paintThumbnail(view, compiled, width, height, target) {
     { ...compiled, width, height, target },
   )
   await mounted(view.page.mainFrame().childFrames()[0], view)
+  // The iframe can mount before Chrome paints the resized parent surface.
+  // Allow one paint between callbacks only when reusing a different size.
+  if (resized) {
+    await view.page.evaluate(() =>
+      new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    )
+  }
   const data = await capture(view.client, width, height, target)
   await view.page.evaluate(() => document.body.replaceChildren())
   return data
