@@ -1,4 +1,5 @@
 use super::*;
+use crate::spacing;
 use crate::tooltip::{Subject, Tooltip};
 use hoop_domain::{ProjectId, Provider};
 
@@ -38,7 +39,7 @@ impl Chrome {
         let generation = view.generation;
         let mut group = row()
             .center_y()
-            .gap(4.)
+            .gap(spacing::TIGHT)
             .child(
                 el().key("threads")
                     .label(if view.provider.is_some() {
@@ -82,7 +83,7 @@ impl Chrome {
                 .focusable(true)
                 .cursor(Cursor::Pointer)
                 .h(BUTTON_SIZE)
-                .px(10.)
+                .px(spacing::ROOMY)
                 .center()
                 .radius(corners::CONTROL)
                 .hover_fill(self.hover)
@@ -110,8 +111,8 @@ impl Chrome {
                 .focusable(true)
                 .cursor(Cursor::Pointer)
                 .h(BUTTON_SIZE)
-                .px(6.)
-                .gap(6.)
+                .px(spacing::COMPACT)
+                .gap(spacing::COMPACT)
                 .center_y()
                 .radius(corners::CONTROL)
                 .hover_fill(self.hover)
@@ -162,10 +163,10 @@ impl Chrome {
         menu = menu.child(
             row()
                 .w_full()
-                .px(12.)
+                .px(spacing::ROW_INSET)
                 .mt(8.)
                 .center_y()
-                .gap(10.)
+                .gap(spacing::ROOMY)
                 .child(
                     label(view.title, typeface::BODY, self.fg)
                         .key("thread-heading")
@@ -182,7 +183,7 @@ impl Chrome {
                 label(key, typeface::CAPTION, self.muted)
                     .key("thread-id")
                     .tip::<S>(key.to_owned(), rune::Side::Bottom)
-                    .px(12.)
+                    .px(spacing::ROW_INSET)
                     .mt(4.)
                     .w_full(),
             );
@@ -194,7 +195,7 @@ impl Chrome {
                     .wrap()
                     .font(typeface::CAPTION)
                     .color(self.muted)
-                    .px(12.)
+                    .px(spacing::ROW_INSET)
                     .mt(4.),
             );
         }
@@ -234,7 +235,7 @@ impl Chrome {
         if !choices.is_empty() {
             menu = menu.child(
                 label("Recent Codex threads", typeface::METADATA, self.muted)
-                    .px(12.)
+                    .px(spacing::ROW_INSET)
                     .mt(10.),
             );
         }
@@ -243,8 +244,8 @@ impl Chrome {
                 col()
                     .w_full()
                     .h(52.)
-                    .padding(10.)
-                    .gap(2.)
+                    .padding(spacing::ROOMY)
+                    .gap(spacing::THREAD_LINES)
                     .key(format!("choose-{i}"))
                     .role("button")
                     .focusable(true)

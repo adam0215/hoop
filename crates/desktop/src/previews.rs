@@ -96,7 +96,11 @@ impl Job {
                 Some(reduce(source, full, (w, h)))
             })?
             .into();
-        let image = Preview::warm(images, w, h, rgba.clone())?;
+        // Only the cache worker waits for mip levels and texture preparation.
+        let decoded = images.rgba(w, h, rgba.clone());
+        decoded.warm();
+        decoded.wait().ok()?;
+        let image = Preview::from_pixels(decoded.pixels().clone());
         rune::marks::mark("hoop.preview.hit");
         Some(Cached { image, rgba })
     }
