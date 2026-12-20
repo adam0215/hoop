@@ -66,9 +66,31 @@ fn location(
     )
 }
 
+/// Retain the original geometry so successive agent resizes cannot accumulate
+/// rounding errors while the user is still editing their comment.
+struct Draft {
+    anchor: Anchor,
+    bounds: Bounds,
+}
+
+impl Draft {
+    fn current(&self, entry: &Entry) -> Option<Anchor> {
+        let mut a = self.anchor;
+        let (_, w, h) = entry.project.frame(a.frame)?.bounds.geometry();
+        let (_, old_w, old_h) = self.bounds.geometry();
+        let (sx, sy) = (w / old_w, h / old_h);
+        a.point.x = (a.point.x * sx).min(w);
+        a.point.y = (a.point.y * sy).min(h);
+        a.area = a
+            .area
+            .map(|(dx, dy)| ((dx * sx).min(w - a.point.x), (dy * sy).min(h - a.point.y)));
+        Some(a)
+    }
+}
+
 pub(super) struct Feedback {
     pub(super) hidden: bool,
-    draft: Option<Anchor>,
+    draft: Option<Draft>,
     editing: bool,
     hovered: Option<u64>,
     text: TextEdit,
@@ -181,7 +203,10 @@ impl Desktop {
             return;
         };
         let (point, area) = location(f.bounds, entry.camera, start, current);
-        self.feedback.draft = Some(Anchor { frame, point, area });
+        self.feedback.draft = Some(Draft {
+            anchor: Anchor { frame, point, area },
+            bounds: f.bounds,
+        });
         self.feedback.editing = released;
     }
 
@@ -195,6 +220,8 @@ impl Desktop {
         let Some(rect) = self
             .feedback
             .draft
+            .as_ref()
+            .and_then(|d| d.current(entry))
             .and_then(|a| a.project(entry, entry.camera, &self.gestures))
         else {
             return page;
@@ -224,8 +251,18 @@ impl Compose for Desktop {
         self.cancel_draft();
     }
     fn submit(&mut self) {
-        let Some(a) = self.feedback.draft else { return };
-        if self.route != Route::Canvas(a.frame.project) || !self.composing() {
+        let Route::Canvas(project) = self.route else {
+            return;
+        };
+        let Some(a) = self
+            .feedback
+            .draft
+            .as_ref()
+            .and_then(|d| d.current(self.library.entry(project)?))
+        else {
+            return;
+        };
+        if !self.composing() {
             return;
         }
         if let Some(change) = self.library.comment(
