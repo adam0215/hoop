@@ -1,6 +1,7 @@
 use super::{
     Action, BUTTON_SIZE, Chrome, Controls, Home, Page, ProjectList, ProjectRow, TextEdit, label,
 };
+use crate::controls::NamedButton;
 use crate::spacing;
 use crate::{corners, icons::Symbol, tooltip::Tooltip, typography as typeface};
 use hoop_domain::{Provider, Sort};
@@ -41,10 +42,8 @@ impl Chrome {
             .child(meta.child(label(project.date, typeface::METADATA, self.muted)));
         row()
             .key(format!("project-{}", id.0))
-            .role("button")
-            .label(project.name.to_owned())
+            .button(project.name, move |s: &mut S| s.act(Action::Open(id)))
             .cursor(Cursor::Pointer)
-            .focusable(true)
             .w_full()
             .h(76.)
             .gap(spacing::STANDARD)
@@ -52,7 +51,6 @@ impl Chrome {
             .radius(corners::ROW)
             .hover_fill(self.hover)
             .center_y()
-            .on_press(move |s: &mut S| s.act(Action::Open(id)))
             .child(info)
             .child(Symbol::Open.draw(16., self.muted))
     }
@@ -140,14 +138,11 @@ impl Chrome {
         }
         let sort = row()
             .key("sort")
-            .role("button")
-            .label("Sort projects")
+            .button("Sort projects", |s: &mut S| s.act(Action::ToggleSort))
             .cursor(Cursor::Pointer)
-            .focusable(true)
             .gap(spacing::COMPACT)
             .h(34.)
             .center_y()
-            .on_press(|s: &mut S| s.act(Action::ToggleSort))
             .child(label(sort_label(home.sort), typeface::MENU, self.muted))
             .child(Symbol::Sort.draw(14., self.muted));
         root = root.child(search.child(sort));
@@ -250,8 +245,6 @@ impl Chrome {
         let accent = if self.dark { Color::WHITE } else { self.fg };
         let submit = el()
             .key("create")
-            .role("button")
-            .label("Create project")
             .transition(rune::Transition::none())
             .size(BUTTON_SIZE, BUTTON_SIZE)
             .center()
@@ -267,12 +260,11 @@ impl Chrome {
         let submit = if ready {
             submit
                 .tip::<S>("Create project", rune::Side::Bottom)
-                .focusable(true)
                 .cursor(Cursor::Pointer)
                 .press_scale(0.94)
-                .on_press(|s: &mut S| s.act(Action::Create))
+                .button("Create project", |s: &mut S| s.act(Action::Create))
         } else {
-            submit.disabled(true)
+            submit.role("button").label("Create project").disabled(true)
         };
         let input = text_input(name, typeface::CONTROL)
             .key("title")
@@ -291,7 +283,7 @@ impl Chrome {
             .fill(self.panel)
             .border(1., self.line)
             .radius(corners::FLOATING)
-            .pr(12.)
+            .pr(spacing::ROW_INSET)
             .gap(spacing::TIGHT)
             .child(submit)
             .child(input)
@@ -310,9 +302,7 @@ impl Chrome {
         content.child(
             row()
                 .key("start")
-                .role("button")
-                .label("Create a project")
-                .focusable(true)
+                .button("Create a project", |s: &mut S| s.act(Action::New))
                 .cursor(Cursor::Pointer)
                 .center()
                 .gap(spacing::ROW_INSET)
@@ -325,8 +315,7 @@ impl Chrome {
                     "Create your first project",
                     typeface::HEADING,
                     self.fg,
-                ))
-                .on_press(|s: &mut S| s.act(Action::New)),
+                )),
         )
     }
 

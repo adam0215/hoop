@@ -1,4 +1,5 @@
 //! Shared controls and a native cursor for expandable feedback.
+use crate::controls::NamedButton;
 use crate::tooltip::Tooltip;
 use crate::{
     chrome::{Chrome, Controls},
@@ -31,16 +32,15 @@ impl Chrome {
             let title = format!("{title} v{iteration}");
             el().key(format!("version-{action}-{}-{iteration}", frame.number))
                 .size(28., 28.)
-                .role("button")
-                .label(format!("{title} · {name}"))
+                .button(format!("{title} · {name}"), move |s: &mut S| {
+                    s.use_version(frame, iteration, duplicate)
+                })
                 .tip::<S>(title, rune::Side::Top)
-                .focusable(true)
                 .cursor(Cursor::Pointer)
                 .center()
                 .radius(corners::CONTROL)
                 .hover_fill(self.line)
                 .child(icon.draw(16., self.fg))
-                .on_press(move |s: &mut S| s.use_version(frame, iteration, duplicate))
         };
         let mut actions = row();
         if !current {
@@ -56,12 +56,9 @@ impl Chrome {
         overlay: bool,
     ) -> El {
         let scope = if overlay { "overlay" } else { "comment" };
-        let button = |action: &str, title: &'static str, icon: Symbol| {
+        let button = |action: &str, icon: Symbol| {
             el().key(format!("{scope}-{action}-{id}"))
                 .size(26., 26.)
-                .role("button")
-                .label(title)
-                .focusable(true)
                 .cursor(Cursor::Pointer)
                 .center()
                 .radius(corners::CONTROL)
@@ -72,14 +69,14 @@ impl Chrome {
         row()
             .size(52., 26.)
             .child(
-                button("solve", title, Symbol::Selected)
+                button("solve", Symbol::Selected)
                     .live_tip::<S>(crate::tooltip::Subject::Solve(id), rune::Side::Top)
-                    .on_press(move |s: &mut S| s.solve_comment(id, !solved)),
+                    .button(title, move |s: &mut S| s.solve_comment(id, !solved)),
             )
             .child(
-                button("delete", "Delete comment", Symbol::Delete)
+                button("delete", Symbol::Delete)
                     .tip::<S>("Delete comment", rune::Side::Top)
-                    .on_press(move |s: &mut S| s.remove_comment(id)),
+                    .button("Delete comment", move |s: &mut S| s.remove_comment(id)),
             )
     }
 }

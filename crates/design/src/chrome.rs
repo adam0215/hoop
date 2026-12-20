@@ -1,4 +1,5 @@
 //! Shared chrome. Keep Rune builders and typography inside hoop-design.
+use crate::controls::NamedButton;
 use crate::corners;
 use crate::icons::Symbol;
 use crate::spacing;
@@ -138,10 +139,8 @@ impl Chrome {
         action: Action,
     ) -> El {
         el().key(key)
-            .label(title)
+            .button(title, move |s: &mut S| s.act(action))
             .tip::<S>(title, rune::Side::Bottom)
-            .role("button")
-            .focusable(true)
             .cursor(Cursor::Pointer)
             .size(BUTTON_SIZE, BUTTON_SIZE)
             .radius(corners::CONTROL)
@@ -155,7 +154,6 @@ impl Chrome {
                     self.fg
                 },
             ))
-            .on_press(move |s: &mut S| s.act(action))
     }
 
     fn header<S: Controls>(&self, width: f32, home: bool, name: Option<&TextEdit>) -> El {
@@ -209,11 +207,8 @@ impl Chrome {
             .gap(spacing::STANDARD)
             .hover_fill(self.hover)
             .radius(radius)
-            .role("button")
-            .focusable(true)
-            .label(name.to_owned())
+            .button(name, move |s: &mut S| s.act(action))
             .cursor(Cursor::Pointer)
-            .on_press(move |s: &mut S| s.act(action))
             .child(label(name, style, self.fg).grow(1.));
         if active {
             if matches!(action, Action::Appearance(_)) {
@@ -275,8 +270,7 @@ impl Chrome {
             .on_submit(|s: &mut S, _| s.act(Action::Register));
         let next = el()
             .key("continue")
-            .role("button")
-            .label("Continue")
+            .button("Continue", |s: &mut S| s.act(Action::Register))
             .focusable(ready)
             .cursor(if ready {
                 Cursor::Pointer
@@ -292,8 +286,7 @@ impl Chrome {
                 "Continue",
                 typeface::BODY,
                 if ready { self.bg } else { self.muted },
-            ))
-            .on_press(|s: &mut S| s.act(Action::Register));
+            ));
         let form = col()
             .w(width)
             .gap(spacing::PROFILE_FORM)

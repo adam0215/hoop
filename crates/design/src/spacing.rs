@@ -17,3 +17,8 @@ pub const EMPTY_STATE: f32 = 20.;
 pub const PROFILE_INSET: f32 = 24.;
 pub const PROFILE_FORM: f32 = 30.;
 pub const DETAIL_HEADER: f32 = 34.;
+
+pub const PANEL_INSET: f32 = 18.;
+pub const COMMENT_INSET: f32 = 14.;
+pub const COMMENT_STATUS: f32 = 5.;
+pub const PIN_CLEARANCE: f32 = 9.;

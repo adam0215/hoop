@@ -1,3 +1,4 @@
+use crate::controls::NamedButton;
 use crate::spacing;
 use crate::tooltip::Tooltip;
 use crate::typography as typeface;
@@ -23,7 +24,7 @@ pub trait Navigation: Controls {
 }
 
 const BAR_HEIGHT: f32 = BUTTON_SIZE + 2. * corners::CONTROL_INSET;
-const TITLE_LEFT: f32 = 16.;
+const TITLE_LEFT: f32 = spacing::SECTION;
 pub(crate) const BACK_CENTER: f32 = TITLE_LEFT + BAR_HEIGHT / 2.;
 
 pub const PAD: f32 = 256.;
@@ -78,8 +79,8 @@ pub struct Board<'a> {
     pub space: bool,
 }
 
-const PANEL_PAD: f32 = 18.;
-const BUBBLE_X: f32 = 14.;
+const PANEL_PAD: f32 = spacing::PANEL_INSET;
+const BUBBLE_X: f32 = spacing::COMMENT_INSET;
 const MIN_BUBBLE_WIDTH: f32 = 176.;
 pub(crate) mod notch;
 mod review;
@@ -175,17 +176,14 @@ impl Chrome {
         } else {
             key.to_owned()
         })
-        .role("button")
-        .label(title.clone())
+        .button(title.clone(), move |s: &mut S| toggle(panel, s))
         .tip::<S>(title, rune::Side::Bottom)
-        .focusable(true)
         .cursor(Cursor::Pointer)
         .size(BUTTON_SIZE, BUTTON_SIZE)
         .radius(corners::CONTROL)
         .hover_fill(self.hover)
         .center()
         .child(symbol.draw(18., self.fg))
-        .on_press(move |s: &mut S| toggle(panel, s))
     }
 
     fn panel<S: SidebarControls>(
@@ -271,7 +269,11 @@ impl Chrome {
             .live_scale(&b.motion.scale)
             .live_offset(&b.motion.offset)
             .child(rune::El::from(surface).fill(rune::Color::TRANSPARENT));
-        let mut root = el().w_full().h_full().fill(self.bg).clip_soft(0.);
+        let mut root = el()
+            .w_full()
+            .h_full()
+            .fill(self.bg)
+            .clip_soft(corners::SQUARE);
         let field = crate::gestures::field::<S>(b.size, self.dark, b.space, stage);
         root = root.child(field);
         if b.hidden {

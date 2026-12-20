@@ -1,4 +1,5 @@
 //! Compact window chrome. Only build overflow rows while the menu is open.
+use crate::controls::NamedButton;
 use crate::spacing;
 use crate::tooltip::Tooltip;
 use crate::{
@@ -14,9 +15,9 @@ pub const HEIGHT: f32 = 36.;
 
 const PITCH: f32 = 144.;
 const BUTTON: f32 = 28.;
-const GAP: f32 = 4.;
+const GAP: f32 = spacing::TIGHT;
 const HOME: f32 = BUTTON + GAP;
-const LABEL_INSET: f32 = 10.;
+const LABEL_INSET: f32 = spacing::ROOMY;
 
 pub struct Layout {
     count: usize,
@@ -103,18 +104,15 @@ impl Chrome {
             .gap(GAP)
             .child(
                 el().key("projects-home")
-                    .label("Projects")
+                    .button("Projects", |s: &mut S| s.tab_action(Action::Home))
                     .tip::<S>("Projects", rune::Side::Bottom)
-                    .role("button")
-                    .focusable(true)
                     .cursor(Cursor::Pointer)
                     .size(BUTTON, BUTTON)
                     .center()
                     .radius(corners::CONTROL)
                     .fill(if home { self.hover } else { self.bg })
                     .hover_fill(self.hover)
-                    .child(Symbol::Projects.draw(16., if home { self.fg } else { self.muted }))
-                    .on_press(|s: &mut S| s.tab_action(Action::Home)),
+                    .child(Symbol::Projects.draw(16., if home { self.fg } else { self.muted })),
             );
         let Layout {
             count, pitch, more, ..
@@ -128,11 +126,10 @@ impl Chrome {
         {
             let title = el()
                 .key(format!("tab-{id}"))
+                .button(name, move |s: &mut S| s.tab_action(Action::Select(id)))
                 .role("tab")
                 .a11y_selected(active)
-                .label(name.to_owned())
                 .tip::<S>(name.to_owned(), rune::Side::Bottom)
-                .focusable(true)
                 .cursor(Cursor::Pointer)
                 .grow(1.)
                 .min_w(0.)
@@ -148,7 +145,6 @@ impl Chrome {
                     )
                     .w_full(),
                 )
-                .on_press(move |s: &mut S| s.tab_action(Action::Select(id)))
                 .on_drag(move |s: &mut S, d, _| {
                     if !d.cancelled() && d.dx.abs() >= 4. {
                         let to = (((d.window[0] - start) / pitch) as usize).min(count - 1);
@@ -158,7 +154,7 @@ impl Chrome {
             let mut slot = row()
                 .key(format!("slot-{id}"))
                 .size((pitch - GAP).max(1.), BUTTON)
-                .pr(if hovered { 4. } else { 0. })
+                .pr(if hovered { spacing::TIGHT } else { 0. })
                 .center_y()
                 .radius(corners::CONTROL)
                 .on_hover_change(move |s: &mut S, inside, _| {
@@ -168,15 +164,16 @@ impl Chrome {
             if hovered {
                 let close = el()
                     .key(format!("close-tab-{id}"))
-                    .role("button")
-                    .label("Close tab")
+                    .button("Close tab", move |s: &mut S| {
+                        s.tab_action(Action::Close(id))
+                    })
+                    .focusable(false)
                     .cursor(Cursor::Pointer)
                     .size(20., 20.)
                     .center()
                     .radius(corners::FRAME)
                     .hover_fill(self.line)
-                    .child(Symbol::Close.draw(14., self.fg))
-                    .on_press(move |s: &mut S| s.tab_action(Action::Close(id)));
+                    .child(Symbol::Close.draw(14., self.fg));
                 slot = slot.child(close);
             }
             if active {
@@ -191,31 +188,27 @@ impl Chrome {
             let text = format!("+{hidden}");
             bar = bar.child(
                 el().key("tab-overflow")
-                    .role("button")
-                    .focusable(true)
-                    .label(format!("{hidden} more tabs"))
+                    .button(format!("{hidden} more tabs"), |s: &mut S| {
+                        s.tab_action(Action::Overflow)
+                    })
                     .size(more - GAP, BUTTON)
                     .center()
                     .hover_fill(self.hover)
                     .radius(corners::CONTROL)
                     .cursor(Cursor::Pointer)
-                    .child(label(&text, typography::CAPTION, self.muted))
-                    .on_press(|s: &mut S| s.tab_action(Action::Overflow)),
+                    .child(label(&text, typography::CAPTION, self.muted)),
             );
         }
         bar = bar.child(
             el().key("add-tab")
-                .role("button")
-                .label("New tab")
+                .button("New tab", |s: &mut S| s.tab_action(Action::Add))
                 .tip::<S>("New tab", rune::Side::Bottom)
-                .focusable(true)
                 .size(BUTTON, BUTTON)
                 .center()
                 .hover_fill(self.hover)
                 .radius(corners::CONTROL)
                 .cursor(Cursor::Pointer)
-                .child(Symbol::Create.draw(16., self.muted))
-                .on_press(|s: &mut S| s.tab_action(Action::Add)),
+                .child(Symbol::Create.draw(16., self.muted)),
         );
         let mut root = page.0.child(
             el().key("tab-bar")
@@ -238,9 +231,7 @@ impl Chrome {
                 list = list.child(
                     row()
                         .key(format!("hidden-tab-{id}"))
-                        .role("button")
-                        .label(name.to_owned())
-                        .focusable(true)
+                        .button(name, move |s: &mut S| s.tab_action(Action::Select(id)))
                         .cursor(Cursor::Pointer)
                         .w_full()
                         .h(34.)
@@ -251,8 +242,7 @@ impl Chrome {
                         .child(label(name, typography::MENU, self.fg).grow(1.))
                         .on_hover_change(move |s: &mut S, inside, _| {
                             s.tab_action(Action::Hover(id, inside))
-                        })
-                        .on_press(move |s: &mut S| s.tab_action(Action::Select(id))),
+                        }),
                 );
             }
             root = root
@@ -261,7 +251,7 @@ impl Chrome {
                     el().key("dismiss-tabs")
                         .absolute(0., 0.)
                         .size(size.0, size.1)
-                        .on_press(|s: &mut S| s.tab_action(Action::Overflow)),
+                        .on_background_press(|s: &mut S| s.tab_action(Action::Overflow)),
                 )
                 .child(
                     col()

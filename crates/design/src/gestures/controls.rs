@@ -1,4 +1,5 @@
 use super::*;
+use crate::controls::NamedButton;
 use crate::spacing;
 use rune::{Align, Beat, Easing, HasPopup, Sequence, Side};
 
@@ -108,14 +109,11 @@ impl FrameControls<'_> {
     ) -> El {
         let icon = |offset: f32, suffix: &str, title: &str, action: FrameAction| {
             el().key(format!("{key}-{suffix}"))
-                .role("button")
-                .label(title.to_owned())
-                .focusable(true)
+                .button(title, move |s: &mut S| s.frame_action(id, action))
                 .cursor(Cursor::Pointer)
                 .center()
                 .radius(corners::CONTROL)
                 .hover_fill(c.hover)
-                .on_press(move |s: &mut S| s.frame_action(id, action))
                 .absolute(layout.right - offset, layout.top)
                 .size(BUTTON, BUTTON)
         };
@@ -192,7 +190,7 @@ impl FrameControls<'_> {
             .focus_return(trigger.clone())
             .anchored_fit(trigger, Side::Bottom, Align::End, 6.)
             .anchored_unscaled()
-            .anchored_margin(12.)
+            .anchored_margin(spacing::ROW_INSET)
             .scroll(rune::ScrollSpec::default())
             .w(width)
             .padding(corners::MENU_INSET)
@@ -216,9 +214,7 @@ impl FrameControls<'_> {
             };
             let mut item = row()
                 .key(format!("{key}-{suffix}"))
-                .role(if confirm { "button" } else { "menuitem" })
-                .label(title.to_owned())
-                .focusable(true)
+                .button(title, move |s: &mut S| s.frame_action(id, action))
                 .cursor(Cursor::Pointer)
                 .w_full()
                 .h(32.)
@@ -226,8 +222,10 @@ impl FrameControls<'_> {
                 .gap(spacing::MENU_ICON)
                 .center_y()
                 .radius(corners::MENU_ITEM)
-                .hover_fill(c.hover)
-                .on_press(move |s: &mut S| s.frame_action(id, action));
+                .hover_fill(c.hover);
+            if !confirm {
+                item = item.role("menuitem");
+            }
             if let Some(symbol) = symbol {
                 item = item.child(symbol.draw(16., color));
             } else {
@@ -244,7 +242,7 @@ impl FrameControls<'_> {
                 .child(
                     label("Delete frame?", typography::BODY, c.fg)
                         .px(spacing::ROOMY)
-                        .my(8.),
+                        .my(spacing::STANDARD),
                 )
                 .child(item(
                     "confirm-delete",
@@ -301,7 +299,7 @@ impl FrameControls<'_> {
             ));
         }
         panel
-            .child(el().w_full().h(1.).my(4.).fill(c.line))
+            .child(el().w_full().h(1.).my(spacing::TIGHT).fill(c.line))
             .child(item(
                 "delete",
                 "Delete frame…",

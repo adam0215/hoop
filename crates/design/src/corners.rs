@@ -1,4 +1,5 @@
 //! Shared corner radii and the spacing that keeps nested curves concentric.
+pub const SQUARE: f32 = 0.;
 pub const CIRCLE: f32 = 999.;
 pub const FRAME: f32 = 4.;
 pub const ROW: f32 = 10.;

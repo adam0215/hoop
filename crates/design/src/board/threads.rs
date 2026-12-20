@@ -42,13 +42,14 @@ impl Chrome {
             .gap(spacing::TIGHT)
             .child(
                 el().key("threads")
-                    .label(if view.provider.is_some() {
-                        "Linked thread"
-                    } else {
-                        "Link thread"
-                    })
-                    .role("button")
-                    .focusable(true)
+                    .button(
+                        if view.provider.is_some() {
+                            "Linked thread"
+                        } else {
+                            "Link thread"
+                        },
+                        |s: &mut S| s.act(Action::Threads),
+                    )
                     .cursor(Cursor::Pointer)
                     .size(BUTTON_SIZE, BUTTON_SIZE)
                     .radius(corners::CONTROL)
@@ -56,7 +57,6 @@ impl Chrome {
                     .center()
                     .on_hover(move |s: &mut S| s.act(Action::Lookup(id)))
                     .live_tip::<S>(Subject::Thread(id), rune::Side::Bottom)
-                    .on_press(|s: &mut S| s.act(Action::Threads))
                     .child(
                         if view.provider.is_some() {
                             Symbol::Link
@@ -77,17 +77,14 @@ impl Chrome {
         if let Some(action) = view.action {
             let mut button = row()
                 .key(format!("ask-agent-{}-{generation}", id.0))
-                .label(action.to_owned())
+                .button(action, move |s: &mut S| s.act(Action::Ask(id, generation)))
                 .live_tip::<S>(Subject::Ask(id), rune::Side::Bottom)
-                .role("button")
-                .focusable(true)
                 .cursor(Cursor::Pointer)
                 .h(BUTTON_SIZE)
                 .px(spacing::ROOMY)
                 .center()
                 .radius(corners::CONTROL)
-                .hover_fill(self.hover)
-                .on_press(move |s: &mut S| s.act(Action::Ask(id, generation)));
+                .hover_fill(self.hover);
             if compact {
                 button = button.child(Symbol::Send.draw(16., self.fg));
             } else {
@@ -105,10 +102,8 @@ impl Chrome {
             let color = crate::accents::alignment(self.dark);
             let mut warning = row()
                 .key("delivery-warning")
-                .label(view.status.to_owned())
+                .button(view.status, |s: &mut S| s.act(Action::Threads))
                 .tip::<S>(view.status.to_owned(), rune::Side::Bottom)
-                .role("button")
-                .focusable(true)
                 .cursor(Cursor::Pointer)
                 .h(BUTTON_SIZE)
                 .px(spacing::COMPACT)
@@ -116,7 +111,6 @@ impl Chrome {
                 .center_y()
                 .radius(corners::CONTROL)
                 .hover_fill(self.hover)
-                .on_press(|s: &mut S| s.act(Action::Threads))
                 .child(Symbol::Info.draw(16., color));
             if !compact {
                 let title = match reason {
@@ -150,9 +144,9 @@ impl Chrome {
                 "threads",
                 rune::Side::Bottom,
                 rune::Align::Start,
-                corners::CONTROL_INSET + 6.,
+                corners::CONTROL_INSET + spacing::COMPACT,
             )
-            .anchored_margin(16.)
+            .anchored_margin(spacing::SECTION)
             .w((size.0 - 32.).clamp(1., 316.))
             .max_h((size.1 - 88. - crate::tabs::HEIGHT).max(40.))
             .scroll(ScrollSpec::default())
@@ -164,7 +158,7 @@ impl Chrome {
             row()
                 .w_full()
                 .px(spacing::ROW_INSET)
-                .mt(8.)
+                .mt(spacing::STANDARD)
                 .center_y()
                 .gap(spacing::ROOMY)
                 .child(
@@ -184,7 +178,7 @@ impl Chrome {
                     .key("thread-id")
                     .tip::<S>(key.to_owned(), rune::Side::Bottom)
                     .px(spacing::ROW_INSET)
-                    .mt(4.)
+                    .mt(spacing::TIGHT)
                     .w_full(),
             );
         }
@@ -196,7 +190,7 @@ impl Chrome {
                     .font(typeface::CAPTION)
                     .color(self.muted)
                     .px(spacing::ROW_INSET)
-                    .mt(4.),
+                    .mt(spacing::TIGHT),
             );
         }
         if let Some(reason) = view.warning {
@@ -214,8 +208,8 @@ impl Chrome {
             return menu.child(
                 row()
                     .w_full()
-                    .mt(6.)
-                    .pl(12.)
+                    .mt(spacing::COMPACT)
+                    .pl(spacing::ROW_INSET)
                     .center_y()
                     .child(
                         label(
@@ -236,7 +230,7 @@ impl Chrome {
             menu = menu.child(
                 label("Recent Codex threads", typeface::METADATA, self.muted)
                     .px(spacing::ROW_INSET)
-                    .mt(10.),
+                    .mt(spacing::ROOMY),
             );
         }
         for (i, c) in choices.iter().enumerate() {
@@ -247,14 +241,11 @@ impl Chrome {
                     .padding(spacing::ROOMY)
                     .gap(spacing::THREAD_LINES)
                     .key(format!("choose-{i}"))
-                    .role("button")
-                    .focusable(true)
-                    .label(c.name.clone())
+                    .button(c.name.clone(), move |s: &mut S| s.act(Action::Choose(i)))
                     .tip::<S>(c.id.clone(), rune::Side::Bottom)
                     .radius(corners::MENU_ITEM)
                     .hover_fill(self.hover)
                     .cursor(Cursor::Pointer)
-                    .on_press(move |s: &mut S| s.act(Action::Choose(i)))
                     .child(label(&c.name, typeface::MENU, self.fg).w_full())
                     .child(label(&c.detail, typeface::METADATA, self.muted).w_full()),
             );
