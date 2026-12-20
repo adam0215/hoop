@@ -4,6 +4,7 @@ use hoop_core::{FrameId, library::Entry};
 use hoop_design::Waker;
 mod feedback;
 mod gestures;
+pub use gestures::Arrow;
 mod previews;
 pub use previews::PreviewRequest;
 mod sidebar;

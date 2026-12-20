@@ -3,7 +3,7 @@ use hoop_core::library::{Appearance, Change, Details, Edit, Library, Provider};
 use hoop_core::{Bounds, CanvasPoint, FrameId, ProjectId, ThreadId};
 use hoop_design::chrome::{Action, Controls};
 use hoop_storage::{Canvases, Store, date, local_project};
-use hoop_ui::desktop::{Desktop, Host};
+use hoop_ui::desktop::{Arrow, Desktop, Host};
 use rune::AppSpec;
 use std::{
     env, fs,
@@ -311,6 +311,24 @@ fn chrono_now() -> i64 {
         .as_secs() as i64
 }
 
+fn arrow_key(event: &rune::KeyEvent) -> Option<Arrow> {
+    let mods = event.mods;
+    if mods.cmd || mods.ctrl || mods.alt || mods.logo {
+        return None;
+    }
+    if let rune::Key::Left = event.key {
+        Some(Arrow::Left)
+    } else if let rune::Key::Right = event.key {
+        Some(Arrow::Right)
+    } else if let rune::Key::Up = event.key {
+        Some(Arrow::Up)
+    } else if let rune::Key::Down = event.key {
+        Some(Arrow::Down)
+    } else {
+        None
+    }
+}
+
 fn main() {
     // On macOS start native Metal pipelines alongside AppKit and SQLite.
     let start = std::time::Instant::now();
@@ -341,8 +359,12 @@ fn main() {
     spec.setup = Some(Desktop::start);
     spec.poll = Some(|s, now, tx| {
         let changed = s.poll();
+        let expired = s.expire_guides(now);
         if s.tick_gestures(now) {
             tx.animated();
+            true
+        } else if expired {
+            tx.instant();
             true
         } else {
             changed
@@ -375,7 +397,15 @@ fn main() {
                 s.space(false);
             }
         })
-        .on_key_capture(|s, e, _| {
+        .on_key_capture(|s, e, tx| {
+            if let Some(arrow) = arrow_key(e) {
+                if let Some(due) = s.nudge(arrow, e.mods.shift, tx.clock()) {
+                    tx.instant();
+                    tx.wake_at(due);
+                    return true;
+                }
+                return false;
+            }
             let rune::Key::Text(t) = &e.key else {
                 return false;
             };

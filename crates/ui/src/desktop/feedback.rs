@@ -153,6 +153,10 @@ impl Desktop {
         surface
     }
 
+    pub(super) fn drafting(&self) -> bool {
+        self.feedback.draft.is_some()
+    }
+
     pub(super) fn composing(&self) -> bool {
         self.feedback.editing
     }
