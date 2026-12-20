@@ -246,6 +246,21 @@ fn arrow_key(event: &rune::KeyEvent) -> Option<Arrow> {
     }
 }
 
+fn poll_desktop(s: &mut Desktop, now: f64, tx: &mut rune::Tx) -> bool {
+    let changed = s.poll();
+    let expired = s.expire_guides(now);
+    let flight = s.tick_gestures(now);
+    if flight {
+        // The camera is already interpolated. The first sample has zero
+        // displacement, so even an idle canvas needs an explicit next frame.
+        tx.wake_after(std::time::Duration::ZERO);
+    }
+    if flight || expired {
+        tx.instant();
+    }
+    changed || flight || expired
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let demo_mode = env::args().any(|a| a == "--demo");
     let simulated = env::args().any(|a| a == "--simulate-codex");
@@ -262,19 +277,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut spec =
         AppSpec::without_init("Hoop", (1080., 800.), |s: &Desktop, cx| s.view(cx).into());
     spec.setup = Some(Desktop::start);
-    spec.poll = Some(|s, now, tx| {
-        let changed = s.poll();
-        let expired = s.expire_guides(now);
-        if s.tick_gestures(now) {
-            tx.animated();
-            true
-        } else if expired {
-            tx.instant();
-            true
-        } else {
-            changed
-        }
-    });
+    spec.poll = Some(poll_desktop);
     spec.fonts = &[hoop_design::SERIF];
     spec.families = ("Geist Serif", "ui-monospace");
     spec.scenes = &[
@@ -347,6 +350,40 @@ mod tests {
         rt.frame(0.);
         rt
     }
+    #[test]
+    fn idle_focus_schedules_its_own_frames() -> Result<(), &'static str> {
+        let mut rt = runtime();
+        rt.poll = Some(poll_desktop);
+        let id = ProjectId(1);
+        rt.update(|s, _| {
+            s.act(Action::Open(id));
+            s.navigate(Gesture::Pan(8000., 0.), (900., 720.));
+        });
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        rt.update(|s, _| {
+            s.focus_frame(
+                FrameId {
+                    project: id,
+                    number: 0,
+                },
+                (900., 720.),
+            )
+        });
+        rt.frame(0.016);
+        assert!(rt.next_wake().is_some());
+        for _ in 0..24 {
+            rt.frame(0.016);
+        }
+        let camera = rt.state.library.entry(id).ok_or("entry")?.camera;
+        assert_eq!(
+            camera.to_screen(CanvasPoint { x: 220., y: 380. }),
+            ScreenPoint { x: 450., y: 384. }
+        );
+        Ok(())
+    }
+
     fn click(rt: &mut Runtime<Desktop>, key: &str) {
         assert!(
             rt.find(key).is_some(),

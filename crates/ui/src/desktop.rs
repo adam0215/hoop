@@ -56,7 +56,6 @@ pub struct Desktop {
     sort: Sort,
     menu: bool,
     base: Camera,
-    drag: Camera,
     motion: Motion,
     sidebar: sidebar::Sidebar,
     gestures: gestures::Gestures,
@@ -85,7 +84,6 @@ impl Desktop {
             sort: Sort::Newest,
             menu: false,
             base: Camera::default(),
-            drag: Camera::default(),
             motion: Motion::default(),
             sidebar: Default::default(),
             gestures: Default::default(),
@@ -380,15 +378,22 @@ impl Navigation for Desktop {
         let Some(e) = self.library.entry(id) else {
             return false;
         };
-        let cancelled_placement = self.gestures.interrupt();
-        let next = match gesture {
+        // A late pointer event must not override a remote camera change,
+        // cancel a new focus flight, or pan a different project.
+        let (next, cancelled_placement) = match gesture {
             Gesture::Start => {
-                self.drag = e.camera;
-                return true;
+                let cancelled = self.gestures.interrupt();
+                self.gestures.pan_start = Some(e.camera);
+                return !cancelled;
             }
-            Gesture::Drag(x, y) => self.drag.pan(x, y),
-            Gesture::Pan(x, y) => e.camera.pan(x, y),
-            Gesture::Zoom(p, factor) => e.camera.zoom_at(p, factor),
+            Gesture::Drag(x, y) => {
+                let Some(start) = self.gestures.pan_start else {
+                    return false;
+                };
+                (start.pan(x, y), false)
+            }
+            Gesture::Pan(x, y) => (e.camera.pan(x, y), self.gestures.interrupt()),
+            Gesture::Zoom(p, factor) => (e.camera.zoom_at(p, factor), self.gestures.interrupt()),
         };
         if e.camera != next
             && let Some(change) = self.library.move_camera(id, next)

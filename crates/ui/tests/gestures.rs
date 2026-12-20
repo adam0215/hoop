@@ -548,3 +548,45 @@ fn draft_follows_agent_resizes_and_survives_settings() -> Result<(), &'static st
     }
     Ok(())
 }
+
+#[test]
+fn stale_pan_events_do_not_override_agent_navigation() -> Result<(), &'static str> {
+    use hoop_core::library::Destination;
+    use hoop_design::board::{Gesture, Navigation};
+    let host = Recorder::default();
+    let mut rt = canvas(&host)?;
+    let size = (900., 720.);
+    let first = ProjectId(1);
+    let second = ProjectId(2);
+    let remote = Camera::default().pan(120., -80.);
+    let s = &mut rt.state;
+    s.navigate(Gesture::Start, size);
+    s.agent_update(|lib, host| {
+        lib.add(host.local_details("Other".into()), ThreadId(0));
+        lib.move_camera(first, remote);
+    });
+    s.navigate(Gesture::Drag(40., 40.), size);
+    assert_eq!(s.library.entry(first).ok_or("first")?.camera, remote);
+    s.navigate(Gesture::Start, size);
+    s.show_destination(Destination::Project(second))?;
+    s.navigate(Gesture::Drag(60., 60.), size);
+    assert_eq!(
+        s.library.entry(second).ok_or("second")?.camera,
+        Camera::default()
+    );
+    assert!(host.0.borrow().is_empty());
+    s.show_destination(Destination::Project(first))?;
+    s.navigate(Gesture::Start, size);
+    s.show_destination(Destination::Frame(FrameId {
+        project: first,
+        number: 0,
+    }))?;
+    s.navigate(Gesture::Drag(60., 60.), size);
+    assert!(s.tick_gestures(1.));
+    assert!(s.tick_gestures(1.4));
+    assert!(!s.tick_gestures(1.5));
+    let end = s.library.entry(first).ok_or("first")?.camera;
+    assert_ne!(end, remote);
+    assert!(matches!(host.0.borrow().as_slice(),[Change::Camera(id,c)] if *id==first && *c==end));
+    Ok(())
+}
