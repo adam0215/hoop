@@ -174,3 +174,86 @@ fn restored_index_dependency_stays_pinned_if_a_new_sibling_shadows_it() -> Resul
     assert!(library.projects[0].meta(id).ok_or("frame")?.pinned);
     Ok(())
 }
+
+#[test]
+fn live_and_staged_frames_share_names_and_reject_exhausted_ids() -> Result<(), &'static str> {
+    use hoop_core::Command;
+
+    let mut library = Library::default();
+    library.add(Details {
+        name: "Frames".into(),
+        thread: None,
+        created: 1,
+        date: String::new(),
+    });
+    let project = ProjectId(1);
+    let bounds = Bounds::new(CanvasPoint { x: 0., y: 0. }, 10., 10.).map_err(|_| "bounds")?;
+    let create = Command::Create {
+        bounds,
+        name: Some(" "),
+    };
+    let edit = Edit::Create {
+        name: " ".into(),
+        bounds,
+        content: String::new(),
+    };
+    let staged = library
+        .stage(project, vec![edit.clone()], "First", 1)
+        .ok_or("stage")?;
+    let live = &mut library.entry_mut(project).ok_or("project")?.project;
+    let id = live.execute(create).map_err(|_| "create")?;
+    assert_eq!(id, staged[0].frame.id);
+    assert_eq!(live.frame_name(id), Some("Variant 1"));
+    assert_eq!(staged[0].name, "Variant 1");
+
+    live.reserve_numbers(u64::MAX);
+    assert!(live.execute(create).is_err());
+    assert_eq!(live.next_number(), u64::MAX);
+    assert!(library.stage(project, vec![edit], "Overflow", 2).is_none());
+    Ok(())
+}
+
+#[test]
+fn playback_respects_active_project_drafts_and_frame_ownership() -> Result<(), &'static str> {
+    use hoop_core::tabs::Command;
+
+    let mut library = Library::default();
+    library.add(Details {
+        name: "Playback".into(),
+        thread: None,
+        created: 1,
+        date: String::new(),
+    });
+    let project = ProjectId(1);
+    let frame = FrameId { project, number: 0 };
+    let create = Edit::Create {
+        name: "Frame".into(),
+        bounds: Bounds::new(CanvasPoint { x: 0., y: 0. }, 10., 10.).map_err(|_| "bounds")?,
+        content: String::new(),
+    };
+    library
+        .commit(project, vec![create], "First", 1)
+        .ok_or("commit")?;
+    assert!(library.set_playing_frame(project, Some(frame)).is_err());
+
+    library.apply_tab(Command::New(Some(project)))?;
+    library.tabs.draft = true;
+    assert!(library.set_playing_frame(project, Some(frame)).is_err());
+    library.tabs.draft = false;
+    library.set_playing_frame(project, Some(frame))?;
+    let foreign = FrameId {
+        project: ProjectId(2),
+        ..frame
+    };
+    assert!(library.set_playing_frame(project, Some(foreign)).is_err());
+    assert_eq!(
+        library.entry(project).ok_or("entry")?.activity().playing,
+        Some(frame)
+    );
+    library.set_playing_frame(project, None)?;
+    assert_eq!(
+        library.entry(project).ok_or("entry")?.activity().playing,
+        None
+    );
+    Ok(())
+}

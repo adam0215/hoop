@@ -47,14 +47,20 @@ impl Desktop {
         if already || self.route != Route::Canvas(id.project) || self.composing() {
             return;
         }
-        let Some(entry) = self.library.entry_mut(id.project) else {
+        if self
+            .library
+            .set_playing_frame(id.project, Some(id))
+            .is_err()
+        {
+            return;
+        }
+        let Some(entry) = self.library.entry(id.project) else {
             return;
         };
         let Some(frame) = entry.project.frame(id) else {
             return;
         };
         let (_, w, h) = frame.bounds.geometry();
-        entry.play(Some(id));
         self.playback.id = Some(id);
         self.playback.size = (w as u32, h as u32);
         self.playback.iteration = entry.meta(id).map_or(Iteration::default(), |m| m.iteration);
@@ -68,7 +74,7 @@ impl Desktop {
     pub(super) fn stop_playback(&mut self) {
         let Some(id) = self.playing() else { return };
         if let Some(entry) = self.library.entry_mut(id.project) {
-            entry.play(None);
+            entry.stop_playback();
         }
         let p = &mut self.playback;
         self.host.web(WebRequest {
@@ -157,7 +163,7 @@ impl Desktop {
         let Route::Canvas(id) = self.route else {
             return (false, None);
         };
-        let requested = self.library.entry(id).and_then(|e| e.activity.playing);
+        let requested = self.library.entry(id).and_then(|e| e.activity().playing);
         let mut changed = requested != self.playing() && !self.drafting();
         if changed {
             if let Some(frame) = requested {
@@ -171,19 +177,13 @@ impl Desktop {
         let Some(e) = self.library.entry_mut(id) else {
             return (false, None);
         };
-        let activity = &mut e.activity;
         let mut delay = None;
-        if activity.working.is_some() {
-            let remaining = activity.expires - self.host.now();
-            if remaining <= 0 {
-                activity.working = None;
-                activity.focus = None;
-                changed = true
-            } else {
-                delay = Some(remaining as u64)
-            }
+        if e.activity().working.is_some() {
+            let (expired, next) = e.tick_work(self.host.now());
+            changed |= expired;
+            delay = next;
         }
-        if can_focus && let Some(frame) = activity.focus.take() {
+        if can_focus && let Some(frame) = e.take_focus() {
             self.focus_frame(frame, self.available(self.size.get()));
             changed = true
         }
@@ -196,7 +196,7 @@ impl LiveControls for Desktop {
         if let Route::Canvas(id) = self.route
             && let Some(e) = self.library.entry_mut(id)
         {
-            e.follow(!e.activity.follow);
+            e.follow(!e.activity().follow);
         }
     }
     fn jump(&mut self) {

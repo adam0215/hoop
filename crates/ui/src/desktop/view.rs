@@ -155,7 +155,7 @@ impl Desktop {
                     let page = chrome.board::<Self>(
                         Board {
                             hidden: !entry.canvas_ui(),
-                            following: entry.activity.follow,
+                            following: entry.activity().follow,
                             name: &entry.details.name,
                             size,
                             thread: self.thread_view(entry),

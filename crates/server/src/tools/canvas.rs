@@ -41,15 +41,7 @@ pub(super) fn run(
     };
     let result = match tool {
         Canvas::SetPlayingFrame => {
-            let id = project()?;
-            if lib.tabs.active().project != Some(id) || lib.tabs.draft {
-                return Err("Open the project and finish any draft before playing".into());
-            }
-            let requested = optional_frame()?;
-            lib.entry_mut(id)
-                .ok_or("Unknown project")?
-                .play(requested)
-                .ok_or("Unknown frame")?;
+            lib.set_playing_frame(project()?, optional_frame()?)?;
             json!({"playing":v["frame"]})
         }
         Canvas::SetWorkingFrame => {
@@ -71,10 +63,10 @@ pub(super) fn run(
         Canvas::GetActivity => {
             let e = lib.entry(project()?).ok_or("Unknown project")?;
             json!({
-                "playing":e.activity.playing.map(|id|id.number),
-                "working":e.activity.working.filter(|_|now<e.activity.expires).map(|id|id.number),
+                "playing":e.activity().playing.map(|id|id.number),
+                "working":e.activity().working_at(now).map(|id|id.number),
                 "latest":e.latest().map(|id|id.number),
-                "follow":e.activity.follow,
+                "follow":e.activity().follow,
                 "canvas_ui":e.canvas_ui()
             })
         }

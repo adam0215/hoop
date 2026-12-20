@@ -27,9 +27,13 @@ fn object(properties: Value, required: &[&str]) -> Value {
     json!({"type":"object","properties":properties,"required":required,"additionalProperties":false})
 }
 
+fn pixel_size() -> Value {
+    json!({"type":"integer","minimum":1,"maximum":hoop_core::workspace::MAX_DIMENSION})
+}
+
 fn build() -> Vec<(Route, Value)> {
     let id = json!({"type":"integer","minimum":0});
-    let px = json!({"type":"integer","minimum":1,"maximum":8192});
+    let px = pixel_size();
     let num = json!({"type":"number"});
     let flag = json!({"type":"boolean"});
     let text = json!({"type":"string"});
@@ -147,8 +151,8 @@ fn build() -> Vec<(Route, Value)> {
     add(
         "set_camera",
         Direct(Action::SetCamera),
-        "Set the origin and zoom (0.0625 to 16) for future views and the active tab if it shows this project.",
-        json!({"project":id,"x":num,"y":num,"zoom":num}),
+        "Set the origin and zoom for future views and the active tab if it shows this project.",
+        json!({"project":id,"x":num,"y":num,"zoom":{"type":"number","minimum":hoop_core::Camera::MIN_ZOOM,"maximum":hoop_core::Camera::MAX_ZOOM}}),
         &["project", "x", "y", "zoom"],
     );
     add(
@@ -239,7 +243,7 @@ fn build() -> Vec<(Route, Value)> {
         "commit_frames",
         Prepare(Preparation::CommitFrames),
         "Submit one atomic batch. Omit frame to create (requires x,y,width,height), supply frame to update. Geometry uses all four fields together. Optional name and content. Content is a TSX module (64 KiB max) with a default React component, Tailwind 4 and project imports. Once per affected frame, increase iteration and log message.",
-        json!({"project":id,"message":text,"edits":{"type":"array","items":edit,"minItems":1,"maxItems":64}}),
+        json!({"project":id,"message":text,"edits":{"type":"array","items":edit,"minItems":1,"maxItems":crate::arguments::MAX_EDITS}}),
         &["project", "message", "edits"],
     );
     workspace::register(&mut add);
@@ -266,6 +270,13 @@ pub(crate) fn resolve(params: &Value) -> Result<Route, String> {
 
 fn check_object(v: &Value, schema: &Value) -> Result<(), String> {
     let obj = v.as_object().ok_or("Expected an object")?;
+    if let Some(keys) = schema["required"].as_array() {
+        for key in keys.iter().filter_map(Value::as_str) {
+            if !obj.contains_key(key) {
+                return Err(format!("Missing argument {key}"));
+            }
+        }
+    }
     for key in obj.keys() {
         if schema["properties"].get(key).is_none() {
             return Err(format!("Unknown argument {key}"));
@@ -279,6 +290,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn missing_required_argument_is_rejected_before_dispatch() {
+        let request = json!({"name":"set_camera","arguments":{"project":1,"x":0,"y":0}});
+        assert_eq!(resolve(&request), Err("Missing argument zoom".into()));
+    }
+
+    #[test]
     fn catalog_has_one_schema_per_route() -> Result<(), String> {
         for (i, (route, tool)) in CATALOG.iter().enumerate() {
             let name = &tool["name"];
@@ -288,7 +305,17 @@ mod tests {
                     .all(|(other, schema)| other != route && schema["name"] != *name),
                 "duplicate {name}"
             );
-            assert_eq!(resolve(&json!({"name":name,"arguments":{}}))?, *route);
+            let schema = &tool["inputSchema"];
+            let mut args = json!({});
+            for key in schema["required"]
+                .as_array()
+                .ok_or("missing required list")?
+            {
+                let key = key.as_str().ok_or("required field must be a string")?;
+                assert!(schema["properties"].get(key).is_some(), "{name}: {key}");
+                args[key] = Value::Null;
+            }
+            assert_eq!(resolve(&json!({"name":name,"arguments":args}))?, *route);
         }
         Ok(())
     }

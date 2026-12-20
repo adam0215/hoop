@@ -181,7 +181,7 @@ impl Desktop {
         if let Some(draft) = self.feedback.draft.take()
             && let Some(entry) = self.library.entry_mut(draft.anchor.frame.project)
         {
-            entry.activity.draft_frame = None;
+            entry.set_draft_frame(None);
         }
         self.feedback.editing = false;
         self.feedback.text = TextEdit::new("");
@@ -215,7 +215,7 @@ impl Desktop {
             bounds: f.bounds,
         });
         if let Some(entry) = self.library.entry_mut(frame.project) {
-            entry.activity.draft_frame = Some(frame);
+            entry.set_draft_frame(Some(frame));
         }
         self.feedback.editing = released;
     }

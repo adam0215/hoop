@@ -139,7 +139,7 @@ pub struct Revision {
 pub struct Entry {
     pub files: Files,
     pub generation: u64,
-    pub activity: Activity,
+    pub(crate) activity: Activity,
     pub metadata: BTreeMap<FrameId, Metadata>,
     /// Highest published batch in this project, including deleted frames.
     pub last_commit: CommitId,
@@ -152,6 +152,30 @@ pub struct Entry {
 }
 
 impl Entry {
+    pub fn new(id: ProjectId, details: Details) -> Self {
+        Self {
+            project: Project::new(id),
+            details,
+            generation: 0,
+            camera: Camera::default(),
+            activity: Activity::default(),
+            files: Files::new(),
+            metadata: BTreeMap::new(),
+            last_commit: CommitId::default(),
+            log: Vec::new(),
+            comments: Vec::new(),
+        }
+    }
+
+    /// The UI and MCP can inspect activity, but only commands change it.
+    /// ```compile_fail
+    /// use hoop_core::library::Entry;
+    /// fn bypass(entry: &mut Entry) { entry.activity().follow = true; }
+    /// ```
+    pub fn activity(&self) -> &Activity {
+        &self.activity
+    }
+
     pub fn meta(&self, id: FrameId) -> Option<&Metadata> {
         self.metadata.get(&id)
     }
@@ -283,18 +307,7 @@ impl Library {
                 .unwrap_or(0)
                 + 1,
         );
-        self.projects.push(Entry {
-            files: Files::new(),
-            generation: 0,
-            activity: Activity::default(),
-            metadata: BTreeMap::new(),
-            last_commit: CommitId::default(),
-            log: Vec::new(),
-            project: Project::new(id),
-            details: details.clone(),
-            camera: Camera::default(),
-            comments: Vec::new(),
-        });
+        self.projects.push(Entry::new(id, details.clone()));
         Change::Create(id, details)
     }
 

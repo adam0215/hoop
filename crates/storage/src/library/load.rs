@@ -5,7 +5,7 @@ use hoop_core::library::{
     Appearance, Comment, Details, Entry, Library, Log, Metadata, User, UserId,
 };
 use hoop_core::tabs::{Session, Tab, Tabs};
-use hoop_core::workspace::Files;
+
 use hoop_core::{
     Bounds, Camera, CanvasPoint, Command, CommentId, CommitId, FrameId, FramePoint, Iteration,
     Project, ProjectId, TabId,
@@ -47,37 +47,30 @@ impl Store {
                     *calendar.get_or_insert_with(|| (Local::now().year(), locale()));
                 let created = r.get(4)?;
                 let id = ProjectId(read_id(r, 0)?);
-                Ok(Entry {
-                    files: Files::new(),
-                    generation: 0,
-                    activity: Default::default(),
-                    last_commit: CommitId(read_id(r, 8)?),
-                    log: Vec::new(),
-                    metadata: BTreeMap::new(),
-                    comments: Vec::new(),
-                    project: Project::new(id),
-                    details: Details {
-                        name: r.get(1)?,
-                        thread: read_thread(r.get(2)?, r.get(3)?)?,
-                        created,
-                        date: Local
-                            .timestamp_opt(created, 0)
-                            .single()
-                            .map(|t| {
-                                let day = t.date_naive();
-                                if let Some((previous, label)) = &last_day
-                                    && *previous == day
-                                {
-                                    return label.clone();
-                                }
-                                let label = day_label(day, year, locale);
-                                last_day = Some((day, label.clone()));
-                                label
-                            })
-                            .unwrap_or_default(),
-                    },
-                    camera: read_camera(r, 5)?,
-                })
+                let details = Details {
+                    name: r.get(1)?,
+                    thread: read_thread(r.get(2)?, r.get(3)?)?,
+                    created,
+                    date: Local
+                        .timestamp_opt(created, 0)
+                        .single()
+                        .map(|t| {
+                            let day = t.date_naive();
+                            if let Some((previous, label)) = &last_day
+                                && *previous == day
+                            {
+                                return label.clone();
+                            }
+                            let label = day_label(day, year, locale);
+                            last_day = Some((day, label.clone()));
+                            label
+                        })
+                        .unwrap_or_default(),
+                };
+                let mut entry = Entry::new(id, details);
+                entry.camera = read_camera(r, 5)?;
+                entry.last_commit = CommitId(read_id(r, 8)?);
+                Ok(entry)
             })?
             .collect::<Result<Vec<_>>>()?;
         Ok(Library::restore(

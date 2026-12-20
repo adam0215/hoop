@@ -2,8 +2,12 @@
 use hoop_core::{
     Bounds, CanvasPoint, FrameId, ProjectId,
     library::{Edit, Provider, ThreadRef},
+    workspace::{MAX_BREAKPOINTS, MAX_DIMENSION, MAX_FRAME_PIXELS},
 };
 use serde_json::Value;
+
+pub(crate) const MAX_EDITS: usize = 64;
+pub(crate) const MAX_SOURCE_BYTES: usize = 64 * 1024;
 
 pub(crate) fn int(v: &Value, key: &str) -> Result<u64, String> {
     v[key]
@@ -44,12 +48,12 @@ fn parse_edit(p: ProjectId, v: &Value) -> Result<Edit, String> {
         let dimension = |key: &str| {
             v[key]
                 .as_f64()
-                .filter(|n| (1.0..=8192.0).contains(n) && n.fract() == 0.)
-                .ok_or_else(|| format!("Expected integer {key} from 1 to 8192"))
+                .filter(|n| (1.0..=f64::from(MAX_DIMENSION)).contains(n) && n.fract() == 0.)
+                .ok_or_else(|| format!("Expected integer {key} from 1 to {MAX_DIMENSION}"))
         };
         let w = dimension("width")?;
         let h = dimension("height")?;
-        if w * h > 16_777_216. {
+        if w * h > f64::from(MAX_FRAME_PIXELS) {
             return Err("Size exceeds 16 megapixels".into());
         }
         Some(Bounds::new(point(v)?, w, h).map_err(|_| "Invalid bounds")?)
@@ -63,7 +67,7 @@ fn parse_edit(p: ProjectId, v: &Value) -> Result<Edit, String> {
     };
     let name = optional("name")?;
     let content = optional("content")?;
-    if content.as_ref().is_some_and(|s| s.len() > 65536) {
+    if content.as_ref().is_some_and(|s| s.len() > MAX_SOURCE_BYTES) {
         return Err("Source exceeds 64 KiB".into());
     }
     if v.get("frame").is_some() {
@@ -94,7 +98,7 @@ pub(crate) fn frame(v: &Value) -> Result<FrameId, String> {
 
 pub(crate) fn points(v: &Value) -> Result<Vec<u32>, String> {
     v.as_array()
-        .filter(|a| a.len() <= 3)
+        .filter(|a| a.len() <= MAX_BREAKPOINTS)
         .ok_or("Expected up to three pixel widths")?
         .iter()
         .map(|w| {
@@ -126,7 +130,7 @@ pub(crate) fn parse_thread(value: &Value) -> Result<Option<ThreadRef>, String> {
 pub(super) fn edits(v: &Value, p: ProjectId) -> Result<Vec<Edit>, String> {
     let edits = v["edits"]
         .as_array()
-        .filter(|a| !a.is_empty() && a.len() <= 64)
+        .filter(|a| !a.is_empty() && a.len() <= MAX_EDITS)
         .ok_or("Expected 1 to 64 edits")?;
     edits.iter().map(|e| parse_edit(p, e)).collect()
 }

@@ -53,7 +53,7 @@ impl Gestures {
                 .frame(id)
                 .map_or(0., |f| f.bounds.geometry().1),
             hidden: !entry.canvas_ui(),
-            working: entry.activity.working == Some(id),
+            working: entry.activity().working == Some(id),
             menu: self
                 .menu
                 .filter(|(frame, _)| *frame == id)

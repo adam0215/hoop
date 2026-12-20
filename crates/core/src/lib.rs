@@ -40,6 +40,24 @@ pub struct Project {
     selected: Option<FrameId>,
 }
 
+// Both live and staged edits reserve append-only slots. IDs are never recycled.
+fn allocate_frame(
+    project: ProjectId,
+    next: &mut u64,
+    name: Option<&str>,
+) -> Option<(FrameId, String)> {
+    let id = FrameId {
+        project,
+        number: *next,
+    };
+    *next = next.checked_add(1)?;
+    let label = match name.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(name) => String::from(name),
+        None => format!("Variant {next}"),
+    };
+    Some((id, label))
+}
+
 impl Project {
     #[must_use]
     pub fn new(id: ProjectId) -> Self {
@@ -92,16 +110,8 @@ impl Project {
     pub fn execute(&mut self, command: Command<'_>) -> Result<FrameId, Error> {
         match command {
             Command::Create { bounds, name } => {
-                // Slots are append-only. Never recycle an ID when adding deletion.
-                let id = FrameId {
-                    project: self.id,
-                    number: self.next,
-                };
-                self.next = self.next.checked_add(1).ok_or(Error::InvalidGeometry)?;
-                let label = match name.map(str::trim).filter(|s| !s.is_empty()) {
-                    Some(name) => String::from(name),
-                    None => format!("Variant {}", id.number + 1),
-                };
+                let (id, label) =
+                    allocate_frame(self.id, &mut self.next, name).ok_or(Error::InvalidGeometry)?;
                 self.labels.push(label);
                 self.frames.push(Frame { id, bounds });
                 Ok(id)

@@ -3,11 +3,9 @@ use crate::{CanvasPoint, Command, CommentId, FrameId, FramePoint, Iteration};
 
 impl Library {
     pub fn move_frame(&mut self, id: FrameId, origin: CanvasPoint) -> Option<Change> {
-        self.entry_mut(id.project)?
-            .project
-            .execute(Command::Move(id, origin))
-            .ok()?;
-        self.entry_mut(id.project)?.generation += 1;
+        let entry = self.entry_mut(id.project)?;
+        entry.project.execute(Command::Move(id, origin)).ok()?;
+        entry.generation += 1;
         Some(Change::Move(id, origin))
     }
 

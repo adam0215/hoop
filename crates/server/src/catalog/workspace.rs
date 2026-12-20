@@ -7,10 +7,10 @@ use serde_json::{Value, json};
 
 pub(super) fn register(add: &mut impl FnMut(&str, Route, &str, Value, &[&str])) {
     let id = json!({"type":"integer","minimum":0});
-    let px = json!({"type":"integer","minimum":1,"maximum":8192});
+    let px = super::pixel_size();
     let string = json!({"type":"string"});
     let flag = json!({"type":"boolean"});
-    let widths = json!({"type":"array","maxItems":3,"uniqueItems":true,"items":{"type":"integer","minimum":1,"maximum":8192}});
+    let widths = json!({"type":"array","maxItems":hoop_core::workspace::MAX_BREAKPOINTS,"uniqueItems":true,"items":px});
     let project = json!({"project":id});
     let target = json!({"project":id,"frame":id});
     for (name, route, description) in [
@@ -100,7 +100,7 @@ pub(super) fn register(add: &mut impl FnMut(&str, Route, &str, Value, &[&str])) 
                 "Validate the same batch and return impact and up to four rendered images without saving."
             },
             json!({"project":id,"message":string,"files":{"type":"object","maxProperties":MAX_FILES,"additionalProperties":{"type":["string","null"]}},
-              "edits":{"type":"array","maxItems":64,"items":{"type":"object","additionalProperties":false,"properties":{"frame":id,"x":{"type":"number"},"y":{"type":"number"},"width":px,"height":px,"name":string,"content":string,"breakpoints":widths}}}}),
+              "edits":{"type":"array","maxItems":crate::arguments::MAX_EDITS,"items":{"type":"object","additionalProperties":false,"properties":{"frame":id,"x":{"type":"number"},"y":{"type":"number"},"width":px,"height":px,"name":string,"content":string,"breakpoints":widths}}}}),
             &["project", "message"],
         )
     }

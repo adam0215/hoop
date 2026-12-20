@@ -1,5 +1,5 @@
 use super::MAX_FILES;
-use crate::arguments::{edits as parse_edits, frame, points, string};
+use crate::arguments::{MAX_SOURCE_BYTES, edits as parse_edits, frame, points, string};
 use hoop_core::{
     FrameId,
     library::{Edit, Entry, Library, Revision},
@@ -111,7 +111,7 @@ pub(super) fn stage(
             ));
         }
         if p.len() > 200
-            || (p.ends_with(".tsx") && source.as_str().is_some_and(|s| s.len() > 65536))
+            || (p.ends_with(".tsx") && source.as_str().is_some_and(|s| s.len() > MAX_SOURCE_BYTES))
         {
             return Err("Expected paths up to 200 bytes and TSX up to 64 KiB".into());
         }
@@ -122,7 +122,7 @@ pub(super) fn stage(
                 .map(|number| FrameId { project, number })
                 .filter(|id| path(*id) == *p && e.project.frame(*id).is_some())
                 .ok_or("Use edits to create a frame or delete_frame to remove it")?;
-            if edits.len() >= 64 {
+            if edits.len() >= crate::arguments::MAX_EDITS {
                 return Err("Expected at most 64 frame edits".into());
             }
             edits.push(Edit::Update {

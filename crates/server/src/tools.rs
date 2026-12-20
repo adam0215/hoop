@@ -138,7 +138,7 @@ pub(super) fn run(
         Action::SetCamera => {
             let zoom = v["zoom"]
                 .as_f64()
-                .filter(|z| (0.0625..=16.).contains(z))
+                .filter(|z| (Camera::MIN_ZOOM..=Camera::MAX_ZOOM).contains(z))
                 .ok_or("Invalid zoom")?;
             hoop_mcp::set_camera(
                 lib,

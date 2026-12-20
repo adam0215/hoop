@@ -117,6 +117,9 @@ impl Default for Camera {
 }
 
 impl Camera {
+    pub const MIN_ZOOM: f64 = 0.0625;
+    pub const MAX_ZOOM: f64 = 16.;
+
     pub fn origin(self) -> CanvasPoint {
         self.origin
     }
@@ -134,7 +137,7 @@ impl Camera {
     #[must_use]
     pub fn zoom_at(self, focus: ScreenPoint, factor: f64) -> Self {
         let p = self.to_canvas(focus);
-        let zoom = (self.zoom * factor).clamp(0.0625, 16.);
+        let zoom = (self.zoom * factor).clamp(Self::MIN_ZOOM, Self::MAX_ZOOM);
         Self::new(
             CanvasPoint {
                 x: p.x - focus.x / zoom,

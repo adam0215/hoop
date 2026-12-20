@@ -14,7 +14,7 @@ use crate::{
 };
 use hoop_core::{
     FrameId, Iteration, ProjectId,
-    library::{Change, Entry, Library, Revision},
+    library::{Change, Library, Revision},
     workspace::Files,
 };
 use serde_json::Value;
@@ -85,28 +85,7 @@ impl Batch {
 pub(crate) fn snapshot(scope: Scope, lib: &Library) -> Result<Output, String> {
     let e = lib.entry(scope.project).ok_or("Unknown project")?;
     let mut draft = Library::default();
-    draft.projects.push(Entry {
-        files: e.files.clone(),
-        generation: e.generation,
-        last_commit: e.last_commit,
-        activity: Default::default(),
-        project: e.project.clone(),
-        metadata: e.metadata.clone(),
-        details: e.details.clone(),
-        camera: e.camera,
-        comments: Vec::new(),
-        log: if let Some((id, iteration)) = scope.version {
-            e.log
-                .iter()
-                .rev()
-                .find(|row| row.frame == id && row.iteration == iteration)
-        } else {
-            e.log.last()
-        }
-        .cloned()
-        .into_iter()
-        .collect(),
-    });
+    draft.projects.push(e.workspace_snapshot(scope.version));
     Ok(Output {
         draft: Some(Box::new(draft)),
         ..Value::Null.into()

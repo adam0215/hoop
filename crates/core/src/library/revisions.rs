@@ -1,7 +1,7 @@
 //! Validate a whole batch before publishing its revisions to the live project.
 use super::{Change, Edit, Library, Log, Metadata, Revision};
 use crate::{
-    Frame, FrameId, Iteration, ProjectId,
+    Frame, Iteration, ProjectId, allocate_frame,
     workspace::{Files, Snapshot},
 };
 use alloc::{collections::BTreeMap, sync::Arc, vec::Vec};
@@ -39,15 +39,7 @@ impl Library {
                     bounds,
                     content,
                 } => {
-                    let id = FrameId {
-                        project,
-                        number: next,
-                    };
-                    next += 1;
-                    let name = match name.trim() {
-                        "" => alloc::format!("Variant {}", next),
-                        other => other.into(),
-                    };
+                    let (id, name) = allocate_frame(project, &mut next, Some(&name))?;
                     staged.insert(
                         id,
                         Revision {

@@ -351,7 +351,7 @@ fn review_action_keeps_link_and_follow_in_place() -> Result<(), &'static str> {
         for following in [true, false] {
             rt.click("follow-agent");
             rt.frame(0.016);
-            assert_eq!(rt.state.library.projects[0].activity.follow, following);
+            assert_eq!(rt.state.library.projects[0].activity().follow, following);
             assert_eq!(rt.find("follow-agent"), follow);
             assert!(rt.find("ask-agent-1-2").is_some());
         }

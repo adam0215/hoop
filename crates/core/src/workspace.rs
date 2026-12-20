@@ -2,11 +2,14 @@
 //! replaces references. Historical frames retain exactly their imported files.
 use crate::{
     Bounds, FrameId, Iteration, ProjectId,
-    library::{Change, Edit, Entry, Library, Metadata},
+    library::{Change, Edit, Entry, Library, Log, Metadata},
 };
 use alloc::{collections::BTreeMap, format, string::String, sync::Arc, vec, vec::Vec};
 
 pub type Files = BTreeMap<String, Arc<str>>;
+pub const MAX_DIMENSION: u32 = 8192;
+pub const MAX_FRAME_PIXELS: u32 = 16_777_216;
+pub const MAX_BREAKPOINTS: usize = 3;
 pub const MAX_PROJECT_FILES: usize = 1024;
 const MIB: usize = 1 << 20;
 pub const MAX_PROJECT_BYTES: usize = 16 * MIB;
@@ -84,7 +87,7 @@ pub struct Snapshot {
 #[derive(Default, Debug)]
 pub struct Activity {
     pub working: Option<FrameId>,
-    pub expires: i64,
+    expires: i64,
     pub latest: Option<FrameId>,
     pub follow: bool,
     pub focus: Option<FrameId>,
@@ -92,7 +95,39 @@ pub struct Activity {
     pub playing: Option<FrameId>,
     pub draft_frame: Option<FrameId>,
 }
+impl Activity {
+    pub const TIMEOUT_SECONDS: i64 = 120;
+
+    pub fn working_at(&self, now: i64) -> Option<FrameId> {
+        self.working.filter(|_| now < self.expires)
+    }
+}
+
 impl Entry {
+    /// Copy the live sources and just the requested history row for a worker.
+    /// No local comments or playback state travel with the snapshot.
+    pub fn workspace_snapshot(&self, version: Option<(FrameId, Iteration)>) -> Self {
+        Self {
+            files: self.files.clone(),
+            generation: self.generation,
+            last_commit: self.last_commit,
+            activity: Default::default(),
+            project: self.project.clone(),
+            metadata: self.metadata.clone(),
+            details: self.details.clone(),
+            camera: self.camera,
+            comments: Vec::new(),
+            log: if let Some((id, iteration)) = version {
+                self.revision(id, iteration)
+            } else {
+                self.log.last()
+            }
+            .cloned()
+            .into_iter()
+            .collect(),
+        }
+    }
+
     pub fn canvas_ui(&self) -> bool {
         !self.activity.hidden
     }
@@ -104,12 +139,14 @@ impl Entry {
     /// }
     /// ```
     pub fn version(&self, id: FrameId, iteration: Iteration) -> Option<&Snapshot> {
+        self.revision(id, iteration)?.snapshot.as_deref()
+    }
+
+    fn revision(&self, id: FrameId, iteration: Iteration) -> Option<&Log> {
         self.log
             .iter()
             .rev()
-            .find(|row| row.frame == id && row.iteration == iteration)?
-            .snapshot
-            .as_deref()
+            .find(|row| row.frame == id && row.iteration == iteration)
     }
     pub fn work(&mut self, frame: Option<FrameId>, now: i64) -> Option<()> {
         if let Some(id) = frame {
@@ -119,16 +156,41 @@ impl Entry {
             self.activity.focus = frame
         }
         self.activity.working = frame;
-        self.activity.expires = now + 120;
+        self.activity.expires = now.saturating_add(Activity::TIMEOUT_SECONDS);
         Some(())
     }
-    pub fn play(&mut self, frame: Option<FrameId>) -> Option<()> {
+    fn play(&mut self, frame: Option<FrameId>) -> Option<()> {
         if let Some(id) = frame {
             self.project.frame(id)?;
         }
         self.activity.playing = frame;
         Some(())
     }
+    pub fn stop_playback(&mut self) {
+        self.activity.playing = None;
+    }
+
+    pub fn set_draft_frame(&mut self, frame: Option<FrameId>) {
+        self.activity.draft_frame = frame.filter(|id| self.project.frame(*id).is_some());
+    }
+
+    pub fn take_focus(&mut self) -> Option<FrameId> {
+        self.activity.focus.take()
+    }
+
+    /// Expire a stale agent marker, or schedule the next check in seconds.
+    pub fn tick_work(&mut self, now: i64) -> (bool, Option<u64>) {
+        if self.activity.working.is_none() {
+            return (false, None);
+        }
+        if self.activity.working_at(now).is_some() {
+            return (false, Some(self.activity.expires.abs_diff(now)));
+        }
+        self.activity.working = None;
+        self.activity.focus = None;
+        (true, None)
+    }
+
     pub fn follow(&mut self, on: bool) {
         self.activity.follow = on;
         self.activity.focus = if on { self.activity.working } else { None };
@@ -140,6 +202,20 @@ impl Entry {
     }
 }
 impl Library {
+    pub fn set_playing_frame(
+        &mut self,
+        project: ProjectId,
+        frame: Option<FrameId>,
+    ) -> Result<(), &'static str> {
+        if self.tabs.active().project != Some(project) || self.tabs.draft {
+            return Err("Open the project and finish any draft before playing");
+        }
+        self.entry_mut(project)
+            .ok_or("Unknown project")?
+            .play(frame)
+            .ok_or("Unknown frame")
+    }
+
     pub fn set_canvas_ui(&mut self, id: ProjectId, enabled: bool) -> Result<(), &'static str> {
         if !enabled && self.tabs.draft {
             return Err("Finish the current comment draft before hiding the canvas UI");
@@ -325,9 +401,9 @@ impl Library {
     }
 }
 pub fn valid_points(points: &[u32], height: f64) -> bool {
-    points.len() <= 3
+    points.len() <= MAX_BREAKPOINTS
         && points.windows(2).all(|p| p[0] < p[1])
-        && points
-            .iter()
-            .all(|w| (1..=8192).contains(w) && f64::from(*w) * height <= 16_777_216.)
+        && points.iter().all(|w| {
+            (1..=MAX_DIMENSION).contains(w) && f64::from(*w) * height <= f64::from(MAX_FRAME_PIXELS)
+        })
 }

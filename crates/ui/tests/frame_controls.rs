@@ -1,4 +1,5 @@
 //! Exercise the real Rune pointer and keyboard paths with a recording local host.
+use hoop_core::workspace::Activity;
 use hoop_core::{
     Bounds, CanvasPoint, FrameId, FramePoint, ProjectId,
     library::{Change, Details, Edit, Entry, Library},
@@ -381,18 +382,19 @@ fn hiding_controls_dismisses_the_menu_but_keeps_the_artwork() -> Result<(), &'st
 
 #[test]
 fn live_controls_match_agent_state_and_close_stale_sessions() -> Result<(), &'static str> {
-    let mut rt = canvas(&Recorder::default())?;
+    let host = Recorder::default();
+    let mut rt = canvas(&host)?;
     click(&mut rt, "follow-agent");
-    assert!(rt.state.library.projects[0].activity.follow);
+    assert!(rt.state.library.projects[0].activity().follow);
     rt.update(|s, _| {
         s.tick_activity();
     });
-    assert_eq!(rt.state.library.projects[0].activity.focus, None);
+    assert_eq!(rt.state.library.projects[0].activity().focus, None);
     rt.settle_all();
     click(&mut rt, "frame-1-0-more");
     click(&mut rt, "frame-1-0-play");
     assert_eq!(rt.state.playing(), Some(FRAME));
-    assert_eq!(rt.state.library.projects[0].activity.playing, Some(FRAME));
+    assert_eq!(rt.state.library.projects[0].activity().playing, Some(FRAME));
     assert!(rt.find("web-1-0").is_some());
     rt.update(|s, _| {
         assert!(s.toggle_canvas_ui());
@@ -402,9 +404,9 @@ fn live_controls_match_agent_state_and_close_stale_sessions() -> Result<(), &'st
     assert!(rt.find("web-1-0").is_some());
     rt.update(|s, _| {
         s.agent_update(|lib, _| {
-            let e = &mut lib.projects[0];
-            e.play(None);
-            e.activity.expires = 1;
+            assert!(lib.set_playing_frame(FRAME.project, None).is_ok());
+            let expired = host.now() - Activity::TIMEOUT_SECONDS;
+            assert!(lib.work(FRAME.project, Some(FRAME), expired).is_some());
             assert!(lib.set_canvas_ui(FRAME.project, true).is_ok());
         });
         assert_eq!(s.tick_activity(), (true, None));
