@@ -611,6 +611,82 @@ mod tests {
         assert_eq!(rt.state.route(), Route::Canvas(ProjectId(500)));
     }
 
+    fn wait_for_canvas(staged: &mut Desktop) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !staged.poll() {
+            assert!(std::time::Instant::now() < deadline);
+            thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn tab_switch_before_canvas_restore_keeps_the_latest_view()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use hoop_design::tabs::{Action as TabAction, Controls as TabControls};
+        let path = env::temp_dir().join(format!("hoop-staged-tabs-{}.sqlite", std::process::id()));
+        let mut desktop = open(path.clone(), false)?;
+        desktop.name().text = "Alma".into();
+        desktop.act(Action::Register);
+        for name in ["Paper", "Ink"] {
+            if name == "Ink" {
+                desktop.tab_action(TabAction::Add);
+            }
+            desktop.act(Action::New);
+            desktop.name().text = name.into();
+            desktop.act(Action::Create);
+        }
+        let id = ProjectId(1);
+        let edit = Edit::Create {
+            name: "Cover".into(),
+            bounds: Bounds::new(CanvasPoint { x: 25., y: 120. }, 100., 100.)
+                .map_err(|_| "bounds")?,
+            content: "return '<svg/>'".into(),
+        };
+        desktop.agent_update(|lib, host| -> Result<(), &'static str> {
+            host.save(lib.commit(id, vec![edit], "Cover", 1).ok_or("commit")?);
+            Ok(())
+        })?;
+        drop(desktop);
+
+        let file = path.clone();
+        let mut staged = launch(move || Ok(file), false, true)()?;
+        assert_eq!(staged.route(), Route::Canvas(ProjectId(2)));
+        assert!(staged.library.entry(id).ok_or("index")?.metadata.is_empty());
+        staged.tab_action(TabAction::Select(1));
+        staged.navigate(Gesture::Pan(30., 10.), (900., 720.));
+        wait_for_canvas(&mut staged);
+        assert_eq!(staged.route(), Route::Canvas(id));
+        assert_eq!(staged.library.entry(id).ok_or("canvas")?.metadata.len(), 1);
+        drop(staged);
+
+        let file = path.clone();
+        let mut restored = launch(move || Ok(file), false, true)()?;
+        assert_eq!(restored.route(), Route::Canvas(id));
+        assert_eq!(
+            restored.library.entry(id).ok_or("camera")?.camera,
+            Camera::default().pan(30., 10.)
+        );
+        restored.act(Action::Settings);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while restored
+            .library
+            .entry(id)
+            .ok_or("canvas")?
+            .metadata
+            .is_empty()
+        {
+            restored.poll();
+            assert!(std::time::Instant::now() < deadline);
+            thread::yield_now();
+        }
+        assert_eq!(restored.route(), Route::Settings);
+        restored.act(Action::Back);
+        assert_eq!(restored.route(), Route::Canvas(id));
+        drop(restored);
+        fs::remove_file(path)?;
+        Ok(())
+    }
+
     #[test]
     fn first_launch_survives_restart() -> Result<(), Box<dyn std::error::Error>> {
         let path = env::temp_dir().join(format!(
@@ -664,11 +740,7 @@ mod tests {
         let mut staged = launch(move || Ok(file), false, true)()?;
         staged.act(Action::Open(id));
         assert_eq!(staged.route(), Route::Canvas(id));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while !staged.poll() {
-            assert!(std::time::Instant::now() < deadline);
-            thread::yield_now();
-        }
+        wait_for_canvas(&mut staged);
         assert_eq!(staged.route(), Route::Canvas(id));
         drop(staged);
         fs::remove_file(path)?;

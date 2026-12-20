@@ -26,11 +26,21 @@ pub enum Command<'a> {
     Order(&'a [u64]),
 }
 
+/// Reordering and closing a background tab must leave any editor in place.
+/// Explicit selection also returns from Settings, even for the same slot.
+#[derive(Clone, Copy, Default)]
+enum Pending {
+    #[default]
+    None,
+    Layout,
+    Activate,
+}
+
 pub struct Tabs {
     slots: Vec<Tab>,
     active: usize,
     last: u64,
-    dirty: bool,
+    pending: Pending,
     // Layout can change between commands. Project the active slot into view
     // without mutating the order on resize.
     visible: Cell<usize>,
@@ -40,44 +50,56 @@ pub struct Tabs {
 
 impl Default for Tabs {
     fn default() -> Self {
-        Self {
-            slots: vec![Tab {
+        Self::new(
+            vec![Tab {
                 id: 1,
                 project: None,
             }],
-            active: 0,
-            last: 1,
-            dirty: false,
+            0,
+            1,
+        )
+    }
+}
+
+impl Tabs {
+    fn new(slots: Vec<Tab>, active: usize, last: u64) -> Self {
+        Self {
+            slots,
+            active,
+            last,
+            pending: Pending::None,
             visible: Cell::new(usize::MAX),
             recent: Vec::new(),
             draft: false,
         }
     }
-}
 
-impl Tabs {
     pub fn restore(session: Session) -> Self {
         let Some(active) = session.slots.iter().position(|t| t.id == session.active) else {
             return Self::default();
         };
-        let mut tabs = Self {
-            active,
-            last: session.last,
-            slots: session.slots,
-            ..Self::default()
-        };
+        let mut tabs = Self::new(session.slots, active, session.last);
         if let Some(project) = tabs.active().project {
             tabs.touch(project);
         }
         tabs
     }
 
-    pub fn take_session(&mut self) -> Option<Session> {
-        core::mem::take(&mut self.dirty).then(|| Session {
-            active: self.active().id,
-            last: self.last,
-            slots: self.slots.clone(),
-        })
+    /// Drain the durable snapshot and the window-local navigation intent together.
+    pub fn take_update(&mut self) -> Option<(Session, bool)> {
+        let activate = match core::mem::take(&mut self.pending) {
+            Pending::None => return None,
+            Pending::Layout => false,
+            Pending::Activate => true,
+        };
+        Some((
+            Session {
+                active: self.active().id,
+                last: self.last,
+                slots: self.slots.clone(),
+            },
+            activate,
+        ))
     }
 
     pub fn active(&self) -> Tab {
@@ -141,8 +163,14 @@ impl Tabs {
     }
 
     pub fn apply(&mut self, command: Command<'_>) -> Result<Tab, &'static str> {
+        let before = self.active();
+        let explicit = matches!(command, Command::Replace(..) | Command::Select(_));
         let tab = self.execute(command)?;
-        self.dirty = true;
+        if explicit || before != tab {
+            self.pending = Pending::Activate;
+        } else if matches!(self.pending, Pending::None) {
+            self.pending = Pending::Layout;
+        }
         Ok(tab)
     }
 
@@ -186,10 +214,7 @@ impl Tabs {
                 self.slots[self.active].project = project;
             }
             Command::Select(id) => {
-                if id != current.id {
-                    self.check_open(None)?;
-                }
-                self.index(id)?;
+                self.check_open(Some(id))?;
                 // Materialize the projected order first, so the displaced
                 // visible tab takes the chosen menu row even after resizing.
                 self.reveal();

@@ -1,7 +1,8 @@
 use super::{Desktop, Route};
 use hoop_core::{
-    ProjectId,
-    tabs::{Command, Tab},
+    Camera, ProjectId,
+    library::{Change, Library},
+    tabs::Command,
 };
 use hoop_design::{
     board::PAD,
@@ -9,15 +10,27 @@ use hoop_design::{
 };
 
 impl Desktop {
-    pub(super) fn save_tabs(&mut self) {
-        if let Some(session) = self.library.tabs.take_session() {
-            self.host.save(hoop_core::library::Change::Tabs(session));
-        }
+    pub(super) fn active_view(library: &Library) -> (Route, Camera) {
+        library
+            .tabs
+            .active()
+            .project
+            .and_then(|id| library.entry(id))
+            .map_or((Route::Home, Camera::default()), |entry| {
+                (Route::Canvas(entry.project.id()), entry.camera)
+            })
     }
 
-    pub(super) fn apply_tab(&mut self, command: Command<'_>) -> Result<(), &'static str> {
+    pub(super) fn request_tab(&mut self, command: Command<'_>) -> Result<(), &'static str> {
+        self.library.tabs.draft = self.has_draft();
+        let result = self.apply_tab(command);
+        self.library.tabs.draft = false;
+        result
+    }
+
+    fn apply_tab(&mut self, command: Command<'_>) -> Result<(), &'static str> {
         self.library.tabs.apply(command)?;
-        self.save_tabs();
+        self.sync_tabs();
         Ok(())
     }
 
@@ -28,40 +41,30 @@ impl Desktop {
                 && !self.name.text.is_empty())
     }
 
-    pub(super) fn sync_tabs(&mut self, before: Tab) {
-        if self.library.tabs.active() != before {
-            self.activate_tab();
+    /// One commit path for local controls, agent commands and frame navigation.
+    pub(super) fn sync_tabs(&mut self) {
+        let Some((session, activate)) = self.library.tabs.take_update() else {
+            return;
+        };
+        self.host.save(Change::Tabs(session));
+        if activate {
+            self.overflow = false;
+            self.menu = false;
+            self.gestures = Default::default();
+            self.cancel_draft();
+            self.motion.reset();
+            (self.route, self.base) = Self::active_view(&self.library);
+            self.watch_thread();
         }
         self.trim_tabs();
     }
 
     pub(super) fn replace_active(&mut self, project: Option<ProjectId>) {
         let active = self.library.tabs.active().id;
-        if self.apply_tab(Command::Replace(active, project)).is_ok() {
-            self.activate_tab();
-            self.trim_tabs();
-        }
+        let _ = self.apply_tab(Command::Replace(active, project));
     }
 
-    pub(super) fn activate_tab(&mut self) {
-        self.overflow = false;
-        self.menu = false;
-        self.gestures = Default::default();
-        self.cancel_draft();
-        self.motion.reset();
-        self.route = match self.library.tabs.active().project {
-            Some(id) => {
-                if let Some(e) = self.library.entry(id) {
-                    self.base = e.camera;
-                }
-                Route::Canvas(id)
-            }
-            None => Route::Home,
-        };
-        self.watch_thread();
-    }
-
-    pub(super) fn trim_tabs(&mut self) {
+    fn trim_tabs(&mut self) {
         let tabs = &self.library.tabs;
         self.versions.retain(|id, _| tabs.warm(id.project));
         self.previews.order.retain(|id| tabs.warm(id.project));
@@ -97,9 +100,7 @@ impl Desktop {
         let mut next = 0;
         for (id, rect) in entry.project.scene().visible(viewport) {
             count += 1;
-            let x = rect.origin.x - f64::from(PAD);
-            let y = rect.origin.y - f64::from(PAD);
-            if x < w.into() && y < h.into() && x + rect.width > 0. && y + rect.height > 0. {
+            if super::previews::on_screen(&rect, (w, h)) {
                 sample[next] = Some(id);
                 next = (next + 1) % sample.len();
             }
@@ -112,7 +113,6 @@ impl Desktop {
 
 impl Controls for Desktop {
     fn tab_action(&mut self, action: Action) {
-        let before = self.library.tabs.active();
         let command = match action {
             Action::Overflow => {
                 self.overflow = !self.overflow;
@@ -155,11 +155,6 @@ impl Controls for Desktop {
             }
         };
         self.overflow = false;
-        self.library.tabs.draft = self.has_draft();
-        let result = self.apply_tab(command);
-        self.library.tabs.draft = false;
-        if result.is_ok() {
-            self.sync_tabs(before)
-        }
+        let _ = self.request_tab(command);
     }
 }

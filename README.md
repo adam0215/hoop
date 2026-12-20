@@ -87,8 +87,16 @@ Mac app to include process creation and dynamic linking.
 Compare fresh processes with the same window size and database. Record the
 first run separately from the median of repeated launches. Use a disposable
 `HOOP_DB` for first-run measurements. Normal launches restore the project
-list first, then load canvas data from the same SQLite snapshot. Scene and
+index, tab order, active project and camera together. The storage worker
+then loads frames, comments and revisions from the same SQLite snapshot.
+You can switch tabs or pan while it works. Installing the canvases preserves
+the latest navigation. MCP requests wait for the full snapshot. Scene and
 snapshot arguments load the full state before applying scripted actions.
+
+Check three startup cases separately: a new database, Projects with saved
+projects, and a saved canvas with several tabs. Compare like-for-like data
+using disposable copies. The first open upgrades older databases to schema
+version 2. Keep a backup for use with older builds that only accept version 1.
 
 For foreground launches of a bundled macOS app, Hoop requests interactive
 scheduling before starting Metal and storage. Rune can prefetch executable

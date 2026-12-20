@@ -118,11 +118,12 @@ pub struct Library {
     /// be able to delete a new comment by reusing an old ID.
     pub last_comment: u64,
     pub users: BTreeMap<UserId, User>,
+    /// Append-only, in ascending ID order. Sort the view via search_indices.
     pub projects: Vec<Entry>,
     pub appearance: Appearance,
 }
 
-/// Transient navigation on the running desktop, never a database mutation.
+/// Navigation request. The desktop persists any resulting tab or camera change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Destination {
     Project(ProjectId),
@@ -248,11 +249,18 @@ impl Library {
         Some(Change::Link(id, thread, provider, external.into()))
     }
 
+    // Resolve tab titles and the active canvas without scanning the full index.
+    fn project_index(&self, id: ProjectId) -> Option<usize> {
+        self.projects
+            .binary_search_by_key(&id, |e| e.project.id())
+            .ok()
+    }
     pub fn entry(&self, id: ProjectId) -> Option<&Entry> {
-        self.projects.iter().find(|e| e.project.id() == id)
+        self.projects.get(self.project_index(id)?)
     }
     pub fn entry_mut(&mut self, id: ProjectId) -> Option<&mut Entry> {
-        self.projects.iter_mut().find(|e| e.project.id() == id)
+        let index = self.project_index(id)?;
+        self.projects.get_mut(index)
     }
     pub fn move_camera(&mut self, id: ProjectId, camera: Camera) -> Option<Change> {
         let e = self.entry_mut(id)?;

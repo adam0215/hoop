@@ -103,6 +103,7 @@ impl Desktop {
             return None;
         };
         if self.drafting()
+            || self.overflow
             || self.connections.menu.is_some()
             || self.gestures.space
             || self.gestures.placement.is_some()

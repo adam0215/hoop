@@ -38,6 +38,12 @@ fn raster_size((mut w, mut h): (u32, u32), count: usize) -> (u32, u32) {
     (w, h)
 }
 
+pub(super) fn on_screen(rect: &ScreenRect, (width, height): (f32, f32)) -> bool {
+    let x = rect.origin.x - f64::from(PAD);
+    let y = rect.origin.y - f64::from(PAD);
+    x < width.into() && y < height.into() && x + rect.width > 0. && y + rect.height > 0.
+}
+
 // In a dense overview prefer the selected frame, then on-screen frames,
 // then overscan. Break ties in favor of frontmost frames without repainting
 // the underlying scene in a different order.
@@ -51,11 +57,7 @@ pub(super) fn candidates(
     }
     let mut ranked = visible.to_vec();
     ranked.sort_unstable_by_key(|(id, rect)| {
-        let x = rect.origin.x - f64::from(PAD);
-        let y = rect.origin.y - f64::from(PAD);
-        let on_screen =
-            x < width.into() && y < height.into() && x + rect.width > 0. && y + rect.height > 0.;
-        Reverse((Some(*id) == selected, on_screen, *id))
+        Reverse((Some(*id) == selected, on_screen(rect, (width, height)), *id))
     });
     Some(
         ranked

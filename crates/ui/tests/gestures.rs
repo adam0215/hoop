@@ -706,3 +706,35 @@ fn tab_title_reclaims_close_button_space_on_leave() -> Result<(), &'static str> 
     assert_eq!(rt.presented("tab-1").ok_or("title")?.0[2], title_width);
     Ok(())
 }
+
+#[test]
+fn tab_navigation_respects_drafts_and_returns_from_settings() -> Result<(), &'static str> {
+    use hoop_core::tabs::Command;
+    use hoop_design::tabs::{Action as TabAction, Controls as TabControls};
+    use hoop_ui::desktop::Route;
+    let host = Recorder::default();
+    let mut rt = canvas(&host)?;
+    let s = &mut rt.state;
+    s.act(Action::Settings);
+    s.agent_update(|lib, _| hoop_mcp::tab(lib, Command::Replace(1, Some(ProjectId(1)))))?;
+    assert_eq!(s.route(), Route::Canvas(ProjectId(1)));
+    s.tab_action(TabAction::Add);
+    s.act(Action::New);
+    s.name().text = "Work in progress".into();
+    s.act(Action::Settings);
+    s.tab_action(TabAction::Select(1));
+    assert_eq!(s.route(), Route::Settings);
+    assert!(
+        s.agent_update(|lib, _| hoop_mcp::tab(lib, Command::Close(2)))
+            .is_err()
+    );
+    s.agent_update(|lib, _| hoop_mcp::tab(lib, Command::Move(1, 1)))?;
+    s.act(Action::Back);
+    assert_eq!(s.route(), Route::New);
+    assert_eq!(s.name().text, "Work in progress");
+    s.act(Action::Create);
+    assert_eq!(s.route(), Route::Canvas(ProjectId(2)));
+    assert_eq!(s.library.tabs.active().id, 2);
+    assert_eq!(s.library.tabs.slots()[0].project, Some(ProjectId(2)));
+    Ok(())
+}

@@ -79,15 +79,8 @@ impl Desktop {
     pub fn new(library: Library, host: Box<dyn Host>) -> Self {
         let (route, base) = if !library.users.contains_key(&LOCAL_USER) {
             (Route::Welcome, Camera::default())
-        } else if let Some(entry) = library
-            .tabs
-            .active()
-            .project
-            .and_then(|id| library.entry(id))
-        {
-            (Route::Canvas(entry.project.id()), entry.camera)
         } else {
-            (Route::Home, Camera::default())
+            Self::active_view(&library)
         };
         Self {
             library,
@@ -129,8 +122,8 @@ impl Desktop {
 
     pub fn start(&mut self, wake: Waker) {
         self.host.start(wake);
-        if matches!(self.route, Route::Canvas(_)) {
-            self.watch_thread();
+        if self.host.integrated() {
+            self.connected();
         }
     }
 
@@ -151,15 +144,10 @@ impl Desktop {
             Route::Canvas(id) => self.library.entry(id).map(|e| e.camera),
             Route::Home | Route::New | Route::Settings | Route::Welcome => None,
         };
-        let before = self.library.tabs.active();
-        let count = self.library.tabs.slots().len();
         self.library.tabs.draft = self.has_draft();
         let result = apply(&mut self.library, self.host.as_mut());
         self.library.tabs.draft = false;
-        self.save_tabs();
-        if before != self.library.tabs.active() || count != self.library.tabs.slots().len() {
-            self.sync_tabs(before);
-        }
+        self.sync_tabs();
         self.gestures.reconcile(&self.library);
         if self.route == Route::Welcome && self.library.users.contains_key(&LOCAL_USER) {
             self.route = Route::Home;
@@ -188,23 +176,16 @@ impl Desktop {
             return Err("Unknown frame");
         }
         if self.route != Route::Canvas(project) {
-            if self.has_draft() {
-                return Err("Finish the current draft in Hoop before switching projects");
-            }
-            if let Some(tab) = self
-                .library
-                .tabs
+            let tabs = &self.library.tabs;
+            let command = tabs
                 .slots()
                 .iter()
-                .find(|t| t.project == Some(project))
-                .copied()
-            {
-                self.apply_tab(TabCommand::Select(tab.id))?;
-                self.activate_tab();
-                self.trim_tabs();
-            } else {
-                self.act(Action::Open(project));
-            }
+                .find(|tab| tab.project == Some(project))
+                .map_or(
+                    TabCommand::Replace(tabs.active().id, Some(project)),
+                    |tab| TabCommand::Select(tab.id),
+                );
+            self.request_tab(command)?;
             if self.route != Route::Canvas(project) {
                 return Err("Hoop could not open this project");
             }
@@ -345,7 +326,7 @@ impl Desktop {
     }
 
     pub fn shortcut(&mut self, key: &str, down: bool) -> bool {
-        if !matches!(self.route, Route::Canvas(_)) || self.composing() {
+        if !matches!(self.route, Route::Canvas(_)) || self.composing() || self.overflow {
             return false;
         }
         match key {
@@ -402,14 +383,6 @@ impl Controls for Desktop {
                 self.route = Route::Home;
             }
             return;
-        }
-        if matches!(action, Action::Back | Action::Settings) {
-            let settings_round_trip = matches!(action, Action::Settings)
-                || (self.route == Route::Settings && matches!(action, Action::Back));
-            if !settings_round_trip || !self.composing() {
-                self.cancel_draft();
-            }
-            self.gestures = Default::default();
         }
         let menu = self.menu;
         self.menu = false;
@@ -475,7 +448,13 @@ impl Controls for Desktop {
             }
             Action::Comments => self.toggle_panel(Panel::Comments),
         }
+        // Back outside Settings already went through sync_tabs. Preserve a
+        // typed comment across Settings, but abandon unfinished pointer input.
         if matches!(action, Action::Back | Action::Settings) {
+            if !self.composing() {
+                self.cancel_draft();
+            }
+            self.gestures = Default::default();
             self.watch_thread();
         }
     }
