@@ -128,18 +128,43 @@ impl Store {
     /// Keep a read transaction open across both phases. Do not edit canvases
     /// or dispatch agent requests until the returned data is installed.
     pub fn load_staged(&self, publish: impl FnOnce(Library)) -> Result<Canvases> {
+        self.load_with_previews(publish, |_, _, _| {})
+    }
+
+    /// Hand off the current tab's frames before loading other projects.
+    /// The callback only queues work, never renders inside the transaction.
+    pub fn load_with_previews(
+        &self,
+        publish: impl FnOnce(Library),
+        preview: impl FnOnce(&Project, &BTreeMap<FrameId, Metadata>, Camera),
+    ) -> Result<Canvases> {
         self.migrate()?;
         let tx = self.connection.unchecked_transaction()?;
         let library = self.index()?;
-        let projects: Vec<_> = library
+        let active = library.tabs.active();
+        let mut projects: Vec<_> = library
             .projects
             .iter()
             .map(|e| (e.project.id(), e.details.created))
             .collect();
+        let first = active
+            .project
+            .filter(|_| library.users.contains_key(&LOCAL_USER))
+            .and_then(|id| projects.binary_search_by_key(&id, |p| p.0).ok());
         publish(library);
         let mut canvases = Vec::with_capacity(projects.len());
+        if let Some(i) = first {
+            let (id, created) = projects.remove(i);
+            let canvas = self.canvas(id, created)?;
+            preview(&canvas.project, &canvas.metadata, active.camera);
+            canvases.push(canvas);
+        }
         for (id, created) in projects {
             canvases.push(self.canvas(id, created)?);
+        }
+        // Installation zips the canvases with the original project index.
+        if let Some(i) = first {
+            canvases[..=i].rotate_left(1);
         }
         tx.commit()?;
         Ok(Canvases(canvases))
@@ -695,6 +720,48 @@ mod tests {
         assert_eq!(first.metadata.len(), 1);
         assert_eq!(home.appearance, Appearance::Dark);
         assert!(home.entry(ProjectId(2)).is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn preview_active_tab_without_reordering_the_index() -> Result<()> {
+        let store = Store::open(":memory:")?;
+        let mut library = store.load()?;
+        store.save(library.register("Alma").ok_or(Error::InvalidQuery)?)?;
+        for title in ["Paper", "Ink", "Type"] {
+            store.save(library.add(local_project(title.into())))?;
+        }
+        store.connection.execute_batch(
+            "INSERT INTO frames(project,number,x,y,width,height) VALUES(2,0,10,20,50,40)",
+        )?;
+        let camera = Camera::default().pan(12., -34.);
+        store.save(Change::Tabs(Session {
+            slots: vec![Tab {
+                id: 7,
+                project: Some(ProjectId(2)),
+                camera,
+            }],
+            active: 7,
+            last: 7,
+        }))?;
+        let mut restored = None;
+        store
+            .load_with_previews(
+                |index| library = index,
+                |project, meta, view| {
+                    restored = Some((project.id(), meta.len(), view));
+                },
+            )?
+            .install(&mut library);
+        assert_eq!(restored, Some((ProjectId(2), 1, camera)));
+        assert_eq!(
+            library
+                .projects
+                .iter()
+                .map(|e| e.metadata.len())
+                .collect::<Vec<_>>(),
+            [0, 1, 0]
+        );
         Ok(())
     }
 

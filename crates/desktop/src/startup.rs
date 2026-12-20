@@ -2,7 +2,7 @@
 use rune::CpuFirst;
 use std::{env, path::PathBuf};
 
-fn cache() -> Option<PathBuf> {
+pub fn cache() -> Option<PathBuf> {
     let dir = if cfg!(target_os = "macos") {
         PathBuf::from(env::var_os("HOME")?).join("Library/Caches")
     } else if cfg!(target_os = "windows") {
@@ -20,6 +20,18 @@ pub fn prefetch() {
     // Rune walks dyld's image list synchronously on macOS, then prefetches
     // cold executable pages on a worker. Never record project or window data.
     rune_host::platform::image_pages::ask(cache().as_deref());
+}
+
+#[cfg(target_os = "macos")]
+pub fn prime_fonts() {
+    // CoreText can load the system font while AppKit starts on the main thread.
+    let _ = std::thread::Builder::new()
+        .name("hoop-font".into())
+        .spawn(|| {
+            use rune_objc::core_text::{CTFont, CTFontUIFontType};
+            rune_host::platform::macos::launch::interactive();
+            let _ = CTFont::new_ui_font_for_language(CTFontUIFontType::System, 13., None);
+        });
 }
 
 /// Start after the storage worker. Rune probes Metal devices synchronously

@@ -17,3 +17,6 @@ hoop-storage = { path = "../storage" }
 hoop-runtime = { path = "../runtime" }
 hoop-server = { path = "../server" }
 hoop-integrations = { path = "../integrations" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+rune-objc = { git = "https://github.com/anomalyco/rune", rev = "d58f7ea879c0fd0757fbf0556172a854e539e528", features = ["core-text"] }

@@ -4,10 +4,7 @@ use hoop_core::{
     library::{Change, Library},
     tabs::Command,
 };
-use hoop_design::{
-    board::PAD,
-    tabs::{Action, Controls},
-};
+use hoop_design::tabs::{Action, Controls};
 
 impl Desktop {
     pub(super) fn active_view(library: &Library) -> (Route, Camera) {
@@ -77,25 +74,7 @@ impl Desktop {
         let Some(entry) = self.library.entry(project) else {
             return;
         };
-        let (w, h) = self.size.get();
-        let camera = camera.pan(PAD.into(), PAD.into());
-        let Ok(viewport) = camera.viewport((w + 2. * PAD).into(), (h + 2. * PAD).into()) else {
-            return;
-        };
-        // Match foreground raster sizing by counting the overscan too.
-        // Keep only the frontmost on-screen frames, without allocating or
-        // sorting a dense project's entire scene on a pointer event.
-        let mut sample = [None; 4];
-        let mut count = 0;
-        let mut next = 0;
-        for (id, rect) in entry.project.scene().visible(viewport) {
-            count += 1;
-            if super::previews::on_screen(&rect, (w, h)) {
-                sample[next] = Some(id);
-                next = (next + 1) % sample.len();
-            }
-        }
-        for id in sample.into_iter().flatten() {
+        for (id, count) in super::visible_previews(&entry.project, camera, self.size.get()) {
             self.preview(entry, id, count);
         }
     }

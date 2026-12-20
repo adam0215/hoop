@@ -514,6 +514,7 @@ dependencies = [
  "hoop-ui",
  "rune",
  "rune-host",
+ "rune-objc",
 ]
 
 [[package]]
