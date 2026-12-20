@@ -1,4 +1,4 @@
-use super::Store;
+use super::{Store, blobs::Reader};
 use chrono::{Datelike, Local, Locale, TimeZone};
 use hoop_core::library::{
     Appearance, Change, Comment, Details, Entry, LOCAL_USER, Library, Log, Metadata, Provider,
@@ -140,9 +140,10 @@ impl Store {
             .map(|e| (e.project.id(), e.details.created))
             .collect();
         publish(library);
+        let mut reader = self.blobs.reader()?;
         let mut canvases = Vec::with_capacity(projects.len());
         for (id, created) in projects {
-            canvases.push(self.canvas(id, created)?);
+            canvases.push(self.canvas(id, created, &mut reader)?);
         }
         tx.commit()?;
         Ok(Canvases(canvases))
@@ -236,7 +237,7 @@ impl Store {
             tx.execute_batch("ALTER TABLE frame_metadata DROP COLUMN content;")?;
         }
         tx.pragma_update(None, "user_version", VERSION)?;
-        tx.commit()
+        self.blobs.commit(tx)
     }
 
     fn migrate_library(tx: &rusqlite::Transaction<'_>) -> Result<()> {
@@ -374,7 +375,7 @@ impl Store {
         })
     }
 
-    fn canvas(&self, id: ProjectId, created: i64) -> Result<Canvas> {
+    fn canvas(&self, id: ProjectId, created: i64, reader: &mut Reader<'_>) -> Result<Canvas> {
         let db = &self.connection;
         let mut project = Project::new(id);
         let mut metadata = BTreeMap::new();
@@ -404,7 +405,7 @@ impl Store {
                 .map_err(|_| Error::InvalidQuery)?;
             let iteration = read_id(row, 9)?;
             let mut current = if let Some(key) = row.get::<_, Option<String>>(10)? {
-                self.blobs.snapshot(&key, iteration)?.meta
+                reader.snapshot(&key, iteration)?.meta.clone()
             } else {
                 Metadata::default()
             };
@@ -433,22 +434,26 @@ impl Store {
         )?;
         project.reserve_numbers(next);
         let mut files = root
-            .map(|key| self.blobs.files(&key))
+            .map(|key| reader.files(&key))
             .transpose()?
             .unwrap_or_default();
-        let mut legacy = db.prepare("SELECT frame,blob FROM archived_sources WHERE project=?")?;
+        let mut legacy = db.prepare_cached(
+            "SELECT a.frame,a.blob,m.snapshot IS NULL
+             FROM archived_sources a LEFT JOIN frame_metadata m USING(project,frame)
+             WHERE a.project=?",
+        )?;
         let mut rows = legacy.query([sql_id(id.0)?])?;
         while let Some(row) = rows.next()? {
             let frame = FrameId {
                 project: id,
                 number: read_id(row, 0)?,
             };
-            let source = self.blobs.get(&row.get::<_, String>(1)?)?;
+            let source = reader.source(&row.get::<_, String>(1)?)?;
             files.insert(format!("legacy/{}.txt", frame.number), source);
-            if let Some(m) = metadata.get_mut(&frame)
-                && m.content.is_empty()
+            if row.get::<_, bool>(2)?
+                && let Some(m) = metadata.get_mut(&frame)
             {
-                m.content="export default function Legacy(){return <p className='p-6'>Legacy design · original source archived</p>}".into();
+                m.content = "export default function Legacy(){return <p className='p-6'>Legacy design · original source archived</p>}".into();
             }
         }
         let mut revisions = db.prepare_cached(
@@ -460,11 +465,7 @@ impl Store {
                 Ok(Log {
                     snapshot: row
                         .get::<_, Option<String>>(5)?
-                        .map(|key| {
-                            self.blobs
-                                .snapshot(&key, read_id(row, 3)?)
-                                .map(std::sync::Arc::new)
-                        })
+                        .map(|key| reader.snapshot(&key, read_id(row, 3)?))
                         .transpose()?,
                     commit: read_id(row, 0)?,
                     frame: FrameId {
@@ -636,25 +637,32 @@ impl Store {
                 let tx=db.unchecked_transaction()?;
                 let (p,n)=(sql_id(id.project.0)?,sql_id(id.number)?);
                 tx.execute("UPDATE projects SET next_frame=max(next_frame,?+1) WHERE id=?",params![n,p])?;
-                for table in ["comments","revisions","frame_metadata","archived_sources"]{
+                // Archived originals are read-only project files, even after the
+                // corresponding placeholder frame has been removed.
+                for table in ["comments","revisions","frame_metadata"]{
                     tx.execute(&format!("DELETE FROM {table} WHERE project=? AND frame=?"),params![p,n])?;
                 }
                 tx.execute("DELETE FROM frames WHERE project=? AND number=?",params![p,n])?;
                 return tx.commit()
             }
-            Change::Workspace(project,files,revisions)=>{
-                let tx=db.unchecked_transaction()?;
-                let files=files.into_iter().filter(|(k,_)|!k.starts_with("legacy/")).collect();
-                tx.execute("UPDATE projects SET files=? WHERE id=?",params![self.blobs.save_files(&files)?,sql_id(project.0)?])?;
-                for rev in revisions {write_revision(&tx,rev,&self.blobs)?;}
-                return tx.commit();
+            Change::Workspace(project, mut files, revisions) => {
+                let tx = db.unchecked_transaction()?;
+                files.retain(|path, _| !path.starts_with("legacy/"));
+                let root = self.blobs.save_files(&files)?;
+                if tx.execute("UPDATE projects SET files=? WHERE id=?", params![root, sql_id(project.0)?])? != 1 {
+                    return Err(Error::QueryReturnedNoRows);
+                }
+                for rev in revisions {
+                    write_revision(&tx, rev, &self.blobs)?;
+                }
+                return self.blobs.commit(tx);
             }
             Change::Commit(revisions) => {
                 let tx = db.unchecked_transaction()?;
                 for rev in revisions {
-                    write_revision(&tx,rev,&self.blobs)?;
+                    write_revision(&tx, rev, &self.blobs)?;
                 }
-                return tx.commit();
+                return self.blobs.commit(tx);
             }
             Change::Register(name) => db.execute(
                 "INSERT INTO users(id,name) VALUES(?,?)",

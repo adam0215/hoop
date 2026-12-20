@@ -11,7 +11,7 @@ pub struct Store {
 impl Store {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
-        let blobs = blobs::Blobs::new(path.as_ref());
+        let blobs = blobs::Blobs::new(path);
         let connection = Connection::open(path)?;
         // Each desktop keeps its own snapshot and allocates IDs from it. Take the
         // lock before loading, and keep it between transactions until close.
