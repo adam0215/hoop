@@ -1,5 +1,6 @@
 //! Pure view state. The desktop host resolves requests off the event loop.
 use super::*;
+use alloc::format;
 use alloc::vec::Vec;
 use hoop_core::library::{Provider, ThreadRef};
 use hoop_design::board::{Choice, DeliveryWarning, ThreadView};

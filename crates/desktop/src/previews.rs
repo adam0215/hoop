@@ -5,30 +5,18 @@ use hoop_core::{
     library::{Entry, Metadata, Revision},
 };
 use hoop_design::Preview;
-use hoop_storage::PreviewCache;
 use hoop_ui::desktop::{Desktop, INITIAL_SIZE, PreviewRequest, Update, visible_previews};
 use std::{
     collections::{BTreeMap, VecDeque},
-    hash::{DefaultHasher, Hash, Hasher},
     sync::{Arc, Condvar, Mutex, MutexGuard, mpsc},
     thread,
 };
 
-pub fn library_key(path: &str) -> u64 {
-    let mut hash = DefaultHasher::new();
-    path.hash(&mut hash);
-    hash.finish()
-}
-
-struct Cache {
-    library: u64,
-    db: PreviewCache,
-}
-
-struct Cached {
-    image: Preview,
-    rgba: Arc<[u8]>,
-}
+mod cache;
+#[cfg(test)]
+mod tests;
+pub use cache::library_key;
+use cache::{Cache, Cached, open_cache};
 
 struct Job {
     request: PreviewRequest,
@@ -48,61 +36,6 @@ impl Job {
             request,
             source: source.clone(),
         })
-    }
-
-    fn key(&self, library: u64) -> u64 {
-        self.key_at(library, self.request.target)
-    }
-
-    fn key_at(&self, library: u64, target: (u32, u32)) -> u64 {
-        // Bump the format tag when the renderer changes.
-        let mut hash = DefaultHasher::new();
-        (
-            "tsx-rgba-v2",
-            env!("CARGO_PKG_VERSION"),
-            library,
-            self.request.id,
-            &self.source.content,
-            &self.source.dependencies,
-            self.request.layout.0,
-            self.request.layout.1,
-            target,
-            self.request.iteration,
-        )
-            .hash(&mut hash);
-        hash.finish()
-    }
-
-    fn cached(&self, cache: &Cache, images: &rune::ImageCache) -> Option<Cached> {
-        let (w, h) = self.request.target;
-        if w == 0 || h == 0 {
-            return None;
-        }
-        let bytes = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
-        let rgba: Arc<[u8]> = cache
-            .db
-            .get(self.key(cache.library), bytes)
-            .or_else(|| {
-                // The MCP validator captures full resolution. Supply a bounded
-                // placeholder at the requested size until Chromium refreshes it.
-                let full = self.request.layout;
-                if full == (w, h) || self.request.layout.0 < w || self.request.layout.1 < h {
-                    return None;
-                }
-                let len = (self.request.layout.0 as usize)
-                    .checked_mul(self.request.layout.1 as usize)?
-                    .checked_mul(4)?;
-                let source = cache.db.get(self.key_at(cache.library, full), len)?;
-                Some(reduce(source, full, (w, h)))
-            })?
-            .into();
-        // Only the cache worker waits for mip levels and texture preparation.
-        let decoded = images.rgba(w, h, rgba.clone());
-        decoded.warm();
-        decoded.wait().ok()?;
-        let image = Preview::from_pixels(decoded.pixels().clone());
-        rune::marks::mark("hoop.preview.hit");
-        Some(Cached { image, rgba })
     }
 
     fn document(&self) -> serde_json::Value {
@@ -174,33 +107,6 @@ impl Job {
     }
 }
 
-/// Preview targets follow the same ceil-halved mip levels as the UI.
-/// Each pass can safely overwrite the preceding, larger level in place.
-fn reduce(mut pixels: Vec<u8>, (mut w, mut h): (u32, u32), target: (u32, u32)) -> Vec<u8> {
-    while w > target.0 || h > target.1 {
-        let mut dest = 0;
-        for y in (0..h).step_by(2) {
-            for x in (0..w).step_by(2) {
-                let left = (y * w + x) as usize * 4;
-                let right = left + if x + 1 < w { 4 } else { 0 };
-                let row = if y + 1 < h { w as usize * 4 } else { 0 };
-                for c in 0..4 {
-                    let sum = u16::from(pixels[left + c])
-                        + u16::from(pixels[right + c])
-                        + u16::from(pixels[left + row + c])
-                        + u16::from(pixels[right + row + c]);
-                    pixels[dest] = ((sum + 2) / 4) as u8;
-                    dest += 1;
-                }
-            }
-        }
-        pixels.truncate(dest);
-        w = w.div_ceil(2);
-        h = h.div_ceil(2);
-    }
-    pixels
-}
-
 pub fn preload(s: &mut Desktop) {
     let jobs: Vec<_> = s
         .library
@@ -226,13 +132,6 @@ pub fn preload(s: &mut Desktop) {
                 .and_then(|p| job.image(&p)),
         );
     }
-}
-
-fn open_cache(library: u64) -> Option<Cache> {
-    let dir = crate::startup::cache()?;
-    std::fs::create_dir_all(&dir).ok()?;
-    let db = PreviewCache::open(&dir.join("preview-cache.sqlite")).ok()?;
-    Some(Cache { library, db })
 }
 
 struct Reply {
@@ -427,7 +326,7 @@ impl Drop for Worker {
 
 impl Worker {
     pub fn restore(
-        status: Arc<super::SaveStatus>,
+        status: Arc<crate::local::SaveStatus>,
         library: Option<u64>,
         project: &Project,
         metadata: &BTreeMap<FrameId, Metadata>,
@@ -447,12 +346,12 @@ impl Worker {
         (!jobs.is_empty()).then(|| Self::spawn(status, jobs, move || library.and_then(open_cache)))
     }
 
-    pub fn start(status: Arc<super::SaveStatus>, library: Option<u64>) -> Self {
+    pub fn start(status: Arc<crate::local::SaveStatus>, library: Option<u64>) -> Self {
         Self::spawn(status, Vec::new(), move || library.and_then(open_cache))
     }
 
     fn spawn(
-        status: Arc<super::SaveStatus>,
+        status: Arc<crate::local::SaveStatus>,
         initial: Vec<Job>,
         open: impl Fn() -> Option<Cache> + Clone + Send + 'static,
     ) -> Self {
@@ -681,181 +580,5 @@ impl Worker {
             }));
         }
         None
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use hoop_core::Iteration;
-    use std::time::Duration;
-
-    fn job() -> Job {
-        Job {
-            request: PreviewRequest {
-                id: FrameId {
-                    project: hoop_core::ProjectId(1),
-                    number: 0,
-                },
-                layout: (128, 128),
-                target: (64, 64),
-                iteration: Iteration(1),
-            },
-            source: Metadata::default(),
-        }
-    }
-
-    fn make(request: PreviewRequest) -> Option<Job> {
-        Some(Job { request, ..job() })
-    }
-
-    #[test]
-    fn pan_replaces_pending_work_and_ignores_late_replies() -> Result<(), &'static str> {
-        let [a, b, c, d] = [1, 2, 3, 4].map(|n| {
-            let mut r = job().request;
-            r.id.number = n;
-            r
-        });
-        let mut plan = Plan::default();
-        plan.replace(&[a, b, c], make);
-        let old = plan.next_lookup().ok_or("a")?;
-        assert_eq!(old.request, a);
-        plan.replace(&[c, b, d], make);
-        assert!(!plan.current(&old));
-        let kept = plan.next_lookup().ok_or("c")?;
-        assert_eq!(kept.request, c);
-        plan.replace(&[d, c, b, a], make);
-        assert!(plan.current(&kept));
-        assert!(!plan.current(&old));
-        assert_eq!(plan.next_lookup().ok_or("d")?.request, d);
-        for task in plan.tasks.values_mut() {
-            task.stage = Stage::Render;
-        }
-        plan.replace(&[b, c, d], make);
-        let first = plan.batch(2).ok_or("batch")?;
-        assert_eq!(
-            first.iter().map(|(j, _)| j.request).collect::<Vec<_>>(),
-            [b, c]
-        );
-        let mut zoom = d;
-        zoom.target = (128, 128);
-        plan.replace(&[zoom], make);
-        assert!(plan.batch(4).is_none());
-        let running = plan.next_lookup().ok_or("zoom")?;
-        plan.replace(&[], make);
-        assert!(!plan.current(&running));
-        Ok(())
-    }
-
-    #[test]
-    fn new_center_blocks_a_previous_edge_miss_until_lookup() -> Result<(), &'static str> {
-        let mut plan = Plan::default();
-        let edge = job().request;
-        let mut center = edge;
-        center.id.number = 1;
-        plan.replace(&[edge], make);
-        plan.tasks.get_mut(&edge).ok_or("edge")?.stage = Stage::Render;
-        plan.replace(&[center, edge], make);
-        assert!(plan.batch(4).is_none());
-        assert_eq!(plan.next_lookup().ok_or("missing center")?.request, center);
-        assert!(plan.batch(4).is_none());
-        plan.tasks.get_mut(&center).ok_or("center")?.stage = Stage::Render;
-        assert_eq!(plan.batch(1).ok_or("batch")?[0].0.request, center);
-        Ok(())
-    }
-
-    #[test]
-    fn promoting_a_tab_replays_a_cache_hit_during_validation() -> Result<(), &'static str> {
-        let mut plan = Plan::default();
-        let r = job().request;
-        plan.speculative.push_back(r);
-        plan.tasks.insert(r, Task::new(job()));
-        let hover = plan.next_lookup().ok_or("hover")?;
-        plan.tasks.get_mut(&r).ok_or("hit")?.stage = Stage::Checking;
-        plan.replace(&[r], make);
-        assert!(!plan.current(&hover));
-        assert_eq!(plan.next_lookup().ok_or("foreground")?.request, r);
-        assert!(plan.speculative.is_empty());
-        Ok(())
-    }
-
-    #[test]
-    fn reduced_preview_averages_samples_including_odd_edges() {
-        let source = (0..9).flat_map(|i| [i * 4; 4]).collect();
-        assert_eq!(
-            reduce(source, (3, 3), (2, 2)),
-            [[8; 4], [14; 4], [26; 4], [32; 4]].concat()
-        );
-    }
-
-    #[test]
-    fn cache_tracks_library_program_and_dimensions() {
-        let mut job = job();
-        let original = job.key(1);
-        assert_ne!(original, job.key(2));
-        job.source.content = "export default () => <div/>".into();
-        assert_ne!(original, job.key(1));
-        job.source.content = "".into();
-        job.source
-            .dependencies
-            .insert("tokens.ts".into(), "export const tone = 'red'".into());
-        assert_ne!(original, job.key(1));
-        job.source.dependencies.clear();
-        job.request.target = (32, 32);
-        assert_ne!(original, job.key(1));
-        job.request.target = (64, 64);
-        job.request.layout.0 = 129;
-        assert_ne!(original, job.key(1));
-        job.request.layout.0 = 128;
-        job.request.iteration = Iteration(2);
-        assert_ne!(original, job.key(1));
-    }
-
-    #[test]
-    fn stale_hit_is_provisional_until_the_renderer_runs() -> Result<(), Box<dyn std::error::Error>>
-    {
-        let path = std::env::temp_dir().join(format!("hoop-stale-{}.sqlite", std::process::id()));
-        let mut db = PreviewCache::open(&path)?;
-        let mut job = job();
-        job.source.content =
-            "import Swatch from '../components/Swatch'; export default Swatch".into();
-        job.source.dependencies.insert(
-            "components/Swatch.tsx".into(),
-            "export default () => <div className='h-screen' style={{background:'red'}}/>".into(),
-        );
-        let key = job.key(1);
-        db.put(key, &vec![0; 64 * 64 * 4])?;
-        drop(db);
-        let copy = path.clone();
-        let mut worker = Worker::spawn(Default::default(), vec![job], move || {
-            Some(Cache {
-                library: 1,
-                db: PreviewCache::open(&copy).ok()?,
-            })
-        });
-        let timeout = Duration::from_secs(30);
-        let cached = worker.ready.recv_timeout(timeout)?;
-        assert!(cached.provisional && cached.image.is_some());
-        assert!(worker.ready.try_recv().is_err());
-        worker.poll(true);
-        let checked = worker.ready.recv_timeout(timeout)?;
-        assert!(!checked.provisional && checked.image.is_some());
-
-        // The worker delivers before writing. Wait for the queue to close,
-        // then reopen and verify that the stale transparent pixels are gone.
-        worker.queue.lock().closed = true;
-        worker.queue.changed.notify_all();
-        assert!(matches!(
-            worker.ready.recv_timeout(timeout),
-            Err(mpsc::RecvTimeoutError::Disconnected)
-        ));
-        let db = PreviewCache::open(&path)?;
-        assert_eq!(
-            db.get(key, 64 * 64 * 4),
-            Some([255, 0, 0, 255].repeat(64 * 64))
-        );
-        drop(db);
-        std::fs::remove_file(path)?;
-        Ok(())
     }
 }
