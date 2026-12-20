@@ -9,6 +9,7 @@ workspace = true
 
 [dependencies]
 rune.workspace = true
+rune-host.workspace = true
 hoop-core = { path = "../core" }
 hoop-ui = { path = "../ui" }
 hoop-design = { path = "../design" }

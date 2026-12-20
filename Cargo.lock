@@ -513,6 +513,7 @@ dependencies = [
  "hoop-storage",
  "hoop-ui",
  "rune",
+ "rune-host",
 ]
 
 [[package]]

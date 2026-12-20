@@ -1,5 +1,5 @@
 use crate::Previews;
-use core::cell::Cell;
+use core::cell::{Cell, OnceCell};
 use hoop_core::{FrameId, library::Entry};
 use hoop_design::Waker;
 mod feedback;
@@ -9,14 +9,15 @@ mod previews;
 pub use previews::PreviewRequest;
 mod sidebar;
 pub mod threads;
-pub type Update = Box<dyn FnOnce(&mut Desktop)>;
+/// Return true only if this update changes the visible tree.
+pub type Update = Box<dyn FnOnce(&mut Desktop) -> bool>;
 use alloc::{boxed::Box, collections::BTreeMap, format, string::String};
 use hoop_core::library::{Change, Destination, Details, LOCAL_USER, Library, Sort};
 use hoop_core::{Camera, ProjectId, ThreadId};
 use hoop_design::{
     Cx, Theme, Tile,
     board::{Board, Gesture, Motion, Navigation, PAD, Panel},
-    chrome::{Action, Chrome, Controls, Home, Page, ProjectRow, TextEdit},
+    chrome::{Action, Chrome, Controls, Home, Page, ProjectList, ProjectRow, TextEdit},
 };
 
 pub trait Host {
@@ -48,7 +49,19 @@ pub enum Route {
     Canvas(ProjectId),
 }
 
+#[derive(Default)]
+enum Restore {
+    #[default]
+    Ready,
+    Pending {
+        last: ProjectId,
+        open: Option<ProjectId>,
+    },
+    Failed,
+}
+
 pub struct Desktop {
+    restore: Restore,
     pub library: Library,
     host: Box<dyn Host>,
     save_failed: bool,
@@ -67,7 +80,7 @@ pub struct Desktop {
     size: Cell<(f32, f32)>,
     versions: BTreeMap<FrameId, (PreviewRequest, bool)>,
     previews: Previews,
-    themes: [Theme; 2],
+    themes: [OnceCell<Theme>; 2],
 }
 
 impl Desktop {
@@ -96,8 +109,38 @@ impl Desktop {
             size: Cell::new((1080., 800.)),
             versions: Default::default(),
             previews: Previews::default(),
-            themes: [Theme::new(false), Theme::new(true)],
+            themes: Default::default(),
+            restore: Restore::Ready,
         }
+    }
+
+    pub fn begin_restore(&mut self) {
+        if let Some(entry) = self.library.projects.last() {
+            self.restore = Restore::Pending {
+                last: entry.project.id(),
+                open: None,
+            };
+        }
+    }
+
+    pub fn finish_restore(&mut self) -> bool {
+        if let Restore::Pending { open: Some(id), .. } = core::mem::take(&mut self.restore) {
+            self.act(Action::Open(id));
+            return true;
+        }
+        false
+    }
+
+    pub fn restore_failed(&mut self) {
+        self.restore = Restore::Failed;
+    }
+
+    pub fn connected(&mut self) -> bool {
+        if matches!(self.route, Route::Canvas(_)) {
+            self.watch_thread();
+            return true;
+        }
+        false
     }
 
     pub fn start(&mut self, wake: Waker) {
@@ -111,8 +154,7 @@ impl Desktop {
             changed = true;
         }
         while let Some(update) = self.host.poll() {
-            update(self);
-            changed = true;
+            changed |= update(self);
         }
         changed
     }
@@ -176,6 +218,9 @@ impl Desktop {
         self.size.set(size);
         let dark = self.library.appearance.dark(cx.system_dark());
         let chrome = Chrome::new(dark);
+        if matches!(self.restore, Restore::Failed) {
+            return chrome.restore_error();
+        }
         chrome.tooltips(cx);
         let page = self.page(chrome, size, dark);
         if self.save_failed {
@@ -192,7 +237,7 @@ impl Desktop {
             Route::New => chrome.new_project::<Self>(size, &self.name),
             Route::Canvas(id) => {
                 if let Some(entry) = self.library.entry(id) {
-                    let theme = &self.themes[usize::from(dark)];
+                    let theme = self.themes[usize::from(dark)].get_or_init(|| Theme::new(dark));
                     let mut surface = theme.surface();
                     let padded = self.base.pan(PAD.into(), PAD.into());
                     if let Ok(viewport) =
@@ -273,7 +318,7 @@ impl Desktop {
     }
 
     fn home(&self, chrome: Chrome, size: (f32, f32)) -> Page {
-        let rows = self.library.search(&self.search.text, self.sort);
+        let rows = self.library.search_indices(&self.search.text, self.sort);
         chrome.home::<Self>(
             size,
             Home {
@@ -282,25 +327,46 @@ impl Desktop {
                 menu: self.menu,
                 empty: self.library.projects.is_empty(),
             },
-            rows.into_iter().map(|e| ProjectRow {
-                id: e.project.id(),
-                name: &e.details.name,
-                date: &e.details.date,
-                provider: e.details.provider,
-                thread: self.thread_title(e),
-            }),
+            rows,
         )
+    }
+}
+
+impl ProjectList for Desktop {
+    fn project_row(&self, index: usize) -> ProjectRow<'_> {
+        let e = &self.library.projects[index];
+        ProjectRow {
+            id: e.project.id(),
+            name: &e.details.name,
+            date: &e.details.date,
+            provider: e.details.provider,
+            thread: self.thread_title(e),
+        }
     }
 }
 
 impl Controls for Desktop {
     fn search(&mut self) -> &mut TextEdit {
+        if let Restore::Pending { open, .. } = &mut self.restore {
+            *open = None;
+        }
         &mut self.search
     }
     fn name(&mut self) -> &mut TextEdit {
         &mut self.name
     }
     fn act(&mut self, action: Action) {
+        if let Restore::Pending { last, open } = &mut self.restore {
+            if let Action::Open(id) = action
+                && id <= *last
+            {
+                *open = Some(id);
+                return;
+            }
+            if !matches!(action, Action::Lookup(_)) {
+                *open = None;
+            }
+        }
         if self.route == Route::Welcome {
             if matches!(action, Action::Register)
                 && let Some(change) = self.library.register(&self.name.text)

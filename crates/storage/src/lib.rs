@@ -82,4 +82,4 @@ mod tests {
 }
 
 mod library;
-pub use library::{date, local_project, time};
+pub use library::{Canvases, date, local_project, time};

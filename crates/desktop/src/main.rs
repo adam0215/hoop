@@ -2,7 +2,7 @@
 use hoop_core::library::{Appearance, Change, Details, Edit, Library, Provider};
 use hoop_core::{Bounds, CanvasPoint, FrameId, ProjectId, ThreadId};
 use hoop_design::chrome::{Action, Controls};
-use hoop_storage::{Store, date, local_project};
+use hoop_storage::{Canvases, Store, date, local_project};
 use hoop_ui::desktop::{Arrow, Desktop, Host};
 use rune::AppSpec;
 use std::{
@@ -11,12 +11,13 @@ use std::{
     sync::{
         Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
-        mpsc::{Sender, channel},
+        mpsc::{Receiver, Sender, TryRecvError, channel},
     },
     thread,
 };
 
 mod bridge;
+mod startup;
 mod threads;
 
 #[derive(Default)]
@@ -34,8 +35,15 @@ impl SaveStatus {
     }
 }
 
+struct Restore {
+    canvases: Receiver<Result<Canvases, String>>,
+}
+
+#[derive(Default)]
 struct Local {
     status: Arc<SaveStatus>,
+    restore: Option<Restore>,
+    connecting: Option<Receiver<bridge::Bridge>>,
     bridge: Option<bridge::Bridge>,
     simulated: bool,
     updates: Option<Sender<Change>>,
@@ -44,13 +52,49 @@ struct Local {
 impl Host for Local {
     fn start(&mut self, wake: rune::Waker) {
         let _ = self.status.wake.set(wake.clone());
-        self.bridge = Some(bridge::Bridge::start(
-            wake,
-            self.updates.is_some(),
-            self.simulated,
-        ));
+        let serve = self.updates.is_some();
+        let simulated = self.simulated;
+        let (tx, rx) = channel();
+        self.connecting = Some(rx);
+        // Binding the MCP socket and starting preview / provider workers
+        // must not delay the first paint.
+        thread::spawn(move || {
+            let bridge = bridge::Bridge::start(wake.clone(), serve, simulated);
+            if tx.send(bridge).is_ok() {
+                wake();
+            }
+        });
     }
     fn poll(&mut self) -> Option<hoop_ui::desktop::Update> {
+        // No MCP command may observe an incomplete library.
+        if let Some(restore) = &self.restore {
+            let result = match restore.canvases.try_recv() {
+                Err(TryRecvError::Empty) => return None,
+                Err(TryRecvError::Disconnected) => Err("Storage worker stopped".into()),
+                Ok(data) => data,
+            };
+            if result.is_err() {
+                self.connecting = None;
+                self.bridge = None;
+            }
+            self.restore = None;
+            return Some(Box::new(move |s| match result {
+                Ok(data) => {
+                    data.install(&mut s.library);
+                    s.finish_restore()
+                }
+                Err(error) => {
+                    eprintln!("Hoop: cannot load canvases: {error}");
+                    s.restore_failed();
+                    true
+                }
+            }));
+        }
+        if let Some(rx) = &self.connecting {
+            self.bridge = Some(rx.try_recv().ok()?);
+            self.connecting = None;
+            return Some(Box::new(Desktop::connected));
+        }
         self.bridge.as_mut()?.poll()
     }
     fn request(
@@ -127,48 +171,85 @@ fn database() -> std::io::Result<PathBuf> {
     Ok(dir.join("hoop.sqlite"))
 }
 
-fn open(path: PathBuf, simulated: bool) -> Result<Desktop, Box<dyn std::error::Error>> {
+/// Start I/O before Rune enters the native event loop. The initializer
+/// only joins the index read, leaving canvas restoration on the same worker.
+fn launch(
+    path: impl FnOnce() -> std::io::Result<PathBuf> + Send + 'static,
+    simulated: bool,
+    staged: bool,
+) -> impl FnOnce() -> Result<Desktop, Box<dyn std::error::Error>> {
     let (tx, rx) = channel();
     let (ready, start) = channel();
     let status = Arc::new(SaveStatus::default());
     let worker_status = status.clone();
+    let (complete, canvases) = channel();
     let writer = thread::spawn(move || {
-        let loaded = (|| -> Result<_, String> {
-            let store = Store::open(path).map_err(|e| e.to_string())?;
-            let library = store.load().map_err(|e| e.to_string())?;
-            Ok((store, library))
-        })();
-        match loaded {
+        let store = match path().and_then(|path| Store::open(path).map_err(std::io::Error::other)) {
+            Ok(store) => store,
             Err(e) => {
+                let _ = ready.send(Err(e.to_string()));
+                return;
+            }
+        };
+        let mut published = false;
+        let result = store
+            .load_staged(|library| {
+                published = ready.send(Ok(library)).is_ok();
+            })
+            .map_err(|e| e.to_string());
+        if !published {
+            if let Err(e) = result {
                 let _ = ready.send(Err(e));
             }
-            Ok((store, library)) => {
-                if ready.send(Ok(library)).is_ok()
-                    && let Err(e) = store.writer(&rx)
-                {
-                    worker_status.fail();
-                    eprintln!("Hoop: save failed: {e}");
-                    // Keep the database locked until Local drops its sender.
-                    // Later edits may depend on the failed change, so never replay them.
-                    rx.iter().for_each(drop);
-                }
-            }
+            return;
+        }
+        if complete.send(result).is_ok()
+            && let Some(wake) = worker_status.wake.get()
+        {
+            wake();
+        }
+        if let Err(e) = store.writer(&rx) {
+            worker_status.fail();
+            eprintln!("Hoop: save failed: {e}");
+            // Keep exclusive ownership until shutdown. Later changes may depend
+            // on the failed write, so never replay them.
+            rx.iter().for_each(drop);
         }
     });
-    let library = start.recv()??;
-    Ok(Desktop::new(
-        library,
-        Box::new(Local {
-            bridge: None,
-            status,
-            simulated,
-            updates: Some(tx),
-            writer: Some(writer),
-        }),
-    ))
+    move || {
+        let mut library = start.recv()??;
+        let restore = if staged && !library.projects.is_empty() {
+            Some(Restore { canvases })
+        } else {
+            canvases.recv()??.install(&mut library);
+            None
+        };
+        let pending = restore.is_some();
+        let mut desktop = Desktop::new(
+            library,
+            Box::new(Local {
+                status,
+                restore,
+                simulated,
+                updates: Some(tx),
+                writer: Some(writer),
+                bridge: None,
+                connecting: None,
+            }),
+        );
+        if pending {
+            desktop.begin_restore();
+        }
+        Ok(desktop)
+    }
 }
 
-fn demo() -> Desktop {
+#[cfg(test)]
+fn open(path: PathBuf, simulated: bool) -> Result<Desktop, Box<dyn std::error::Error>> {
+    launch(move || Ok(path), simulated, false)()
+}
+
+fn sample(preload: bool) -> Desktop {
     let mut library = Library::default();
     library.register("Alma Lind");
     for (n, title) in [
@@ -243,17 +324,10 @@ fn demo() -> Desktop {
             chrono_now() - 3600 * (3 - number as i64),
         );
     }
-    let mut desktop = Desktop::new(
-        library,
-        Box::new(Local {
-            bridge: None,
-            status: Default::default(),
-            simulated: false,
-            updates: None,
-            writer: None,
-        }),
-    );
-    bridge::preload(&mut desktop);
+    let mut desktop = Desktop::new(library, Box::new(Local::default()));
+    if preload {
+        bridge::preload(&mut desktop);
+    }
     desktop
 }
 fn chrono_now() -> i64 {
@@ -296,19 +370,31 @@ fn poll_desktop(s: &mut Desktop, now: f64, tx: &mut rune::Tx) -> bool {
     changed || flight || expired
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let demo_mode = env::args().any(|a| a == "--demo");
-    let simulated = env::args().any(|a| a == "--simulate-codex");
-    let desktop = if demo_mode {
-        demo()
-    } else {
-        let path = if simulated {
-            PathBuf::from(":memory:")
-        } else {
-            database()?
-        };
-        open(path, simulated)?
-    };
+fn main() {
+    let start = std::time::Instant::now();
+    rune::promote_launch_qos();
+    if env::var_os("HOOP_STARTUP_TRACE").is_some() {
+        rune::marks::mark_at("hoop.main", start);
+    }
+    let renderer = startup::prepare();
+    let mut args: Vec<_> = env::args().skip(1).collect();
+    let demo_mode = args.iter().any(|a| a == "--demo");
+    let simulated = args.iter().any(|a| a == "--simulate-codex");
+    args.retain(|a| a != "--demo" && a != "--simulate-codex");
+    // Scenes and headless scripts may access a canvas before the first poll.
+    let startup = (!demo_mode).then(|| {
+        launch(
+            move || {
+                if simulated {
+                    Ok(PathBuf::from(":memory:"))
+                } else {
+                    database()
+                }
+            },
+            simulated,
+            args.is_empty(),
+        )
+    });
     let mut spec =
         AppSpec::without_init("Hoop", (1080., 800.), |s: &Desktop, cx| s.view(cx).into());
     spec.setup = Some(Desktop::start);
@@ -326,7 +412,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }),
         ("sort", |s| s.act(Action::ToggleSort)),
     ];
-    spec.with_state(desktop)
+    let preload = !args.is_empty();
+    let app = spec
+        .with_init(move || match startup {
+            None => sample(preload),
+            Some(init) => init().unwrap_or_else(|error| {
+                eprintln!("Hoop: could not open library: {error}");
+                std::process::exit(1)
+            }),
+        })
         .on_focus(|s, focused, _| {
             if !focused {
                 s.space(false);
@@ -356,13 +450,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .on_key_up_capture(
             |s, e, _| matches!(&e.key,rune::Key::Text(t) if t==" " && s.shortcut(t,false)),
         )
-        .args(
-            env::args()
-                .skip(1)
-                .filter(|a| a != "--demo" && a != "--simulate-codex"),
-        )
-        .run();
-    Ok(())
+        .cpu_first(renderer())
+        .args(args);
+    app.on_quit(|_, _| {
+        // Report after launch so diagnostic I/O cannot slow first paint.
+        let marks = rune::marks::marks();
+        if let Some(&(_, start)) = marks.iter().find(|(key, _)| *key == "hoop.main") {
+            for (key, time) in marks {
+                let ms = time.saturating_duration_since(start).as_secs_f64() * 1000.;
+                eprintln!("Hoop startup {ms:8.2} ms  {key}");
+            }
+        }
+    })
+    .run();
 }
 
 #[cfg(test)]
@@ -376,7 +476,7 @@ mod tests {
 
     fn runtime() -> Runtime<Desktop> {
         let mut rt = Runtime::new(
-            demo(),
+            sample(true),
             |s, cx| s.view(cx).into(),
             (900., 720.),
             Env::new(true, 1.),
@@ -483,6 +583,49 @@ mod tests {
     }
 
     #[test]
+    fn large_library_mounts_a_window_of_rows_and_opens_the_filtered_id() {
+        let mut desktop = sample(false);
+        for n in 6..=1000 {
+            desktop
+                .library
+                .add(local_project(format!("Draft {n}")), ThreadId(0));
+        }
+        let mut rt = Runtime::new(
+            desktop,
+            |s, cx| s.view(cx).into(),
+            (900., 720.),
+            Env::new(false, 1.),
+        );
+        rt.frame(0.);
+        assert!(rt.find("project-1000").is_some());
+        assert!(rt.find("project-500").is_none());
+        rt.wheel(450., 400., -2400.);
+        rt.settle_all();
+        rt.frame(0.016);
+        assert!(rt.find("project-1000").is_none());
+        type_in(&mut rt, "search", "Draft 500");
+        click(&mut rt, "project-500");
+        assert_eq!(rt.state.route(), Route::Canvas(ProjectId(500)));
+    }
+
+    #[test]
+    fn restore_respects_the_latest_navigation() {
+        let mut s = sample(false);
+        s.begin_restore();
+        s.act(Action::Open(ProjectId(1)));
+        assert_eq!(s.route(), Route::Home);
+        s.act(Action::Open(ProjectId(2)));
+        s.finish_restore();
+        assert_eq!(s.route(), Route::Canvas(ProjectId(2)));
+        s.act(Action::Back);
+        s.begin_restore();
+        s.act(Action::Open(ProjectId(1)));
+        s.act(Action::Settings);
+        s.finish_restore();
+        assert_eq!(s.route(), Route::Settings);
+    }
+
+    #[test]
     fn first_launch_survives_restart() -> Result<(), Box<dyn std::error::Error>> {
         let path = env::temp_dir().join(format!(
             "hoop-desktop-{}-{}.sqlite",
@@ -530,6 +673,18 @@ mod tests {
             Some(Camera::default().pan(120., -300.))
         );
         drop(reopened);
+
+        let file = path.clone();
+        let mut staged = launch(move || Ok(file), false, true)()?;
+        staged.act(Action::Open(id));
+        assert_eq!(staged.route(), Route::Home);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !staged.poll() {
+            assert!(std::time::Instant::now() < deadline);
+            thread::yield_now();
+        }
+        assert_eq!(staged.route(), Route::Canvas(id));
+        drop(staged);
         fs::remove_file(path)?;
         Ok(())
     }
