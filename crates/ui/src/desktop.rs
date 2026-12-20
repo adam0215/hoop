@@ -64,7 +64,7 @@ pub struct Desktop {
     return_to: Route,
     search: TextEdit,
     name: TextEdit,
-    name_blocked: bool,
+    name_rejections: u64,
     sort: Sort,
     menu: bool,
     overflow: bool,
@@ -97,7 +97,7 @@ impl Desktop {
             return_to: Route::Home,
             search: TextEdit::new(""),
             name: TextEdit::new(""),
-            name_blocked: false,
+            name_rejections: 0,
             sort: Sort::Newest,
             menu: false,
             overflow: false,
@@ -392,7 +392,7 @@ impl Desktop {
             Home {
                 search: &self.search,
                 name: (self.route == Route::New).then_some(&self.name),
-                name_blocked: self.name_blocked,
+                name_rejections: self.name_rejections,
                 new_tab: self.library.tabs.active_slot().is_some(),
                 sort: self.sort,
                 menu: self.menu,
@@ -483,7 +483,7 @@ impl Controls for Desktop {
                     return;
                 }
                 self.name = TextEdit::new("");
-                self.name_blocked = false;
+                self.name_rejections = 0;
                 self.name.focused = true;
                 self.route = Route::New;
             }

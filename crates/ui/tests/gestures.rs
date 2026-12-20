@@ -948,11 +948,23 @@ fn projects_button_preserves_tabs_and_new_tab_accepts_a_name_immediately()
     assert!(expanded[0] < collapsed[0]);
     assert!((expanded[0] + expanded[2] - collapsed[0] - collapsed[2]).abs() < 1.);
     assert!(rt.find("create").ok_or("check")?.0 < rt.find("title").ok_or("field")?.0);
-    rt.click("tab-1");
-    rt.frame(0.016);
-    rt.frame(0.016);
-    assert!(rt.find("project-name-hint").is_some());
-    assert_eq!(rt.state.name().text, "Poster");
+    for key in ["tab-1", "add-tab", "projects-home"] {
+        rt.click(key);
+        rt.frame(0.016);
+        rt.frame(0.016);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some("Enter to create · Esc to cancel"))
+        );
+        assert_eq!(rt.state.name().text, "Poster");
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("title") && e.focused),
+            "input lost focus after {key}"
+        );
+    }
     rt.key(KeyEvent {
         key: Key::Enter,
         mods: Default::default(),

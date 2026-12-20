@@ -57,7 +57,7 @@ pub struct ProjectRow<'a> {
 
 pub struct Home<'a> {
     pub new_tab: bool,
-    pub name_blocked: bool,
+    pub name_rejections: u64,
     pub name: Option<&'a TextEdit>,
     pub search: &'a TextEdit,
     pub sort: Sort,
@@ -305,14 +305,16 @@ impl Chrome {
             .child(self.header::<S>(w, true, home.name));
         if home.name.is_some() {
             root = root.on_escape(|s: &mut S, _| s.act(Action::Back));
-            if home.name_blocked {
+            if home.name_rejections > 0 {
                 root = root.child(
                     label(
                         "Enter to create · Esc to cancel",
                         typeface::CAPTION,
                         self.muted,
                     )
-                    .key("project-name-hint")
+                    // Remount on each blocked navigation so repeated clicks return focus too.
+                    .key(format!("project-name-hint-{}", home.name_rejections))
+                    .transition(rune::Transition::none())
                     .anchored("project-creator", rune::Side::Bottom, Align::Center, 6.)
                     .on_mount(|_: &mut S, tx| tx.focus("title", false)),
                 );

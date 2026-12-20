@@ -19,7 +19,9 @@ impl Desktop {
         self.library.tabs.draft = self.has_draft();
         let result = self.library.apply_tab(command);
         self.library.tabs.draft = false;
-        self.name_blocked = result.is_err() && self.route == Route::New;
+        if result.is_err() && self.route == Route::New {
+            self.name_rejections += 1;
+        }
         result?;
         self.sync_tabs();
         Ok(())
