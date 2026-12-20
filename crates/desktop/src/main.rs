@@ -1,6 +1,6 @@
 //! Native composition root. The optional demo never reads or writes real projects.
 use hoop_core::library::{Appearance, Change, Details, Edit, Library, Provider, ThreadRef};
-use hoop_core::{Bounds, CanvasPoint, FrameId, ProjectId};
+use hoop_core::{Bounds, CanvasPoint, FrameId, FramePoint, ProjectId, TabId};
 use hoop_design::chrome::{Action, Controls};
 use hoop_storage::{Canvases, Store, date, local_project};
 use hoop_ui::desktop::{Arrow, Desktop, Host};
@@ -432,7 +432,7 @@ fn sample(preload: bool) -> Desktop {
                 project: id,
                 number: number as u64,
             },
-            CanvasPoint { x: 32., y: 100. },
+            FramePoint { x: 32., y: 100. },
             None,
             body,
             chrono_now() - 3600 * (3 - number as i64),
@@ -565,7 +565,7 @@ fn main() {
             for i in 2..=5 {
                 s.tab_action(TabAction::Add);
                 s.act(Action::Open(ProjectId(i)));
-                s.tab_action(TabAction::Select(1));
+                s.tab_action(TabAction::Select(TabId(1)));
             }
         }),
         ("comments", |s| {
@@ -894,7 +894,7 @@ mod tests {
         let mut staged = launch(move || Ok(file), false, true)()?;
         assert_eq!(staged.route(), Route::Canvas(ProjectId(2)));
         assert!(staged.library.entry(id).ok_or("index")?.metadata.is_empty());
-        staged.tab_action(TabAction::Select(1));
+        staged.tab_action(TabAction::Select(TabId(1)));
         staged.navigate(Gesture::Pan(30., 10.), (900., 720.));
         wait_for_canvas(&mut staged);
         assert_eq!(staged.route(), Route::Canvas(id));
@@ -1013,7 +1013,7 @@ mod tests {
         drop(desktop);
         let mut restored = open(path.clone(), false)?;
         assert_eq!(restored.library.tabs.active().camera, second);
-        restored.tab_action(TabAction::Select(1));
+        restored.tab_action(TabAction::Select(TabId(1)));
         assert_eq!(restored.library.tabs.active().camera, first);
         restored.tab_action(TabAction::Add);
         restored.act(Action::Open(id));
@@ -1042,16 +1042,18 @@ mod tests {
             desktop.tab_action(TabAction::Add);
         }
         desktop.tab_action(TabAction::Add);
-        desktop.tab_action(TabAction::Close(4));
-        desktop.tab_action(TabAction::Select(2));
+        desktop.tab_action(TabAction::Close(TabId(4)));
+        desktop.tab_action(TabAction::Select(TabId(2)));
         desktop.navigate(Gesture::Pan(22., -18.), (900., 720.));
-        desktop.agent_update(|lib, _| lib.apply_tab(Command::Order(&[3, 2, 1])))?;
+        desktop.agent_update(|lib, _| {
+            lib.apply_tab(Command::Order(&[TabId(3), TabId(2), TabId(1)]))
+        })?;
         let expected = desktop.library.tabs.slots().to_vec();
         drop(desktop);
 
         let mut restored = open(path.clone(), false)?;
         assert_eq!(restored.library.tabs.slots(), expected);
-        assert_eq!(restored.library.tabs.active().id, 2);
+        assert_eq!(restored.library.tabs.active().id, TabId(2));
         assert_eq!(restored.route(), Route::Canvas(ProjectId(2)));
         assert!(restored.library.tabs.warm(ProjectId(2)));
         assert!(!restored.library.tabs.warm(ProjectId(1)));
@@ -1060,11 +1062,11 @@ mod tests {
             Some(Camera::default().pan(22., -18.))
         );
         restored.tab_action(TabAction::Add);
-        assert_eq!(restored.library.tabs.active().id, 5);
+        assert_eq!(restored.library.tabs.active().id, TabId(5));
         drop(restored);
         let home = open(path.clone(), false)?;
         assert_eq!(home.route(), Route::Home);
-        assert_eq!(home.library.tabs.active().id, 5);
+        assert_eq!(home.library.tabs.active().id, TabId(5));
         drop(home);
         fs::remove_file(path)?;
         Ok(())

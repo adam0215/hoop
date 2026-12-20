@@ -4,7 +4,7 @@ use crate::{
     chrome::{Chrome, Controls, Page},
     corners, typography,
 };
-use hoop_domain::{FrameId, ProjectId};
+use hoop_domain::{CommentId, FrameId, ProjectId};
 use rune::{Align, Cx, El, Path, Shape, Side, el, text};
 
 /// Labels that can change under a stationary pointer.
@@ -13,7 +13,7 @@ pub enum Subject {
     Thread(ProjectId),
     Ask(ProjectId),
     Favorite(FrameId),
-    Solve(u64),
+    Solve(CommentId),
 }
 
 pub fn favorite_label(favorite: bool) -> &'static str {

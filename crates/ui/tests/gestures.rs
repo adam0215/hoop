@@ -1,6 +1,6 @@
 //! Exercise real hit testing, drag capture and the desktop change sink.
 use hoop_core::{
-    Bounds, Camera, CanvasPoint, FrameId, ProjectId, ScreenPoint,
+    Bounds, Camera, CanvasPoint, CommentId, FrameId, FramePoint, ProjectId, ScreenPoint, TabId,
     library::{Change, Details, Edit, Entry, Library},
 };
 use hoop_design::chrome::{Action, Controls};
@@ -186,7 +186,7 @@ fn captured_frame_drag_cannot_continue_in_a_duplicate_tab() -> Result<(), &'stat
         rt.pointer_move(155., 215.);
         rt.frame(0.016);
         rt.update(|s, _| {
-            s.agent_update(|lib, _| assert!(hoop_mcp::tab(lib, Command::Select(1)).is_ok()))
+            s.agent_update(|lib, _| assert!(hoop_mcp::tab(lib, Command::Select(TabId(1))).is_ok()))
         });
         rt.frame(0.016);
         rt.pointer_move(165., 225.);
@@ -310,14 +310,14 @@ fn feedback_moves_between_board_and_panel_without_changing_shortcuts_while_typin
     assert_eq!(comments.len(), 2);
     assert_eq!(comments[0].area, None);
     assert_eq!(comments[1].area, Some((90., 60.)));
-    assert_eq!(comments[1].point, CanvasPoint { x: 50., y: 40. });
+    assert_eq!(comments[1].point, FramePoint { x: 50., y: 40. });
     assert!(rt.find("comment-2").is_some() && rt.find("pin-2").is_some());
     rt.update(|s, _| assert!(s.shortcut("c", true)));
     rt.frame(0.016);
     assert!(rt.find("comment-2").is_some() && rt.find("pin-2").is_none());
     rt.update(|s, _| {
         s.agent_update(|library, host| {
-            if let Some(change) = library.solve(2, true) {
+            if let Some(change) = library.solve(CommentId(2), true) {
                 host.save(change);
             }
         })
@@ -466,7 +466,7 @@ fn settings_aborts_preview_and_keeps_attached_comments_with_the_frame() -> Resul
     };
     rt.update(|s, _| {
         s.library
-            .comment(id, CanvasPoint { x: 50., y: 100. }, None, "Point", 1);
+            .comment(id, FramePoint { x: 50., y: 100. }, None, "Point", 1);
     });
     rt.frame(0.016);
     let pin = rt.find("pin-1").ok_or("pin")?;
@@ -732,7 +732,7 @@ fn draft_follows_agent_resizes_and_survives_settings() -> Result<(), &'static st
         let c = entry.comments.first().ok_or("missing comment")?;
         assert_eq!(c.text, "Keep my draft");
         assert_eq!(c.iteration, 1);
-        assert_eq!(c.point, CanvasPoint { x: 80., y: 120. });
+        assert_eq!(c.point, FramePoint { x: 80., y: 120. });
         assert_eq!(c.area, area.then_some((20., 30.)));
         assert!(matches!(host.0.borrow().last(), Some(Change::Comment(_))));
     }
@@ -818,7 +818,7 @@ fn tab_bar_overflow_drag_close_and_agent_selection() -> Result<(), &'static str>
     for n in 2..=8 {
         rt.click("add-tab");
         rt.frame(n as f64 * 0.02);
-        assert_eq!(rt.state.library.tabs.active().id, n);
+        assert_eq!(rt.state.library.tabs.active().id, TabId(n));
     }
     assert_eq!(rt.state.route(), Route::Home);
     assert!(rt.find("tab-1").is_some());
@@ -839,9 +839,9 @@ fn tab_bar_overflow_drag_close_and_agent_selection() -> Result<(), &'static str>
     rt.frame(0.24);
     rt.pointer_up(end, y);
     rt.frame(0.26);
-    assert_eq!(rt.state.library.tabs.slots()[2].id, 1);
+    assert_eq!(rt.state.library.tabs.slots()[2].id, TabId(1));
     rt.update(|s, _| {
-        s.agent_update(|lib, _| assert!(hoop_mcp::tab(lib, Command::Select(1)).is_ok()))
+        s.agent_update(|lib, _| assert!(hoop_mcp::tab(lib, Command::Select(TabId(1))).is_ok()))
     });
     rt.frame(0.28);
     assert_eq!(rt.state.route(), Route::Canvas(ProjectId(1)));
@@ -878,7 +878,7 @@ fn hover_wakes_a_cold_project_without_navigating() -> Result<(), &'static str> {
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(0.06);
-    assert_eq!(rt.state.library.tabs.active().id, 1);
+    assert_eq!(rt.state.library.tabs.active().id, TabId(1));
     Ok(())
 }
 
@@ -950,25 +950,25 @@ fn tab_navigation_respects_drafts_and_returns_from_settings() -> Result<(), &'st
     let mut rt = canvas(&host)?;
     let s = &mut rt.state;
     s.act(Action::Settings);
-    s.agent_update(|lib, _| hoop_mcp::tab(lib, Command::Replace(1, Some(ProjectId(1)))))?;
+    s.agent_update(|lib, _| hoop_mcp::tab(lib, Command::Replace(TabId(1), Some(ProjectId(1)))))?;
     assert_eq!(s.route(), Route::Canvas(ProjectId(1)));
     s.tab_action(TabAction::Add);
     s.act(Action::New);
     s.name().text = "Work in progress".into();
     s.act(Action::Settings);
-    s.tab_action(TabAction::Select(1));
+    s.tab_action(TabAction::Select(TabId(1)));
     assert_eq!(s.route(), Route::Settings);
     assert!(
-        s.agent_update(|lib, _| hoop_mcp::tab(lib, Command::Close(2)))
+        s.agent_update(|lib, _| hoop_mcp::tab(lib, Command::Close(TabId(2))))
             .is_err()
     );
-    s.agent_update(|lib, _| hoop_mcp::tab(lib, Command::Move(1, 1)))?;
+    s.agent_update(|lib, _| hoop_mcp::tab(lib, Command::Move(TabId(1), 1)))?;
     s.act(Action::Back);
     assert_eq!(s.route(), Route::New);
     assert_eq!(s.name().text, "Work in progress");
     s.act(Action::Create);
     assert_eq!(s.route(), Route::Canvas(ProjectId(2)));
-    assert_eq!(s.library.tabs.active().id, 2);
+    assert_eq!(s.library.tabs.active().id, TabId(2));
     assert_eq!(s.library.tabs.slots()[0].project, Some(ProjectId(2)));
     Ok(())
 }
@@ -980,7 +980,7 @@ fn projects_button_preserves_tabs_and_new_tab_accepts_a_name_immediately()
     let mut rt = canvas(&Recorder::default())?;
     rt.click("projects-home");
     rt.frame(0.016);
-    assert_eq!(rt.state.library.tabs.active().id, 0);
+    assert_eq!(rt.state.library.tabs.active().id, TabId(0));
     assert_eq!(rt.state.library.tabs.slots().len(), 1);
     assert!(rt.find("tab-1").is_some());
     assert!(
@@ -990,7 +990,7 @@ fn projects_button_preserves_tabs_and_new_tab_accepts_a_name_immediately()
     );
     rt.click("add-tab");
     rt.frame(0.016);
-    assert_eq!(rt.state.library.tabs.active().id, 2);
+    assert_eq!(rt.state.library.tabs.active().id, TabId(2));
     assert!(
         rt.elements()
             .iter()
@@ -1077,12 +1077,12 @@ fn duplicate_tabs_use_their_own_camera_during_agent_edits_and_navigation()
     let open = |s: &mut Desktop, cmd| s.agent_update(|lib, _| hoop_mcp::tab(lib, cmd));
     assert_eq!(open(s, Command::New(Some(id)))?.camera, first);
     s.agent_update(|lib, _| hoop_mcp::set_camera(lib, id, second));
-    assert_eq!(open(s, Command::Select(1))?.camera, first);
+    assert_eq!(open(s, Command::Select(TabId(1)))?.camera, first);
     assert_eq!(s.library.camera(&s.library.projects[0]), first);
     assert_eq!(open(s, Command::New(Some(id)))?.camera, second);
-    open(s, Command::Select(1))?;
+    open(s, Command::Select(TabId(1)))?;
     s.navigate(Gesture::Pan(30., 0.), size);
     assert_eq!(s.library.tabs.active().camera, first.pan(30., 0.));
-    assert_eq!(open(s, Command::Select(2))?.camera, second);
+    assert_eq!(open(s, Command::Select(TabId(2)))?.camera, second);
     Ok(())
 }

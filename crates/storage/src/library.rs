@@ -6,7 +6,9 @@ use hoop_core::library::{
 };
 use hoop_core::tabs::{Session, Tab, Tabs};
 use hoop_core::workspace::Files;
-use hoop_core::{Bounds, Camera, CanvasPoint, Command, FrameId, Project, ProjectId};
+use hoop_core::{
+    Bounds, Camera, CanvasPoint, Command, CommentId, FrameId, FramePoint, Project, ProjectId, TabId,
+};
 use rusqlite::{Error, OptionalExtension, Result, params};
 use std::collections::BTreeMap;
 use std::sync::mpsc::Receiver;
@@ -335,7 +337,7 @@ impl Store {
     fn index(&self) -> Result<Library> {
         let db = &self.connection;
         let last_comment = db.query_row("SELECT last_id FROM comment_counter", [], |row| {
-            read_id(row, 0)
+            read_id(row, 0).map(CommentId)
         })?;
         let users = db
             .prepare("SELECT id,name FROM users")?
@@ -519,7 +521,7 @@ impl Store {
             .query_map(params![created, sql_id(id.0)?], |row| {
                 Ok(Comment {
                     iteration: read_id(row, 10)?,
-                    id: read_id(row, 5)?,
+                    id: CommentId(read_id(row, 5)?),
                     area: row.get::<_, Option<f64>>(6)?.zip(row.get(7)?),
                     created: row.get(8)?,
                     solved: row.get(9)?,
@@ -527,7 +529,7 @@ impl Store {
                         project: id,
                         number: read_id(row, 0)?,
                     },
-                    point: CanvasPoint {
+                    point: FramePoint {
                         x: row.get(1)?,
                         y: row.get(2)?,
                     },
@@ -576,7 +578,7 @@ impl Store {
                     })
                     .transpose()?;
                 Ok(Tab {
-                    id: read_id(row, 0)?,
+                    id: TabId(read_id(row, 0)?),
                     project,
                     camera: if project.is_some() {
                         read_camera(row, 2)?
@@ -588,8 +590,8 @@ impl Store {
             .collect::<Result<Vec<_>>>()?;
         Ok(Tabs::restore(Session {
             slots,
-            active,
-            last,
+            active: TabId(active),
+            last: TabId(last),
         }))
     }
 
@@ -603,7 +605,7 @@ impl Store {
             for (position, tab) in session.slots.iter().enumerate() {
                 insert.execute(params![
                     sql_id(position as u64)?,
-                    sql_id(tab.id)?,
+                    sql_id(tab.id.0)?,
                     tab.project.map(|p| sql_id(p.0)).transpose()?,
                     tab.camera.origin().x,
                     tab.camera.origin().y,
@@ -613,7 +615,7 @@ impl Store {
         }
         tx.execute(
             "INSERT OR REPLACE INTO tab_session(singleton,active,last_id) VALUES(1,?,?)",
-            params![sql_id(session.active)?, sql_id(session.last)?],
+            params![sql_id(session.active.0)?, sql_id(session.last.0)?],
         )?;
         tx.commit()
     }
@@ -657,7 +659,7 @@ impl Store {
             Change::Tabs(session) => return self.save_tabs(session),
             Change::Comment(c) => {
                 let tx = db.unchecked_transaction()?;
-                let id = sql_id(c.id)?;
+                let id = sql_id(c.id.0)?;
                 tx.execute(
                     "INSERT INTO comments(id,project,frame,x,y,body,author_id,iteration) VALUES(?,?,?,?,?,?,?,?)",
                     params![id,sql_id(c.frame.project.0)?,sql_id(c.frame.number)?,c.point.x,c.point.y,c.text,c.author.map(|u|sql_id(u.0)).transpose()?,sql_id(c.iteration)?],
@@ -668,10 +670,10 @@ impl Store {
                 )?;
                 return tx.commit();
             }
-            Change::DeleteComment(id) => db.execute("DELETE FROM comments WHERE id=?", [sql_id(id)?])?,
+            Change::DeleteComment(id) => db.execute("DELETE FROM comments WHERE id=?", [sql_id(id.0)?])?,
             Change::Solve(id, solved) => db.execute(
                 "INSERT INTO comment_info(id,solved) VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET solved=?2",
-                params![sql_id(id)?,solved],
+                params![sql_id(id.0)?,solved],
             )?,
             Change::Move(id,point) => db.execute(
                 "UPDATE frames SET x=?,y=? WHERE project=? AND number=?",
@@ -861,7 +863,7 @@ mod tests {
         let mut home = Library::default();
         let canvases = store.load_staged(|index| home = index)?;
         let id = ProjectId(1);
-        assert_eq!(home.last_comment, 9);
+        assert_eq!(home.last_comment, CommentId(9));
         let first = home.entry(id).ok_or(Error::InvalidQuery)?;
         assert_eq!(first.details.name, "Archive");
         assert!(first.comments.is_empty() && first.metadata.is_empty());
@@ -869,7 +871,7 @@ mod tests {
         home.add(local_project("New".into()));
         canvases.install(&mut home);
         let first = home.entry(id).ok_or(Error::InvalidQuery)?;
-        assert_eq!(first.comments.first().map(|c| c.id), Some(9));
+        assert_eq!(first.comments.first().map(|c| c.id), Some(CommentId(9)));
         assert_eq!(first.metadata.len(), 1);
         assert_eq!(home.appearance(), Appearance::Dark);
         assert!(home.entry(ProjectId(2)).is_some());
@@ -890,12 +892,12 @@ mod tests {
         let camera = Camera::default().pan(12., -34.);
         store.save(Change::Tabs(Session {
             slots: vec![Tab {
-                id: 7,
+                id: TabId(7),
                 project: Some(ProjectId(2)),
                 camera,
             }],
-            active: 7,
-            last: 7,
+            active: TabId(7),
+            last: TabId(7),
         }))?;
         let mut restored = None;
         store
@@ -964,7 +966,7 @@ mod tests {
         )?;
         let mut library = store.load()?;
         let original = library.projects[0].camera;
-        assert_eq!(library.tabs.active().id, 8);
+        assert_eq!(library.tabs.active().id, TabId(8));
         assert_eq!(library.tabs.slots()[0].camera, original);
         assert_eq!(library.tabs.active().camera, original);
         assert_eq!(library.tabs.slots()[2].camera, Camera::default());
@@ -987,7 +989,7 @@ mod tests {
         let tab = restored
             .apply_tab(Command::New(Some(ProjectId(1))))
             .map_err(|_| Error::InvalidQuery)?;
-        assert_eq!((tab.id, tab.camera), (10, next));
+        assert_eq!((tab.id, tab.camera), (TabId(10), next));
         Ok(())
     }
 
@@ -1001,23 +1003,23 @@ mod tests {
                 slots: vec![
                     Tab {
                         camera: Camera::default(),
-                        id: 3,
+                        id: TabId(3),
                         project: None,
                     },
                     Tab {
                         camera: Camera::default(),
-                        id: 7,
+                        id: TabId(7),
                         project: Some(ProjectId(project)),
                     },
                 ],
-                active: 7,
-                last: 8,
+                active: TabId(7),
+                last: TabId(8),
             }))
         };
         save(1)?;
         // Upgrade the unversioned project-tabs layout as well.
         store.connection.pragma_update(None, "user_version", 0)?;
-        assert_eq!(store.load()?.tabs.active().id, 7);
+        assert_eq!(store.load()?.tabs.active().id, TabId(7));
         assert!(save(99).is_err());
         assert_eq!(store.load()?.tabs.active().project, Some(ProjectId(1)));
         store
@@ -1029,7 +1031,7 @@ mod tests {
             tabs.active(),
             Tab {
                 camera: Camera::default(),
-                id: 7,
+                id: TabId(7),
                 project: None
             }
         );

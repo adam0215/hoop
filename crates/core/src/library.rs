@@ -1,6 +1,8 @@
 //! Shared project navigation and review state. Dates are formatted by the host.
 use crate::workspace::{Activity, Files, Snapshot};
-use crate::{Bounds, Camera, CanvasPoint, Command, Frame, FrameId, Project, ProjectId};
+use crate::{
+    Bounds, Camera, CanvasPoint, Command, CommentId, Frame, FrameId, FramePoint, Project, ProjectId,
+};
 use alloc::{collections::BTreeMap, string::String, sync::Arc, vec::Vec};
 
 pub use hoop_domain::{Appearance, Provider, Sort, UserId};
@@ -75,14 +77,14 @@ impl User {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Comment {
     pub iteration: u64,
-    pub id: u64,
+    pub id: CommentId,
     pub created: i64,
     pub solved: bool,
     /// Optional rectangle extent. Both point (top-left) and extent are frame-local pixels.
     pub area: Option<(f64, f64)>,
     pub author: Option<UserId>,
     pub frame: FrameId,
-    pub point: CanvasPoint,
+    pub point: FramePoint,
     pub text: String,
 }
 
@@ -160,7 +162,7 @@ pub struct Library {
     pub tabs: crate::tabs::Tabs,
     /// Retain the high-water mark after deletion. Stale tool calls must never
     /// be able to delete a new comment by reusing an old ID.
-    pub last_comment: u64,
+    pub last_comment: CommentId,
     pub users: BTreeMap<UserId, User>,
     /// Append-only, in ascending ID order. Sort the view via search_indices.
     pub projects: Vec<Entry>,
@@ -178,8 +180,8 @@ pub enum Destination {
 pub enum Change {
     Tabs(crate::tabs::Session),
     Comment(Comment),
-    Solve(u64, bool),
-    DeleteComment(u64),
+    Solve(CommentId, bool),
+    DeleteComment(CommentId),
     Favorite(FrameId, bool),
     Move(FrameId, CanvasPoint),
     Commit(Vec<Revision>),
@@ -362,10 +364,16 @@ impl Library {
         Some(Change::Favorite(id, favorite))
     }
 
+    /// ```compile_fail
+    /// use hoop_core::{CanvasPoint, FrameId, library::Library};
+    /// fn wrong(lib: &mut Library, frame: FrameId, point: CanvasPoint) {
+    ///     lib.comment(frame, point, None, "Note", 1);
+    /// }
+    /// ```
     pub fn comment(
         &mut self,
         id: FrameId,
-        point: CanvasPoint,
+        point: FramePoint,
         area: Option<(f64, f64)>,
         text: &str,
         created: i64,
@@ -378,7 +386,7 @@ impl Library {
         &mut self,
         id: FrameId,
         iteration: u64,
-        point: CanvasPoint,
+        point: FramePoint,
         area: Option<(f64, f64)>,
         text: &str,
         created: i64,
@@ -394,7 +402,7 @@ impl Library {
         }
         self.users.get(&LOCAL_USER)?;
         let text = text.trim();
-        let number = self.last_comment.checked_add(1)?;
+        let number = CommentId(self.last_comment.0.checked_add(1)?);
         let entry = self.entry_mut(id.project)?;
         let (_, width, height) = entry.project.frame(id)?.bounds.geometry();
         if text.is_empty()
@@ -426,7 +434,7 @@ impl Library {
         Some(Change::Comment(comment))
     }
 
-    pub fn solve(&mut self, id: u64, solved: bool) -> Option<Change> {
+    pub fn solve(&mut self, id: CommentId, solved: bool) -> Option<Change> {
         let comment = self
             .projects
             .iter_mut()
@@ -436,7 +444,11 @@ impl Library {
         Some(Change::Solve(id, solved))
     }
 
-    pub fn delete_comment(&mut self, id: u64) -> Option<Change> {
+    /// ```compile_fail
+    /// use hoop_core::{TabId, library::Library};
+    /// Library::default().delete_comment(TabId(1));
+    /// ```
+    pub fn delete_comment(&mut self, id: CommentId) -> Option<Change> {
         for entry in &mut self.projects {
             if let Some(index) = entry.comments.iter().position(|c| c.id == id) {
                 entry.comments.remove(index);

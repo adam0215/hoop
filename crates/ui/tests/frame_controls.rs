@@ -1,6 +1,6 @@
 //! Exercise the real Rune pointer and keyboard paths with a recording local host.
 use hoop_core::{
-    Bounds, CanvasPoint, FrameId, ProjectId,
+    Bounds, CanvasPoint, FrameId, FramePoint, ProjectId,
     library::{Change, Details, Edit, Entry, Library},
 };
 use hoop_design::chrome::{Action, Controls};
@@ -215,7 +215,7 @@ fn frame_popovers_paint_above_comment_pins() -> Result<(), &'static str> {
     let mut rt = canvas(&Recorder::default())?;
     rt.update(|s, _| {
         s.library
-            .comment(FRAME, CanvasPoint { x: 150., y: 100. }, None, "Note", 1);
+            .comment(FRAME, FramePoint { x: 150., y: 100. }, None, "Note", 1);
     });
     rt.frame(0.016);
     let pin = rt.find("pin-1").ok_or("pin")?;
