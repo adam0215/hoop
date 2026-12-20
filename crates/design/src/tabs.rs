@@ -1,4 +1,5 @@
 //! Compact window chrome. Only build overflow rows while the menu is open.
+use crate::spacing;
 use crate::tooltip::Tooltip;
 use crate::{
     chrome::{Chrome, Page, label},
@@ -243,7 +244,7 @@ impl Chrome {
                         .w_full()
                         .h(34.)
                         .center_y()
-                        .px(10.)
+                        .px(spacing::ROOMY)
                         .hover_fill(self.hover)
                         .radius(corners::MENU_ITEM)
                         .child(label(name, typography::MENU, self.fg).grow(1.))

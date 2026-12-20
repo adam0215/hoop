@@ -1086,3 +1086,5 @@ fn duplicate_tabs_use_their_own_camera_during_agent_edits_and_navigation()
     assert_eq!(open(s, Command::Select(2))?.camera, second);
     Ok(())
 }
+
+mod viewport;

@@ -1,0 +1,29 @@
+# Applied only to libraries used to build views and apply commands. Resolve
+# actual functions with Clippy, even through imports, aliases and re-exports.
+disallowed-methods = [
+    "std::fs::read",
+    "std::fs::read_to_string",
+    "std::fs::read_dir",
+    "std::fs::write",
+    "std::fs::metadata",
+    "std::path::Path::exists",
+    "std::path::Path::metadata",
+    "rune::Image::wait",
+    "std::thread::sleep",
+    "std::thread::park",
+    "std::thread::JoinHandle::join",
+    "std::sync::mpsc::Receiver::recv",
+    "std::sync::mpsc::Receiver::recv_timeout",
+    "std::sync::Mutex::lock",
+    "std::sync::RwLock::read",
+    "std::sync::RwLock::write",
+    "std::sync::Condvar::wait",
+]
+disallowed-types = [
+    "std::fs::File",
+    "std::fs::OpenOptions",
+    "std::net::TcpStream",
+    "std::net::TcpListener",
+    "std::net::UdpSocket",
+    "std::process::Command",
+]

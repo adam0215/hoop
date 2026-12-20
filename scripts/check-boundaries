@@ -65,3 +65,5 @@ for path in Path("crates/design/src").rglob("*.rs"):
         sys.exit(f"{path}: choose a complete text style from typography.rs")
     if re.search(r"\.radius\s*\(\s*\d", source):
         sys.exit(f"{path}: choose a radius from corners.rs")
+    if re.search(r"\.(?:gap|padding|px|py)\s*\(\s*\d", source):
+        sys.exit(f"{path}: choose spacing from spacing.rs or a layout inset from corners.rs")

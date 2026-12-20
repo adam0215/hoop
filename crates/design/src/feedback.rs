@@ -1,4 +1,5 @@
 //! Frame feedback uses a native cursor and shared, screen-space placement for drafts and pins.
+use crate::spacing;
 use crate::tooltip::Tooltip;
 use crate::{
     Surface, accents,
@@ -264,7 +265,7 @@ impl Chrome {
                     row()
                         .center_y()
                         .w_full()
-                        .gap(6.)
+                        .gap(spacing::COMPACT)
                         .h(ACTION_HEIGHT)
                         .pl(if !left && !above { 9. } else { 0. })
                         .pr(if left && !above { 9. } else { 0. })

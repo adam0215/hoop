@@ -8,5 +8,7 @@ npm test --prefix web
 cargo fmt --all --check
 rustfmt --edition 2024 --check scripts/no-heap.rs
 cargo clippy --locked --workspace --all-targets -- -D warnings
+scripts/check-ui
 cargo test --locked --workspace
 cargo test --locked --release -p hoop-core --test pan_budget -- --ignored --nocapture
+cargo test --locked --workspace --test gestures -- --ignored --nocapture viewport::desktop_pan_budget

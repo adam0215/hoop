@@ -1,5 +1,6 @@
 //! Chrome and input capture for a live browser surface. Pointer coordinates
 //! are in CSS pixels, independent of the canvas transform and preview scale.
+use crate::spacing;
 use crate::{
     Surface, accents,
     chrome::{BUTTON_SIZE, Chrome, Controls, Page, label},
@@ -126,7 +127,7 @@ impl Chrome {
             .label(title)
             .size(w - 2. * corners::CONTROL_INSET, BUTTON_SIZE)
             .center()
-            .gap(7.)
+            .gap(spacing::ICON_LABEL)
             .role("button")
             .cursor(Cursor::Pointer)
             .focusable(true)

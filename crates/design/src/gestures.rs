@@ -1,5 +1,6 @@
 //! Native canvas input and frame chrome. Rune supplies precision and notch
 //! flags directly from the OS, so wheel routing does not depend on speed.
+use crate::spacing;
 use crate::tooltip::Tooltip;
 use crate::{
     Surface, Tile, accents,
@@ -175,7 +176,7 @@ impl Surface<'_> {
                 }
             });
         if controls.working {
-            name = name.gap(6.).child(
+            name = name.gap(spacing::COMPACT).child(
                 el().key(format!("{key}-working"))
                     .role("status")
                     .label("Agent working")
@@ -226,8 +227,8 @@ impl Surface<'_> {
             .key("frame-details")
             .absolute(x, y)
             .w(width)
-            .gap(10.)
-            .padding(14.)
+            .gap(spacing::ROOMY)
+            .padding(spacing::INFO_INSET)
             .radius(corners::FLOATING)
             .fill(c.panel)
             .border(1., c.line)
@@ -243,7 +244,7 @@ impl Surface<'_> {
             info = info.child(
                 row()
                     .w_full()
-                    .gap(6.)
+                    .gap(spacing::COMPACT)
                     .child(label(title, typography::CAPTION, c.muted).grow(1.))
                     .child(label(&value, typography::CAPTION, c.fg).shrink().min_w(0.)),
             );

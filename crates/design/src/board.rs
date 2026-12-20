@@ -1,3 +1,4 @@
+use crate::spacing;
 use crate::tooltip::Tooltip;
 use crate::typography as typeface;
 use crate::{
@@ -195,10 +196,10 @@ impl Chrome {
                 let mut header = row()
                     .w_full()
                     .center_y()
-                    .gap(8.)
+                    .gap(spacing::STANDARD)
                     .child(
                         row()
-                            .gap(4.)
+                            .gap(spacing::TIGHT)
                             .center_y()
                             .key(format!("iteration-{key}"))
                             .label(format!("Iteration {iteration}"))
@@ -221,7 +222,7 @@ impl Chrome {
                         current,
                     ));
                 }
-                let mut meta = row().gap(8.).center_y().child(time);
+                let mut meta = row().gap(spacing::STANDARD).center_y().child(time);
                 if current {
                     meta = meta.child(label("Current", typeface::METADATA, self.fg));
                 }
@@ -239,7 +240,7 @@ impl Chrome {
                     .pr(corners::CONTROL_INSET)
                     .pt(corners::CONTROL_INSET)
                     .pb(10.)
-                    .gap(4.)
+                    .gap(spacing::TIGHT)
                     .fill(self.bg)
                     .radius(corners::FLOATING)
                     .hover_fill(self.hover)
@@ -283,7 +284,7 @@ impl Chrome {
         let header = row()
             .w_full()
             .pl(BUBBLE_X)
-            .gap(8.)
+            .gap(spacing::STANDARD)
             .center_y()
             .child(avatar)
             .child(
@@ -374,7 +375,7 @@ impl Chrome {
                     .pl(BUBBLE_X)
                     .mt(5.)
                     .center_y()
-                    .gap(4.)
+                    .gap(spacing::TIGHT)
                     .child(Symbol::Selected.draw(14., self.muted))
                     .child(label("Solved", typeface::METADATA, self.muted)),
             );
@@ -429,14 +430,18 @@ impl Chrome {
             .scroll(ScrollSpec::default())
             .min_h(0.)
             .shrink()
-            .gap(if panel == Panel::History { 8. } else { 16. });
+            .gap(if panel == Panel::History {
+                spacing::STANDARD
+            } else {
+                spacing::SECTION
+            });
         let mut day = None;
         for item in items {
             if day.as_ref() != Some(&item.day) {
                 list = list.child(
                     row()
                         .w_full()
-                        .gap(10.)
+                        .gap(spacing::ROOMY)
                         .center_y()
                         .child(label(&item.day, typeface::METADATA, self.muted))
                         .child(el().grow(1.).h(1.).fill(self.line)),
@@ -461,7 +466,7 @@ impl Chrome {
             .on_escape(move |s: &mut S, _| panel.toggle(s))
             .size(width, height)
             .padding(PANEL_PAD)
-            .gap(16.)
+            .gap(spacing::SECTION)
             .radius(corners::PANEL)
             .fill(self.panel)
             .border(1., self.line)
@@ -500,7 +505,7 @@ impl Chrome {
         let mut right = w - 16.;
         let mut buttons = row()
             .key("panel-buttons")
-            .gap(4.)
+            .gap(spacing::TIGHT)
             .center_y()
             .h(BAR_HEIGHT)
             .px(corners::CONTROL_INSET)
@@ -542,7 +547,7 @@ impl Chrome {
             .absolute(TITLE_LEFT, 16. + crate::tabs::HEIGHT)
             .h(BAR_HEIGHT)
             .center_y()
-            .gap(4.)
+            .gap(spacing::TIGHT)
             .radius(corners::FLOATING)
             .fill(self.panel)
             .border(1., self.line)

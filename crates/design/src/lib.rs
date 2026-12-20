@@ -55,7 +55,10 @@ mod tests {
         let rgba = [255, 0, 0, 255, 0, 255, 0, 255].repeat(128 * 64);
         let image = {
             let cache = rune::ImageCache::new(std::sync::Arc::new(|| {}));
-            Preview::warm(&cache, 128, 128, rgba.clone().into()).ok_or("warm")?
+            let decoded = cache.rgba(128, 128, rgba.clone());
+            decoded.warm();
+            decoded.wait().map_err(|_| "warm")?;
+            Preview::from_pixels(decoded.pixels().clone())
         };
         assert_eq!(image.byte_len(), rgba.len() as u64);
         let (_, _, actual) = image.0.to_rgba().ok_or("missing pixels")?;
@@ -92,18 +95,8 @@ pub struct Surface<'a> {
 pub struct Preview(rune::Pixels);
 
 impl Preview {
-    /// Called only on the preview worker. Build mip levels and schedule
-    /// texture uploads while the native window is still being created.
-    pub fn warm(
-        cache: &rune::ImageCache,
-        width: u32,
-        height: u32,
-        rgba: std::sync::Arc<[u8]>,
-    ) -> Option<Self> {
-        let image = cache.rgba(width, height, rgba);
-        image.warm();
-        image.wait().ok()?;
-        Some(Self(image.pixels().clone()))
+    pub fn from_pixels(pixels: rune::Pixels) -> Self {
+        Self(pixels)
     }
 
     pub fn from_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Option<Self> {
@@ -148,7 +141,7 @@ impl Tokens {
             caption: kit.ty.small_medium,
             caption_color: kit.c.text_muted,
             frame_radius: kit.radius.sm,
-            inset: 8.,
+            inset: spacing::STANDARD,
             outline_width: 1.,
         }
     }
@@ -243,6 +236,7 @@ impl From<Surface<'_>> for El {
 mod accents;
 mod corners;
 mod icons;
+mod spacing;
 mod typography;
 pub const SERIF: &[u8] = include_bytes!("../assets/GeistSerif.ttf");
 pub mod chrome;

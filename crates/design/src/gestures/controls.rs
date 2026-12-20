@@ -1,4 +1,5 @@
 use super::*;
+use crate::spacing;
 use rune::{Align, Beat, Easing, HasPopup, Sequence, Side};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -221,8 +222,8 @@ impl FrameControls<'_> {
                 .cursor(Cursor::Pointer)
                 .w_full()
                 .h(32.)
-                .px(10.)
-                .gap(9.)
+                .px(spacing::ROOMY)
+                .gap(spacing::MENU_ICON)
                 .center_y()
                 .radius(corners::MENU_ITEM)
                 .hover_fill(c.hover)
@@ -242,7 +243,7 @@ impl FrameControls<'_> {
                 .label(format!("Delete {name} and its comments and history?"))
                 .child(
                     label("Delete frame?", typography::BODY, c.fg)
-                        .px(10.)
+                        .px(spacing::ROOMY)
                         .my(8.),
                 )
                 .child(item(
