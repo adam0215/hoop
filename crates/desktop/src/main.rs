@@ -16,6 +16,7 @@ use std::{
 };
 
 mod bridge;
+mod startup;
 mod threads;
 struct Restore {
     canvases: Receiver<Result<Canvases, String>>,
@@ -330,12 +331,12 @@ fn arrow_key(event: &rune::KeyEvent) -> Option<Arrow> {
 }
 
 fn main() {
-    // On macOS start native Metal pipelines alongside AppKit and SQLite.
     let start = std::time::Instant::now();
-    rune::prewarm_gpu();
+    rune::promote_launch_qos();
     if env::var_os("HOOP_STARTUP_TRACE").is_some() {
         rune::marks::mark_at("hoop.main", start);
     }
+    let renderer = startup::prepare();
     let mut args: Vec<_> = env::args().skip(1).collect();
     let demo_mode = args.iter().any(|a| a == "--demo");
     let simulated = args.iter().any(|a| a == "--simulate-codex");
@@ -421,6 +422,7 @@ fn main() {
         .on_key_up_capture(
             |s, e, _| matches!(&e.key,rune::Key::Text(t) if t==" " && s.shortcut(t,false)),
         )
+        .cpu_first(renderer())
         .args(args);
     app.on_quit(|_, _| {
         // Report after launch so diagnostic I/O cannot slow first paint.

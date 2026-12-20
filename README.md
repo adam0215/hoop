@@ -84,3 +84,14 @@ first run separately from the median of repeated launches. Use a disposable
 `HOOP_DB` for first-run measurements. Normal launches restore the project
 list first, then load canvas data from the same SQLite snapshot. Scene and
 snapshot arguments load the full state before applying scripted actions.
+
+For foreground launches of a bundled macOS app, Hoop requests interactive
+scheduling before starting Metal and storage. Rune can prefetch executable
+pages on cold starts. It keeps a list of page ranges in
+`Hoop/launch-pages.bin` under the OS cache directory. Set
+`RUNE_IMAGE_PAGES=off` to disable both recording and prefetching.
+
+On Linux, Hoop skips Vulkan discovery when no known GPU device is present
+and no adapter, driver or rendering mode is configured. Set
+`RUNE_CPU_FIRST=auto` to request Rune's usual device discovery, for example
+when using a GPU with a nonstandard device path.
