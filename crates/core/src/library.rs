@@ -1,13 +1,45 @@
 //! Shared project navigation and review state. Dates are formatted by the host.
-use crate::{Bounds, Camera, CanvasPoint, Command, Frame, FrameId, Project, ProjectId, ThreadId};
+use crate::{Bounds, Camera, CanvasPoint, Command, Frame, FrameId, Project, ProjectId};
 use alloc::{collections::BTreeMap, string::String, vec::Vec};
 
 pub use hoop_domain::{Appearance, Provider, Sort, UserId};
+
+/// The harness owns the identifier. A project without a link has no provider either.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThreadRef {
+    provider: Provider,
+    id: String,
+}
+
+impl ThreadRef {
+    pub const MAX_LEN: usize = 256;
+
+    pub fn new(provider: Provider, id: &str) -> Option<Self> {
+        if id.is_empty()
+            || id.len() > Self::MAX_LEN
+            || id.chars().any(|c| c.is_control() || c.is_whitespace())
+        {
+            return None;
+        }
+        Some(Self {
+            provider,
+            id: id.into(),
+        })
+    }
+
+    pub fn provider(&self) -> Provider {
+        self.provider
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Details {
     pub name: String,
-    pub provider: Provider,
-    pub external_thread: String,
+    pub thread: Option<ThreadRef>,
     pub created: i64,
     pub date: String,
 }
@@ -143,8 +175,8 @@ pub enum Change {
     FrameCreated(crate::Frame, String),
     Appearance(Appearance),
     Camera(ProjectId, Camera),
-    Create(ProjectId, ThreadId, Details),
-    Link(ProjectId, ThreadId, Provider, String),
+    Create(ProjectId, Details),
+    Link(ProjectId, Option<ThreadRef>),
 }
 
 impl Library {
@@ -176,7 +208,10 @@ impl Library {
             .filter(|(_, e)| {
                 q.is_empty()
                     || e.details.name.to_lowercase().contains(&q)
-                    || e.details.external_thread.to_lowercase().contains(&q)
+                    || e.details
+                        .thread
+                        .as_ref()
+                        .is_some_and(|t| t.id().to_lowercase().contains(&q))
             })
             .map(|(i, _)| i)
             .collect();
@@ -194,7 +229,7 @@ impl Library {
         rows
     }
 
-    pub fn add(&mut self, details: Details, thread: ThreadId) -> Change {
+    pub fn add(&mut self, details: Details) -> Change {
         let id = ProjectId(
             self.projects
                 .iter()
@@ -206,47 +241,17 @@ impl Library {
         self.projects.push(Entry {
             metadata: BTreeMap::new(),
             log: Vec::new(),
-            project: Project::new(id, thread),
+            project: Project::new(id),
             details: details.clone(),
             camera: Camera::default(),
             comments: Vec::new(),
         });
-        Change::Create(id, thread, details)
+        Change::Create(id, details)
     }
 
-    /// Only a local user selection may bind a project to an external conversation.
-    pub fn link(&mut self, id: ProjectId, provider: Provider, external: &str) -> Option<Change> {
-        if (provider == Provider::Local) != external.is_empty()
-            || external.len() > 256
-            || external
-                .chars()
-                .any(|c| c.is_control() || c.is_whitespace())
-        {
-            return None;
-        }
-        let thread = if provider == Provider::Local {
-            ThreadId(0)
-        } else if let Some(other) = self
-            .projects
-            .iter()
-            .find(|e| e.details.provider == provider && e.details.external_thread == external)
-        {
-            other.project.thread()
-        } else {
-            ThreadId(
-                self.projects
-                    .iter()
-                    .map(|e| e.project.thread().0)
-                    .max()
-                    .unwrap_or(0)
-                    .checked_add(1)?,
-            )
-        };
-        let e = self.entry_mut(id)?;
-        e.details.provider = provider;
-        e.details.external_thread = external.into();
-        e.project.thread = thread;
-        Some(Change::Link(id, thread, provider, external.into()))
+    pub fn link(&mut self, id: ProjectId, thread: Option<ThreadRef>) -> Option<Change> {
+        self.entry_mut(id)?.details.thread.clone_from(&thread);
+        Some(Change::Link(id, thread))
     }
 
     // Resolve tab titles and the active canvas without scanning the full index.

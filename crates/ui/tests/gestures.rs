@@ -1,7 +1,7 @@
 //! Exercise real hit testing, drag capture and the desktop change sink.
 use hoop_core::{
-    Bounds, Camera, CanvasPoint, FrameId, ProjectId, ScreenPoint, ThreadId,
-    library::{Change, Details, Edit, Entry, Library, Provider},
+    Bounds, Camera, CanvasPoint, FrameId, ProjectId, ScreenPoint,
+    library::{Change, Details, Edit, Entry, Library},
 };
 use hoop_design::chrome::{Action, Controls};
 use hoop_ui::desktop::{Desktop, Host, PreviewRequest, Update};
@@ -34,8 +34,7 @@ impl Host for Recorder {
     fn local_details(&self, name: String) -> Details {
         Details {
             name,
-            provider: Provider::Local,
-            external_thread: String::new(),
+            thread: None,
             created: 1,
             date: self.date(1),
         }
@@ -45,7 +44,7 @@ impl Host for Recorder {
 fn canvas(host: &Recorder) -> Result<Runtime<Desktop>, &'static str> {
     let mut library = Library::default();
     library.register("Alma");
-    library.add(host.local_details("Samples".into()), ThreadId(0));
+    library.add(host.local_details("Samples".into()));
     let mut edits = Vec::new();
     for (x, y) in [(100., 140.), (400., 200.)] {
         let bounds = Bounds::new(CanvasPoint { x, y }, 200., 300.).map_err(|_| "bounds")?;
@@ -222,7 +221,7 @@ fn three_large_visible_frames_settle_without_requesting_each_other_again()
     let host = Recorder::default();
     let mut library = Library::default();
     library.register("Alma");
-    library.add(host.local_details("Samples".into()), ThreadId(0));
+    library.add(host.local_details("Samples".into()));
     let project = ProjectId(1);
     let mut edits = Vec::new();
     for x in [0., 4200., 8400.] {
@@ -352,7 +351,7 @@ fn agent_opens_empty_projects_without_losing_camera_panels_or_drafts() -> Result
     rt.update(|s, _| {
         s.act(Action::Comments);
         s.agent_update(|library, host| {
-            library.add(host.local_details("New project".into()), ThreadId(0));
+            library.add(host.local_details("New project".into()));
             library.move_camera(empty, camera);
         });
     });
@@ -521,7 +520,7 @@ fn draft_follows_agent_resizes_and_survives_settings() -> Result<(), &'static st
                 if let Some(change) = lib.commit(id.project, vec![edit], "Resize", 2) {
                     host.save(change);
                 }
-                lib.add(host.local_details("Second".into()), ThreadId(0));
+                lib.add(host.local_details("Second".into()));
             });
             assert!(
                 s.show_destination(Destination::Project(ProjectId(2)))
@@ -563,7 +562,7 @@ fn stale_pan_events_do_not_override_agent_navigation() -> Result<(), &'static st
     let s = &mut rt.state;
     s.navigate(Gesture::Start, size);
     s.agent_update(|lib, host| {
-        lib.add(host.local_details("Other".into()), ThreadId(0));
+        lib.add(host.local_details("Other".into()));
         lib.move_camera(first, remote);
     });
     s.navigate(Gesture::Drag(40., 40.), size);
@@ -649,7 +648,7 @@ fn hover_wakes_a_cold_project_without_navigating() -> Result<(), &'static str> {
     rt.update(|s, _| {
         for i in 2..=4 {
             s.agent_update(|lib, h| {
-                lib.add(h.local_details(format!("Paper {i}")), ThreadId(0));
+                lib.add(h.local_details(format!("Paper {i}")));
                 assert!(hoop_mcp::tab(lib, Command::New(Some(ProjectId(i)))).is_ok());
             });
         }

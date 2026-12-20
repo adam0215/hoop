@@ -1,11 +1,18 @@
 use super::*;
-use hoop_domain::ProjectId;
+use hoop_domain::{ProjectId, Provider};
+
+#[derive(Clone, Copy)]
+pub enum DeliveryWarning {
+    Failed,
+    Unconfirmed,
+}
 
 pub struct ThreadView<'a> {
     pub project: ProjectId,
     pub generation: u64,
-    pub linked: bool,
-    pub unconfirmed: bool,
+    pub provider: Option<Provider>,
+    pub thread_id: Option<&'a str>,
+    pub warning: Option<DeliveryWarning>,
     pub title: &'a str,
     pub status: &'a str,
     pub action: Option<&'a str>,
@@ -40,7 +47,14 @@ impl Chrome {
                     }
                 })
                 .on_press(|s: &mut S| s.act(Action::Threads))
-                .child(Symbol::Link.draw(18., if view.linked { self.fg } else { self.muted })),
+                .child(Symbol::Link.draw(
+                    18.,
+                    if view.provider.is_some() {
+                        self.fg
+                    } else {
+                        self.muted
+                    },
+                )),
         );
         if let Some(action) = view.action {
             let mut button = row()
@@ -69,7 +83,7 @@ impl Chrome {
                         .a11y_hidden(),
                 )
                 .child(button);
-        } else if view.unconfirmed {
+        } else if let Some(reason) = view.warning {
             let color = crate::accents::alignment(self.dark);
             let mut warning = row()
                 .key("delivery-warning")
@@ -87,10 +101,14 @@ impl Chrome {
                 .on_press(|s: &mut S| s.act(Action::Threads))
                 .child(Symbol::Info.draw(16., color));
             if !compact {
-                warning = warning.child(label("Delivery unknown", typeface::TOOLBAR, color));
+                let title = match reason {
+                    DeliveryWarning::Failed => "Not sent",
+                    DeliveryWarning::Unconfirmed => "Delivery unknown",
+                };
+                warning = warning.child(label(title, typeface::TOOLBAR, color));
             }
             group = group.child(warning);
-        } else if view.linked && !compact && !view.status.is_empty() {
+        } else if view.provider.is_some() && !compact && !view.status.is_empty() {
             group = group
                 .child(label(view.status, typeface::TOOLBAR, self.muted).max_w(116.))
                 .child(el().w(6.));
@@ -107,7 +125,7 @@ impl Chrome {
         let mut menu = col()
             .key("thread-menu")
             .role("menu")
-            .label("Codex threads")
+            .label("Project thread")
             .modal(true, |s: &mut S| s.act(Action::CloseMenu))
             .focus_return("threads")
             .absolute(16., 16. + crate::tabs::HEIGHT + BAR_HEIGHT + 6.)
@@ -132,14 +150,23 @@ impl Chrome {
                         .grow(1.),
                 )
                 .child(
-                    Symbol::ChatGpt
-                        .draw(17., self.openai)
+                    self.provider_mark(view.provider.unwrap_or(Provider::Codex), 17.)
                         .key("thread-provider"),
                 ),
         );
+        if let Some(key) = view.thread_id {
+            menu = menu.child(
+                label(key, typeface::CAPTION, self.muted)
+                    .help(key.to_owned())
+                    .px(12.)
+                    .mt(4.)
+                    .w_full(),
+            );
+        }
         if !view.status.is_empty() {
             menu = menu.child(
                 rune::text(view.status.to_owned())
+                    .key("thread-status")
                     .wrap()
                     .font(typeface::CAPTION)
                     .color(self.muted)
@@ -147,21 +174,24 @@ impl Chrome {
                     .mt(4.),
             );
         }
-        if view.unconfirmed {
+        if let Some(reason) = view.warning {
             menu = menu.child(self.option::<S>(
                 "dismiss-delivery",
-                "I checked the thread",
+                match reason {
+                    DeliveryWarning::Failed => "Dismiss",
+                    DeliveryWarning::Unconfirmed => "I checked the thread",
+                },
                 false,
                 Action::DismissDelivery(view.project, view.generation),
             ));
         }
-        if view.linked {
+        if view.provider.is_some() {
             menu =
                 menu.child(self.option::<S>("unlink", "Disconnect thread", false, Action::Unlink));
         }
         if !choices.is_empty() {
             menu = menu.child(
-                label("Recent threads", typeface::METADATA, self.muted)
+                label("Recent Codex threads", typeface::METADATA, self.muted)
                     .px(12.)
                     .mt(10.),
             );

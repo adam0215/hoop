@@ -12,8 +12,7 @@ fn details(name: String) -> Details {
         name,
         created: 123,
         date: String::new(),
-        external_thread: String::new(),
-        provider: Provider::Local,
+        thread: None,
     }
 }
 
@@ -162,7 +161,15 @@ fn exchange(server: &TcpListener, message: &str, auth: Option<&str>) -> io::Resu
         &Renderer::default(),
     )?;
     let mut out = String::new();
-    socket.read_to_string(&mut out)?;
+    // macOS may reset a socket with unread request bytes after the complete
+    // rejection has arrived. A zero-length response ends at the header boundary.
+    if let Err(error) = socket.read_to_string(&mut out)
+        && !(error.kind() == io::ErrorKind::ConnectionReset
+            && out.starts_with("HTTP/1.1 431 ")
+            && out.ends_with("\r\nContent-Length: 0\r\n\r\n"))
+    {
+        return Err(error);
+    }
     Ok(out)
 }
 
@@ -272,7 +279,7 @@ fn upload_limits_and_timeout_leave_worker_ready_for_ping() -> io::Result<()> {
 #[test]
 fn recovery_reads_unsaved_designs_but_blocks_changes_and_navigation() -> Result<(), String> {
     let mut library = Library::default();
-    library.add(details("Recovery".into()), hoop_core::ThreadId(0));
+    library.add(details("Recovery".into()));
     let frame = json!({"x":0,"y":0,"width":200,"height":120,"content":"return original()"});
     tools::run(
         json!({"name":"commit_frames","arguments":{"project":1,"message":"Unsaved","edits":[frame]}}),
@@ -375,5 +382,67 @@ fn tab_tools_validate_before_saving_and_preserve_ids() -> Result<(), String> {
     );
     assert_eq!(state.borrow().projects.len(), 2);
     assert_eq!(saved.borrow().len(), 3);
+    Ok(())
+}
+
+#[test]
+fn external_threads_round_trip_and_invalid_links_never_mutate() -> Result<(), String> {
+    let state = RefCell::new(Library::default());
+    let saved = RefCell::new(Vec::new());
+    let apply = |r: Request| {
+        r.apply(
+            &mut state.borrow_mut(),
+            |change| saved.borrow_mut().push(change),
+            details,
+        )
+        .finish(|_| Ok(()));
+    };
+    let renderer = Renderer::default();
+    let invoke = |name: &str, args: Value| {
+        call(json!({"name":name,"arguments":args}), &apply, &renderer)
+            .map(|v| v["structuredContent"].clone())
+    };
+    let created = invoke("create_project", json!({"name":"Manual"}))?;
+    assert_eq!(created.get("thread"), Some(&Value::Null));
+    let id = "0192a679-b22c-7ca5-8bac-76349752d008";
+    for provider in Provider::ALL {
+        let link = json!({"provider":provider.key(),"threadId":id});
+        let created = invoke("create_project", json!({"name":"Linked","thread":link}))?;
+        assert_eq!(created["thread"], link);
+        let updated = invoke("set_thread", json!({"project":1,"thread":link}))?;
+        assert_eq!(updated["thread"], link);
+        let rows = invoke("list_projects", json!({}))?;
+        assert_eq!(rows["projects"][0]["thread"], link);
+        assert!(rows["projects"][0].get("external_thread").is_none());
+    }
+    let before = invoke("list_projects", json!({}))?;
+    let count = saved.borrow().len();
+    for invalid in [
+        json!(0),
+        json!(1),
+        json!(id),
+        json!({}),
+        json!({"provider":"unknown","threadId":id}),
+        json!({"provider":"codex","threadId":0}),
+        json!({"provider":"codex","threadId":""}),
+        json!({"provider":"codex","threadId":"two words"}),
+        json!({"provider":"codex","threadId":"x".repeat(257)}),
+        json!({"provider":"codex","threadId":id,"other":true}),
+        json!({"provider":"codex"}),
+    ] {
+        assert!(invoke("create_project", json!({"name":"Invalid","thread":invalid})).is_err());
+        assert!(invoke("set_thread", json!({"project":1,"thread":invalid})).is_err());
+    }
+    assert!(invoke("set_thread", json!({"project":1})).is_err());
+    assert_eq!(saved.borrow().len(), count);
+    assert_eq!(invoke("list_projects", json!({}))?, before);
+    for link in [Value::Null, json!({"provider":"codex","threadId":null})] {
+        let updated = invoke("set_thread", json!({"project":1,"thread":link}))?;
+        assert_eq!(updated.get("thread"), Some(&Value::Null));
+        assert_eq!(
+            invoke("list_projects", json!({}))?["projects"][0].get("thread"),
+            Some(&Value::Null)
+        );
+    }
     Ok(())
 }

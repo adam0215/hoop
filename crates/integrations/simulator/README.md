@@ -49,7 +49,8 @@ With logging enabled, each line appended to the trace is a JSON object such as `
 | `delayMs` | Delay the operation, allowing subsequent requests to overtake it |
 | `offline` | Disconnect before replying |
 | `blocked` | Return a rejection |
-| `wrongId` | Return another ID on read or resume |
+| `writer` | Simulate another session holding the thread on resume. The `writer.json` scenario accepts queued messages and retains them for inspection via `thread/queue/list` |
+| `wrongId` | Return another ID on read, resume, writer conflict or queue acknowledgement |
 | `race` | Change the target to active during a thread operation |
 | `approval` | Issue an approval request during turn submission, sharing the request ID. Continue only on a method-not-found reply |
 

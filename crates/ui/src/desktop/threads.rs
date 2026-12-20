@@ -1,8 +1,8 @@
 //! Pure view state. The desktop host resolves requests off the event loop.
 use super::*;
 use alloc::vec::Vec;
-use hoop_core::library::Provider;
-use hoop_design::board::{Choice, ThreadView};
+use hoop_core::library::{Provider, ThreadRef};
+use hoop_design::board::{Choice, DeliveryWarning, ThreadView};
 
 const INITIAL_THREADS: usize = 5;
 pub const RECENT_LIMIT: usize = 10;
@@ -27,14 +27,15 @@ pub enum SendError {
 }
 
 enum Delivery {
-    Notice(i64, String),
+    Notice(i64, &'static str),
+    Failed(String),
     Unconfirmed,
 }
 
 pub enum Response {
     Recent(u64, Result<Vec<Thread>, String>),
     Read(String, Result<Thread, String>),
-    Sent(ProjectId, String, Result<(), SendError>),
+    Sent(ProjectId, String, Result<&'static str, SendError>),
 }
 
 #[derive(Default)]
@@ -76,34 +77,49 @@ impl Connections {
     }
 }
 
+fn codex_id(entry: &Entry) -> Option<&str> {
+    entry
+        .details
+        .thread
+        .as_ref()
+        .filter(|t| t.provider() == Provider::Codex)
+        .map(ThreadRef::id)
+}
+
 impl Desktop {
     pub(super) fn thread_title<'a>(&'a self, entry: &Entry) -> &'a str {
-        self.connections
-            .cache
-            .get(&entry.details.external_thread)
+        let Some(thread) = entry.details.thread.as_ref() else {
+            return "Link a Codex thread";
+        };
+        codex_id(entry)
+            .and_then(|id| self.connections.cache.get(id))
             .map(|t| t.name.as_str())
             .filter(|name| !name.is_empty())
-            .unwrap_or("Codex")
+            .unwrap_or(thread.provider().label())
     }
 
-    pub(super) fn thread_view<'a>(&'a self, e: &Entry) -> Option<ThreadView<'a>> {
-        if !self.host.integrated() || e.details.provider == Provider::Claude {
+    pub(super) fn thread_view<'a>(&'a self, e: &'a Entry) -> Option<ThreadView<'a>> {
+        if !self.host.integrated() {
             return None;
         }
         let c = &self.connections;
         let id = e.project.id();
-        let linked = e.details.provider == Provider::Codex;
-        let cache = c.cache.get(&e.details.external_thread);
+        let provider = e.details.thread.as_ref().map(ThreadRef::provider);
+        let cache = codex_id(e).and_then(|key| c.cache.get(key));
         let pending = c.pending.contains_key(&id);
         let delivery = c.delivery.get(&id);
-        let unconfirmed = matches!(delivery, Some(Delivery::Unconfirmed));
-        let notice = match delivery {
-            Some(Delivery::Notice(at, message)) if self.host.now() - at < 6 => {
-                Some(message.as_str())
-            }
+        let warning = match delivery {
+            Some(Delivery::Failed(_)) => Some(DeliveryWarning::Failed),
+            Some(Delivery::Unconfirmed) => Some(DeliveryWarning::Unconfirmed),
             _ => None,
         };
-        let status = if unconfirmed {
+        let notice = match delivery {
+            Some(Delivery::Notice(at, message)) if self.host.now() - at < 6 => Some(*message),
+            _ => None,
+        };
+        let status = if let Some(Delivery::Failed(message)) = delivery {
+            message.as_str()
+        } else if matches!(delivery, Some(Delivery::Unconfirmed)) {
             "Delivery unknown. Check the thread in Codex before retrying."
         } else if pending {
             "Sending…"
@@ -111,26 +127,22 @@ impl Desktop {
             &c.notice
         } else if let Some(message) = notice {
             message
-        } else if !linked {
-            ""
-        } else {
+        } else if provider == Some(Provider::Codex) {
             cache.map_or("Connecting…", |t| t.state.as_str())
+        } else {
+            ""
         };
         Some(ThreadView {
             project: id,
             generation: c.generation,
-            linked,
-            title: if linked {
-                self.thread_title(e)
-            } else {
-                "Link a Codex thread"
-            },
+            provider,
+            thread_id: e.details.thread.as_ref().map(ThreadRef::id),
+            title: self.thread_title(e),
             status,
-            unconfirmed,
-            action: (linked
-                && cache.is_some_and(|t| t.available)
+            warning,
+            action: (cache.is_some_and(|t| t.available)
                 && !pending
-                && !unconfirmed
+                && warning.is_none()
                 && notice.is_none())
             .then_some("Ask Codex to review"),
             menu: c.visible(),
@@ -143,6 +155,13 @@ impl Desktop {
         self.connections.notice.clear();
     }
 
+    pub fn thread_changed(&mut self, id: ProjectId) {
+        self.connections.delivery.remove(&id);
+        if self.route == Route::Canvas(id) {
+            self.watch_thread();
+        }
+    }
+
     pub(super) fn watch_thread(&mut self) {
         self.close_threads();
         self.connections.generation += 1;
@@ -150,11 +169,7 @@ impl Desktop {
             return;
         }
         let thread = match self.route {
-            Route::Canvas(id) => self
-                .library
-                .entry(id)
-                .filter(|e| e.details.provider == Provider::Codex)
-                .map(|e| e.details.external_thread.clone()),
+            Route::Canvas(id) => self.library.entry(id).and_then(codex_id).map(String::from),
             Route::Welcome | Route::Home | Route::Settings | Route::New => None,
         };
         if let Some(key) = &thread {
@@ -173,18 +188,13 @@ impl Desktop {
         if !self.host.integrated() {
             return;
         }
-        let Some(e) = self
-            .library
-            .entry(id)
-            .filter(|e| e.details.provider == Provider::Codex)
-        else {
+        let Some(key) = self.library.entry(id).and_then(codex_id) else {
             return;
         };
-        let key = &e.details.external_thread;
-        let item = self.connections.cache.entry(key.clone()).or_default();
+        let item = self.connections.cache.entry(key.into()).or_default();
         let now = self.host.now();
         if item.refreshed.is_none_or(|t| now - t >= 30)
-            && self.host.thread_request(Request::Lookup(key.clone()))
+            && self.host.thread_request(Request::Lookup(key.into()))
         {
             item.refreshed = Some(now);
         }
@@ -225,22 +235,24 @@ impl Desktop {
                 if self.connections.pending.contains_key(&id) {
                     return;
                 }
-                let (provider, key) = if let Action::Choose(index) = action {
+                let thread = if let Action::Choose(index) = action {
                     let Some(choice) = menu.get(index) else {
                         return;
                     };
-                    (Provider::Codex, choice.id.as_str())
+                    let Some(link) = ThreadRef::new(Provider::Codex, &choice.id) else {
+                        return;
+                    };
+                    Some(link)
                 } else {
-                    (Provider::Local, "")
+                    None
                 };
-                if e.details.provider == provider && e.details.external_thread == key {
+                if e.details.thread == thread {
                     self.close_threads();
                     return;
                 }
-                if let Some(change) = self.library.link(id, provider, key) {
+                if let Some(change) = self.library.link(id, thread) {
                     self.host.save(change);
-                    self.connections.delivery.remove(&id);
-                    self.watch_thread();
+                    self.thread_changed(id);
                 }
             }
             Action::DismissDelivery(project, generation) => {
@@ -249,7 +261,7 @@ impl Desktop {
                     && self.connections.menu.is_some()
                     && matches!(
                         self.connections.delivery.get(&id),
-                        Some(Delivery::Unconfirmed)
+                        Some(Delivery::Unconfirmed | Delivery::Failed(_))
                     )
                 {
                     self.connections.delivery.remove(&id);
@@ -262,13 +274,16 @@ impl Desktop {
                 if !self.thread_view(e).is_some_and(|v| v.action.is_some()) {
                     return;
                 }
-                let key = e.details.external_thread.clone();
+                let Some(key) = codex_id(e).map(String::from) else {
+                    return;
+                };
                 if self.host.thread_request(Request::Ask(id, key.clone())) {
                     self.connections.pending.insert(id, key);
                 } else {
-                    self.connections
-                        .delivery
-                        .insert(id, Delivery::Notice(self.host.now(), "Queue full".into()));
+                    self.connections.delivery.insert(
+                        id,
+                        Delivery::Failed("Hoop is busy. Try again shortly.".into()),
+                    );
                 }
             }
             Action::Register
@@ -351,9 +366,12 @@ impl Desktop {
                     return;
                 }
                 c.pending.remove(&id);
+                if self.library.entry(id).and_then(codex_id) != Some(key.as_str()) {
+                    return;
+                }
                 let delivery = match result {
-                    Ok(()) => Delivery::Notice(self.host.now(), "Request sent".into()),
-                    Err(SendError::Failed(error)) => Delivery::Notice(self.host.now(), error),
+                    Ok(receipt) => Delivery::Notice(self.host.now(), receipt),
+                    Err(SendError::Failed(error)) => Delivery::Failed(error),
                     Err(SendError::Unconfirmed) => Delivery::Unconfirmed,
                 };
                 c.delivery.insert(id, delivery);

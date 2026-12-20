@@ -6,7 +6,7 @@ use alloc::{format, string::String, vec::Vec};
 pub use hoop_canvas::{
     Bounds, Camera, CanvasPoint, InvalidGeometry, ScreenPoint, ScreenRect, Viewport,
 };
-pub use hoop_domain::{Frame, FrameId, ProjectId, ThreadId};
+pub use hoop_domain::{Frame, FrameId, ProjectId};
 
 #[derive(Debug, Clone, Copy)]
 pub enum Command<'a> {
@@ -31,7 +31,6 @@ impl From<InvalidGeometry> for Error {
 
 pub struct Project {
     id: ProjectId,
-    thread: ThreadId,
     frames: Vec<Frame>,
     // Keep labels outside the densely scanned geometry buffer.
     labels: Vec<String>,
@@ -40,10 +39,9 @@ pub struct Project {
 
 impl Project {
     #[must_use]
-    pub fn new(id: ProjectId, thread: ThreadId) -> Self {
+    pub fn new(id: ProjectId) -> Self {
         Self {
             id,
-            thread,
             frames: Vec::new(),
             labels: Vec::new(),
             selected: None,
@@ -52,9 +50,6 @@ impl Project {
 
     pub fn id(&self) -> ProjectId {
         self.id
-    }
-    pub fn thread(&self) -> ThreadId {
-        self.thread
     }
     pub fn selected(&self) -> Option<FrameId> {
         self.selected
@@ -117,7 +112,7 @@ mod tests {
     use super::*;
     #[test]
     fn move_is_atomic_and_hits_follow_paint_order() -> Result<(), Error> {
-        let mut project = Project::new(ProjectId(1), ThreadId(3));
+        let mut project = Project::new(ProjectId(1));
         let p = CanvasPoint { x: 1., y: 2. };
         let create = Command::Create {
             bounds: Bounds::new(p, 30., 30.)?,

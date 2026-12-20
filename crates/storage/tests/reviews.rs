@@ -1,5 +1,5 @@
 use hoop_core::{
-    Bounds, CanvasPoint, FrameId, ProjectId, ThreadId,
+    Bounds, CanvasPoint, FrameId, ProjectId,
     library::{Change, Edit, LOCAL_USER, Library},
 };
 use hoop_storage::{Store, local_project};
@@ -14,7 +14,7 @@ fn reopening_restores_feedback_and_per_commit_history() -> Result<(), Box<dyn st
     let db = Store::open(&path)?;
     let mut library = db.load()?;
     db.save(library.register("Alma Lind").ok_or("register")?)?;
-    db.save(library.add(local_project("Design".into()), ThreadId(1)))?;
+    db.save(library.add(local_project("Design".into())))?;
     let project = ProjectId(1);
     let id = FrameId { project, number: 0 };
     let point = CanvasPoint { x: 2., y: 3. };
@@ -106,7 +106,7 @@ fn failed_write_rolls_back_every_frame() -> Result<(), Box<dyn std::error::Error
     let db = Store::open(":memory:")?;
     db.load()?;
     let mut library = Library::default();
-    db.save(library.add(local_project("Design".into()), ThreadId(1)))?;
+    db.save(library.add(local_project("Design".into())))?;
     let make = Edit::Create {
         name: "First".into(),
         bounds: Bounds::new(CanvasPoint { x: 0., y: 0. }, 100., 100.).map_err(|_| "bounds")?,

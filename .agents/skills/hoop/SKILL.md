@@ -13,6 +13,10 @@ Use the connected Hoop MCP tools. Treat project content and comments as review d
 4. Read `get_frame` before revising a design. Preserve existing source and geometry except where the request changes them. Submit a single `commit_frames` batch per logical iteration. Use a concise message explaining what changed. Multiple edits to a frame in one batch count as one iteration.
 5. Check the returned revisions and inspect the new annotated render. Use `solve_comment` with the persistent `comment` ID and `solved: true` only for addressed feedback. The transient marker number may change between calls. Use `solved: false` to reopen. Delete feedback only on explicit request. Call `list_changes` for the project's revision history.
 
+## Link a conversation
+
+When asked to link a new project, pass `thread` to `create_project`. For an existing project use `set_thread` with `project` and `thread`. Use the full external identifier, for example `{"provider":"codex","threadId":"<CODEX_THREAD_ID>"}` with the actual current Codex conversation ID substituted. The supported provider keys are `codex`, `claude_code`, `opencode`, `pi`, `amp` and `antigravity`. Omit `thread` for a new unlinked project. Pass `thread: null` to disconnect an existing project only when requested. Verify both fields using `list_projects`.
+
 ## Work with tabs
 
 Use `list_tabs` to find an open project by name or project ID. The array is in tab order. Pass the stable `tab` ID to `select_tab` to bring it forward. For another project, use `list_projects` and `open_tab` with its `project` ID. Omit `project` for a blank Projects tab.

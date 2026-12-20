@@ -5,7 +5,7 @@ Hoop is a visual review workspace where people and AI agents together explore, c
 ## Vocabulary
 
 - **Threads** are conversations with an agent in an external harness (e.g., Codex or Claude Code). One thread can have multiple projects.
-- **Projects** each belong to one thread and have one persistent, infinite **canvas**.
+- **Projects** have one persistent, infinite **canvas** and an optional link to a thread. Identify a thread by its provider and full external ID. Manual projects start unlinked.
 - **Frames** each hold one agent-created design at a specific size and position on the canvas. Their content can be interactive.
 - **Components** can be shared across frames. Reviewers can inspect a component and compare its variants in isolation.
 - **Comments** anchor feedback to a specific point in a frame and move with it.

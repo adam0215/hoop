@@ -1,6 +1,6 @@
 use hoop_core::{
-    ProjectId, ThreadId,
-    library::{Change, Details, Entry, Library, Provider},
+    ProjectId,
+    library::{Change, Details, Entry, Library, Provider, ThreadRef},
 };
 use hoop_design::chrome::{Action, Controls};
 use hoop_ui::desktop::{
@@ -37,8 +37,7 @@ impl Host for Harness {
     fn local_details(&self, name: String) -> Details {
         Details {
             name,
-            provider: Provider::Local,
-            external_thread: String::new(),
+            thread: None,
             created: 1,
             date: "Today".into(),
         }
@@ -57,10 +56,14 @@ fn canvas(host: &Harness) -> Runtime<Desktop> {
 }
 
 fn canvas_with_width(host: &Harness, width: f32) -> Runtime<Desktop> {
+    named_canvas(host, width, "Forma")
+}
+
+fn named_canvas(host: &Harness, width: f32, title: &str) -> Runtime<Desktop> {
     let mut lib = Library::default();
     lib.register("Alma");
-    for name in ["Forma", "Other"] {
-        lib.add(host.local_details(name.into()), ThreadId(0));
+    for name in [title, "Other"] {
+        lib.add(host.local_details(name.into()));
     }
     let mut desktop = Desktop::new(lib, Box::new(host.clone()));
     let id = ProjectId(1);
@@ -163,7 +166,7 @@ fn feedback_requires_a_live_exact_link_and_one_explicit_click() {
         s.act(Action::Ask(id, 3));
         s.act(Action::Open(ProjectId(2)));
         s.act(Action::Ask(id, 3));
-        s.thread_response(Response::Sent(id, "a".into(), Ok(())));
+        s.thread_response(Response::Sent(id, "a".into(), Ok("Request sent")));
         s.act(Action::Back);
         s.act(Action::Lookup(id));
         s.act(Action::Lookup(id));
@@ -192,7 +195,7 @@ fn unknown_delivery_blocks_retries_across_navigation_until_acknowledged() {
         let mut rt = canvas_with_width(&host, width);
         let id = ProjectId(1);
         rt.update(|s, _| {
-            s.library.link(id, Provider::Codex, "a");
+            s.library.link(id, ThreadRef::new(Provider::Codex, "a"));
             s.act(Action::Open(id));
             s.thread_response(Response::Read("a".into(), Ok(thread("a", None))));
             s.act(Action::Ask(id, 2));
@@ -216,6 +219,118 @@ fn unknown_delivery_blocks_retries_across_navigation_until_acknowledged() {
         rt.frame(0.016);
         assert!(rt.find("delivery-warning").is_none());
         assert!(rt.find("ask-agent-1-5").is_some());
+        assert_eq!(
+            host.0
+                .borrow()
+                .iter()
+                .filter(|r| matches!(r, Request::Ask(..)))
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn manual_picker_and_mcp_share_the_full_external_identity() -> Result<(), &'static str> {
+    let host = Harness::default();
+    let mut rt = canvas(&host);
+    let id = ProjectId(1);
+    let key = "0192a679-b22c-7ca5-8bac-76349752d008";
+    let link = ThreadRef::new(Provider::Codex, key).ok_or("invalid fixture")?;
+    assert!(rt.state.library.projects[0].details.thread.is_none());
+
+    rt.click("threads");
+    rt.frame(0.016);
+    // Two conversations with identical titles and identical displayed suffixes.
+    let rows = vec![
+        thread("other-9752d008", None),
+        thread(key, Some("Working…")),
+    ];
+    rt.update(|s, _| s.thread_response(Response::Recent(2, Ok(rows))));
+    rt.frame(0.016);
+    rt.click("choose-1");
+    rt.frame(0.016);
+    assert!(matches!(host.0.borrow().last(), Some(Request::Watch(Some(k))) if k == key));
+    assert_eq!(
+        rt.state.library.projects[0].details.thread.as_ref(),
+        Some(&link)
+    );
+    rt.update(|s, _| {
+        let mut d = s.library.projects[1].details.clone();
+        d.thread = Some(link);
+        hoop_mcp::create_project(&mut s.library, d);
+        assert_eq!(
+            s.library.projects[0].details.thread,
+            s.library.projects[2].details.thread
+        );
+        s.thread_response(Response::Read(key.into(), Ok(thread(key, None))));
+        s.library.link(id, ThreadRef::new(Provider::Pi, key));
+        s.thread_changed(id);
+        s.act(Action::Lookup(id));
+        s.act(Action::Ask(id, 4));
+    });
+    rt.frame(0.016);
+    assert!(matches!(host.0.borrow().last(), Some(Request::Watch(None))));
+    assert!(rt.find("ask-agent-1-4").is_none());
+    rt.click("threads");
+    rt.frame(0.016);
+    rt.click("unlink");
+    rt.frame(0.016);
+    assert!(rt.state.library.projects[0].details.thread.is_none());
+    assert!(rt.state.library.projects[2].details.thread.is_some());
+    Ok(())
+}
+
+#[test]
+fn review_action_never_replaces_the_link_target() {
+    for width in [410., 1080.] {
+        let host = Harness::default();
+        let mut rt = named_canvas(
+            &host,
+            width,
+            "A long project title that fills the entire canvas toolbar",
+        );
+        let before = rt.find("threads");
+        assert!(before.is_some());
+        rt.update(|s, _| {
+            let id = ProjectId(1);
+            s.library.link(id, ThreadRef::new(Provider::Codex, "a"));
+            s.thread_changed(id);
+        });
+        rt.frame(0.016);
+        assert_eq!(rt.find("threads"), before);
+        rt.update(|s, _| s.thread_response(Response::Read("a".into(), Ok(thread("a", None)))));
+        rt.frame(0.016);
+        rt.frame(1.);
+        assert!(rt.find("ask-agent-1-2").is_some());
+        assert_eq!(rt.find("threads"), before);
+    }
+}
+
+#[test]
+fn failed_send_shows_details_and_dismissal_never_resends() {
+    use hoop_ui::desktop::threads::SendError;
+    for width in [410., 1080.] {
+        let host = Harness::default();
+        let mut rt = canvas_with_width(&host, width);
+        let id = ProjectId(1);
+        rt.update(|s, _| {
+            s.library.link(id, ThreadRef::new(Provider::Codex, "a"));
+            s.act(Action::Open(id));
+            s.thread_response(Response::Read("a".into(), Ok(thread("a", None))));
+            s.act(Action::Ask(id, 2));
+            let failure = SendError::Failed("Codex declined the request.".into());
+            s.thread_response(Response::Sent(id, "a".into(), Err(failure)));
+        });
+        rt.frame(0.016);
+        assert!(rt.find("ask-agent-1-2").is_none());
+        rt.click("delivery-warning");
+        rt.frame(0.016);
+        assert!(rt.find("thread-status").is_some());
+        rt.click("dismiss-delivery");
+        rt.frame(0.016);
+        assert!(rt.find("delivery-warning").is_none());
+        assert!(rt.find("ask-agent-1-3").is_some());
         assert_eq!(
             host.0
                 .borrow()

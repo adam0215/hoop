@@ -2,10 +2,10 @@ use super::Store;
 use chrono::{Datelike, Local, Locale, TimeZone};
 use hoop_core::library::{
     Appearance, Change, Comment, Details, Entry, LOCAL_USER, Library, Log, Metadata, Provider,
-    Revision, User, UserId,
+    Revision, ThreadRef, User, UserId,
 };
 use hoop_core::tabs::{Session, Tab, Tabs};
-use hoop_core::{Bounds, Camera, CanvasPoint, Command, FrameId, Project, ProjectId, ThreadId};
+use hoop_core::{Bounds, Camera, CanvasPoint, Command, FrameId, Project, ProjectId};
 use rusqlite::{Error, OptionalExtension, Result, params};
 use std::collections::BTreeMap;
 use std::sync::mpsc::Receiver;
@@ -58,11 +58,18 @@ fn day_label(day: chrono::NaiveDate, year: i32, locale: Locale) -> String {
     label
 }
 
-fn provider_name(p: Provider) -> &'static str {
-    match p {
-        Provider::Codex => "codex",
-        Provider::Claude => "claude",
-        Provider::Local => "local",
+fn thread_columns(thread: Option<&ThreadRef>) -> (Option<&str>, Option<&str>) {
+    thread.map(|t| (t.provider().key(), t.id())).unzip()
+}
+
+fn read_thread(provider: Option<String>, id: Option<String>) -> Result<Option<ThreadRef>> {
+    match (provider, id) {
+        (None, None) => Ok(None),
+        (Some(key), Some(id)) => Provider::from_key(&key)
+            .and_then(|provider| ThreadRef::new(provider, &id))
+            .map(Some)
+            .ok_or(Error::InvalidQuery),
+        _ => Err(Error::InvalidQuery),
     }
 }
 
@@ -72,8 +79,7 @@ pub fn local_project(name: String) -> Details {
         name,
         created,
         date: date(created),
-        provider: Provider::Local,
-        external_thread: String::new(),
+        thread: None,
     }
 }
 
@@ -119,23 +125,23 @@ impl Store {
         let projects: Vec<_> = library
             .projects
             .iter()
-            .map(|e| (e.project.id(), e.project.thread(), e.details.created))
+            .map(|e| (e.project.id(), e.details.created))
             .collect();
         publish(library);
         let mut canvases = Vec::with_capacity(projects.len());
-        for (id, thread, created) in projects {
-            canvases.push(self.canvas(id, thread, created)?);
+        for (id, created) in projects {
+            canvases.push(self.canvas(id, created)?);
         }
         tx.commit()?;
         Ok(Canvases(canvases))
     }
 
     fn migrate(&self) -> Result<()> {
-        const VERSION: u32 = 2;
+        const VERSION: u32 = 3;
         let version = self.schema_version()?;
         match version {
             VERSION => return Ok(()),
-            0 | 1 => {}
+            0..=2 => {}
             _ => return Err(Error::InvalidQuery),
         }
         let tx = self.connection.unchecked_transaction()?;
@@ -154,6 +160,25 @@ impl Store {
                 active INTEGER NOT NULL, last_id INTEGER NOT NULL
             );",
         )?;
+        // Alter in place so foreign keys to projects (including open tabs) stay intact.
+        if tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('projects') WHERE name='external_thread')",
+            [], |r| r.get::<_, bool>(0),
+        )? {
+            tx.execute_batch(
+                "ALTER TABLE projects DROP COLUMN thread_id;
+                 ALTER TABLE projects RENAME COLUMN provider TO legacy_provider;
+                 ALTER TABLE projects ADD COLUMN provider TEXT;
+                 ALTER TABLE projects ADD COLUMN thread_id TEXT
+                    CHECK ((provider IS NULL) = (thread_id IS NULL));
+                 UPDATE projects SET
+                    provider = CASE legacy_provider WHEN 'claude' THEN 'claude_code' ELSE legacy_provider END,
+                    thread_id = external_thread
+                    WHERE legacy_provider <> 'local' AND external_thread <> '';
+                 ALTER TABLE projects DROP COLUMN legacy_provider;
+                 ALTER TABLE projects DROP COLUMN external_thread;",
+            )?;
+        }
         tx.pragma_update(None, "user_version", VERSION)?;
         tx.commit()
     }
@@ -161,7 +186,7 @@ impl Store {
     fn migrate_library(tx: &rusqlite::Transaction<'_>) -> Result<()> {
         tx.execute_batch("CREATE TABLE IF NOT EXISTS preferences(singleton INTEGER PRIMARY KEY CHECK(singleton=1), appearance TEXT NOT NULL);
         INSERT OR IGNORE INTO preferences VALUES(1,'system');
-        CREATE TABLE IF NOT EXISTS projects(id INTEGER PRIMARY KEY,thread_id INTEGER NOT NULL,name TEXT NOT NULL, provider TEXT NOT NULL, external_thread TEXT NOT NULL,created INTEGER NOT NULL,x REAL NOT NULL DEFAULT 0,y REAL NOT NULL DEFAULT 0,zoom REAL NOT NULL DEFAULT 1);
+        CREATE TABLE IF NOT EXISTS projects(id INTEGER PRIMARY KEY,name TEXT NOT NULL, provider TEXT, thread_id TEXT CHECK ((provider IS NULL) = (thread_id IS NULL)),created INTEGER NOT NULL,x REAL NOT NULL DEFAULT 0,y REAL NOT NULL DEFAULT 0,zoom REAL NOT NULL DEFAULT 1);
         CREATE TABLE IF NOT EXISTS frames(project INTEGER REFERENCES projects(id),number INTEGER,x REAL,y REAL,width REAL,height REAL,PRIMARY KEY(project,number));
         CREATE TABLE IF NOT EXISTS comments(id INTEGER PRIMARY KEY,project INTEGER,frame INTEGER,x REAL,y REAL,body TEXT NOT NULL,FOREIGN KEY(project,frame) REFERENCES frames(project,number));")?;
         tx.execute_batch(
@@ -240,29 +265,23 @@ impl Store {
         // The welcome screen needs neither time zone nor locale lookup.
         let mut calendar = None;
         let mut statement = db.prepare(
-            "SELECT id,thread_id,name,provider,external_thread,created,x,y,zoom
+            "SELECT id,name,provider,thread_id,created,x,y,zoom
              FROM projects ORDER BY id",
         )?;
         let projects = statement
             .query_map([], |r| {
                 let (year, locale) =
                     *calendar.get_or_insert_with(|| (Local::now().year(), locale()));
-                let created = r.get(5)?;
-                let provider = match r.get::<_, String>(3)?.as_str() {
-                    "codex" => Provider::Codex,
-                    "claude" => Provider::Claude,
-                    _ => Provider::Local,
-                };
+                let created = r.get(4)?;
                 let id = ProjectId(read_id(r, 0)?);
                 Ok(Entry {
                     log: Vec::new(),
                     metadata: BTreeMap::new(),
                     comments: Vec::new(),
-                    project: Project::new(id, ThreadId(read_id(r, 1)?)),
+                    project: Project::new(id),
                     details: Details {
-                        name: r.get(2)?,
-                        provider,
-                        external_thread: r.get(4)?,
+                        name: r.get(1)?,
+                        thread: read_thread(r.get(2)?, r.get(3)?)?,
                         created,
                         date: Local
                             .timestamp_opt(created, 0)
@@ -272,10 +291,10 @@ impl Store {
                     },
                     camera: Camera::new(
                         CanvasPoint {
-                            x: r.get(6)?,
-                            y: r.get(7)?,
+                            x: r.get(5)?,
+                            y: r.get(6)?,
                         },
-                        r.get(8)?,
+                        r.get(7)?,
                     )
                     .unwrap_or_default(),
                 })
@@ -290,9 +309,9 @@ impl Store {
         })
     }
 
-    fn canvas(&self, id: ProjectId, thread: ThreadId, created: i64) -> Result<Canvas> {
+    fn canvas(&self, id: ProjectId, created: i64) -> Result<Canvas> {
         let db = &self.connection;
-        let mut project = Project::new(id, thread);
+        let mut project = Project::new(id);
         let mut metadata = BTreeMap::new();
         let mut frames = db.prepare_cached(
             "SELECT f.number,x,y,width,height,name,m.favorite,m.created,m.updated,
@@ -501,23 +520,18 @@ impl Store {
                 };
                 db.execute("UPDATE preferences SET appearance=?", [mode])?
             }
-            Change::Link(id, thread, provider, external) => db.execute(
-                "UPDATE projects SET thread_id=?, provider=?, external_thread=? WHERE id=?",
-                params![sql_id(thread.0)?, provider_name(provider), external, sql_id(id.0)?],
-            )?,
-            Change::Create(id, thread, d) => {
-                let provider = provider_name(d.provider);
+            Change::Link(id, thread) => {
+                let (provider, key) = thread_columns(thread.as_ref());
                 db.execute(
-                    "INSERT INTO projects(id,thread_id,name,provider,external_thread,created)
-                     VALUES(?,?,?,?,?,?)",
-                    params![
-                        sql_id(id.0)?,
-                        sql_id(thread.0)?,
-                        d.name,
-                        provider,
-                        d.external_thread,
-                        d.created
-                    ],
+                    "UPDATE projects SET provider=?, thread_id=? WHERE id=?",
+                    params![provider, key, sql_id(id.0)?],
+                )?
+            }
+            Change::Create(id, d) => {
+                let (provider, key) = thread_columns(d.thread.as_ref());
+                db.execute(
+                    "INSERT INTO projects(id,name,provider,thread_id,created) VALUES(?,?,?,?,?)",
+                    params![sql_id(id.0)?, d.name, provider, key, d.created],
                 )?
             }
             Change::Camera(id, c) => db.execute(
@@ -613,7 +627,7 @@ mod tests {
     fn staged_reopen_is_read_only_and_preserves_early_changes() -> Result<()> {
         let store = Store::open(":memory:")?;
         let mut library = store.load()?;
-        store.save(library.add(local_project("Archive".into()), ThreadId(3)))?;
+        store.save(library.add(local_project("Archive".into())))?;
         store.connection.execute_batch(
             "
             INSERT INTO frames(project,number,x,y,width,height) VALUES(1,0,10,20,50,40);
@@ -628,7 +642,7 @@ mod tests {
         assert_eq!(first.details.name, "Archive");
         assert!(first.comments.is_empty() && first.metadata.is_empty());
         home.appearance = Appearance::Dark;
-        home.add(local_project("New".into()), ThreadId(0));
+        home.add(local_project("New".into()));
         canvases.install(&mut home);
         let first = home.entry(id).ok_or(Error::InvalidQuery)?;
         assert_eq!(first.comments.first().map(|c| c.id), Some(9));
@@ -655,12 +669,12 @@ mod tests {
     fn fast_start_upgrade_creates_tabs_without_changing_projects() -> Result<()> {
         let store = Store::open(":memory:")?;
         let mut library = store.load()?;
-        store.save(library.add(local_project("Archive".into()), ThreadId(3)))?;
+        store.save(library.add(local_project("Archive".into())))?;
         store.connection.execute_batch(
             "DROP TABLE open_tabs; DROP TABLE tab_session; PRAGMA user_version=1;",
         )?;
         let upgraded = store.load()?;
-        assert_eq!(store.schema_version()?, 2);
+        assert_eq!(store.schema_version()?, 3);
         assert_eq!(upgraded.projects[0].details.name, "Archive");
         assert_eq!(upgraded.tabs.active().project, None);
         store.connection.execute_batch("PRAGMA query_only=ON;")?;
@@ -672,7 +686,7 @@ mod tests {
     fn tab_snapshot_is_atomic_and_missing_projects_become_blank_tabs() -> Result<()> {
         let store = Store::open(":memory:")?;
         let mut library = store.load()?;
-        store.save(library.add(local_project("Ink".into()), ThreadId(1)))?;
+        store.save(library.add(local_project("Ink".into())))?;
         let save = |project| {
             store.save(Change::Tabs(Session {
                 slots: vec![
@@ -716,7 +730,7 @@ mod tests {
         store.connection.execute_batch("CREATE TABLE comments(id INTEGER PRIMARY KEY,project INTEGER,frame INTEGER,x REAL,y REAL,body TEXT NOT NULL);
             INSERT INTO comments VALUES(1,1,0,6,9,'Original');")?;
         let mut library = store.load()?;
-        store.save(library.add(local_project("Legacy".into()), ThreadId(1)))?;
+        store.save(library.add(local_project("Legacy".into())))?;
         store.save(library.register(" Alma Lind ").ok_or(Error::InvalidQuery)?)?;
         store.connection.execute_batch(
             "INSERT INTO frames(project,number,x,y,width,height) VALUES(1,0,0,0,32,32);
@@ -737,33 +751,74 @@ mod tests {
     }
 
     #[test]
+    fn v2_uses_external_ids_and_preserves_tabs_and_artwork() -> Result<()> {
+        let store = Store::open(":memory:")?;
+        store.connection.execute_batch(
+            "CREATE TABLE projects(id INTEGER PRIMARY KEY, thread_id INTEGER NOT NULL,
+                name TEXT NOT NULL, provider TEXT NOT NULL, external_thread TEXT NOT NULL,
+                created INTEGER NOT NULL, x REAL DEFAULT 0, y REAL DEFAULT 0, zoom REAL DEFAULT 1);
+             INSERT INTO projects VALUES
+                (1, 7, 'Poster', 'codex', '001-Exact', 1, 20, -40, 0.5),
+                (2, 7, 'Cover', 'claude', '001-Exact', 1, 0, 0, 1),
+                (3, 3, 'Manual', 'local', '', 1, 0, 0, 1);",
+        )?;
+        let tx = store.connection.unchecked_transaction()?;
+        Store::migrate_library(&tx)?;
+        tx.execute_batch(
+            "CREATE TABLE open_tabs(position INTEGER PRIMARY KEY, id INTEGER NOT NULL UNIQUE,
+                project INTEGER REFERENCES projects(id) ON DELETE SET NULL);
+             CREATE TABLE tab_session(singleton INTEGER PRIMARY KEY, active INTEGER, last_id INTEGER);
+             INSERT INTO open_tabs VALUES(0, 1, 1);
+             INSERT INTO tab_session VALUES(1,1,1);
+             INSERT INTO frames VALUES(1,0,10,20,800,1120,'Poster');
+             PRAGMA user_version=2;",
+        )?;
+        tx.commit()?;
+        for _ in 0..2 {
+            let library = store.load()?;
+            assert_eq!(store.schema_version()?, 3);
+            assert_eq!(library.tabs.active().project, Some(ProjectId(1)));
+            let poster = &library.projects[0];
+            assert_eq!(poster.camera.scale(), 0.5);
+            assert_eq!(poster.project.scene().0.len(), 1);
+            assert_eq!(
+                poster.details.thread,
+                ThreadRef::new(Provider::Codex, "001-Exact")
+            );
+            assert_eq!(
+                library.projects[1].details.thread,
+                ThreadRef::new(Provider::ClaudeCode, "001-Exact")
+            );
+            assert_eq!(library.projects[2].details.thread, None);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn links_are_project_specific_and_survive_reopening() -> Result<()> {
         let store = Store::open(":memory:")?;
         let mut lib = store.load()?;
         for name in ["Brand", "Mobile"] {
-            store.save(lib.add(local_project(name.into()), ThreadId(0)))?;
+            store.save(lib.add(local_project(name.into())))?;
         }
+        let thread = ThreadRef::new(Provider::Codex, "thread-a").ok_or(Error::InvalidQuery)?;
         for id in [ProjectId(1), ProjectId(2)] {
             store.save(
-                lib.link(id, Provider::Codex, "thread-a")
+                lib.link(id, Some(thread.clone()))
                     .ok_or(Error::InvalidQuery)?,
             )?;
         }
         let mut saved = store.load()?;
-        assert_eq!(
-            saved.projects[0].project.thread(),
-            saved.projects[1].project.thread()
-        );
-        assert_ne!(saved.projects[0].project.thread(), ThreadId(0));
-        store.save(
+        assert!(
             saved
-                .link(ProjectId(1), Provider::Local, "")
-                .ok_or(Error::InvalidQuery)?,
-        )?;
+                .projects
+                .iter()
+                .all(|e| e.details.thread.as_ref() == Some(&thread))
+        );
+        store.save(saved.link(ProjectId(1), None).ok_or(Error::InvalidQuery)?)?;
         let saved = store.load()?;
-        assert_eq!(saved.projects[0].project.thread(), ThreadId(0));
-        assert_eq!(saved.projects[1].details.external_thread, "thread-a");
-        assert_eq!(saved.projects[1].details.provider, Provider::Codex);
+        assert_eq!(saved.projects[0].details.thread, None);
+        assert_eq!(saved.projects[1].details.thread.as_ref(), Some(&thread));
         Ok(())
     }
 
@@ -773,7 +828,7 @@ mod tests {
         store.connection.execute_batch("CREATE TABLE frames(project INTEGER,number INTEGER,x REAL,y REAL,width REAL,height REAL,PRIMARY KEY(project,number));
             INSERT INTO frames VALUES(1,0,0,0,320,480);")?;
         let mut library = store.load()?;
-        store.save(library.add(local_project("Covers".into()), ThreadId(2)))?;
+        store.save(library.add(local_project("Covers".into())))?;
         let id = FrameId {
             project: ProjectId(1),
             number: 1,
@@ -800,9 +855,8 @@ mod tests {
         let store = Store::open(":memory:")?;
         let mut library = store.load()?;
         let mut details = local_project("Archive".into());
-        details.external_thread = "Thread-Key".into();
-        details.provider = Provider::Claude;
-        store.save(library.add(details, ThreadId(3)))?;
+        details.thread = ThreadRef::new(Provider::ClaudeCode, "Thread-Key");
+        store.save(library.add(details))?;
         store.connection.execute_batch(
             "INSERT INTO frames(project,number,x,y,width,height) VALUES(1,0,10,20,50,40);
             INSERT INTO comments(id,project,frame,x,y,body) VALUES(1,1,0,6,9,'More padding');",
@@ -829,7 +883,7 @@ mod tests {
         let store = Store::open(&file)?;
         let mut library = store.load()?;
         for name in ["First", "Second"] {
-            store.save(library.add(local_project(name.into()), ThreadId(3)))?;
+            store.save(library.add(local_project(name.into())))?;
         }
         let (tx, rx) = std::sync::mpsc::channel();
         let c = Camera::default().pan(120., -20.);

@@ -24,6 +24,7 @@ class Simulator:
         self._order = count()
         self._turns = count(1)
         self._pending = {}
+        self._queue = {}
         self._out = []
         for row in config.get("threads", [{"id": "a", "name": "Design review"}]):
             key = row["id"]
@@ -99,6 +100,7 @@ class Simulator:
         if fault.get("blocked"):
             return self._error(rid, "Request blocked")
         if method == "initialize" and self._phase == "new":
+            self._experimental = params.get("capabilities", {}).get("experimentalApi")
             self._phase = "starting"
             return self._emit(id=rid, result={"userAgent": "hoop-simulator/1"})
         if method == "initialized" and self._phase == "starting":
@@ -113,11 +115,28 @@ class Simulator:
                     if bool(t.get("archived")) == bool(params.get("archived"))]
             rows.sort(key=lambda t: t["updatedAt"], reverse=params.get("sortDirection") != "asc")
             return self._emit(id=rid, result=self._page(rows, params))
-        if method not in ("thread/read", "thread/resume", "thread/turns/list", "turn/start"):
+        if method not in ("thread/read", "thread/resume", "thread/turns/list", "turn/start",
+                          "thread/queue/add", "thread/queue/list"):
             return self._error(rid, "Method not found", -32601)
         row = self.threads.get(params.get("threadId"))
         if row is None:
             return self._error(rid, "Thread not found")
+        if fault.get("writer"):
+            key = "other" if fault.get("wrongId") else row["id"]
+            return self._error(rid, f"thread {key} already has an active writer", -32600)
+        if method.startswith("thread/queue/"):
+            if not self._experimental:
+                return self._error(rid, "Experimental API required")
+            queue = self._queue.setdefault(row["id"], [])
+            if method == "thread/queue/list":
+                return self._emit(id=rid, result=self._page(queue, params))
+            message_id = params.get("clientUserMessageId")
+            if not message_id or not params.get("input") or not self.account:
+                return self._error(rid, "Invalid submission")
+            submission = {"id": f"queued-{len(queue) + 1}", "input": params["input"],
+                          "clientUserMessageId": "other" if fault.get("wrongId") else message_id}
+            queue.append(submission)
+            return self._emit(id=rid, result={"queuedSubmission": submission})
         if fault.get("race"):
             row["status"] = {"type": "active", "activeFlags": []}
         if method == "thread/turns/list":

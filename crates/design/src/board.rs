@@ -83,7 +83,7 @@ pub(crate) mod notch;
 mod review;
 mod threads;
 pub use review::SidebarControls;
-pub use threads::{Choice, ThreadView};
+pub use threads::{Choice, DeliveryWarning, ThreadView};
 
 fn single_line_width(text_width: f32, available: f32) -> f32 {
     (text_width.ceil() + 2. * BUBBLE_X)
@@ -476,7 +476,10 @@ impl Chrome {
                 .w(button_width),
         );
         right -= button_width + 10.;
-        let width = (right - TITLE_LEFT).min(432.);
+        // Keep the link button stationary when a status or review action appears.
+        let width = right - TITLE_LEFT;
+        let compact = width < 400.;
+        let connection = b.thread.as_ref().filter(|_| width > 168.);
         let bar = row()
             .key("project-title")
             .absolute(TITLE_LEFT, 16. + crate::tabs::HEIGHT)
@@ -489,17 +492,22 @@ impl Chrome {
             .px(corners::CONTROL_INSET)
             .child(self.button::<S>("back", "Back to projects", Symbol::Back, Action::Back));
         let bar = if width > 100. {
-            bar.max_w(width)
-                .child(label(b.name, typeface::BODY, self.fg).shrink().min_w(0.))
-                .child(el().w(8.))
+            let controls = if connection.is_some() {
+                let review = if compact { BUTTON_SIZE + 9. } else { 176. };
+                BAR_HEIGHT + 20. + BUTTON_SIZE + review
+            } else {
+                BAR_HEIGHT + 16.
+            };
+            let title = label(b.name, typeface::BODY, self.fg)
+                .max_w((width - controls).min(332.))
+                .help_when_truncated(b.name);
+            bar.child(title).child(el().w(8.))
         } else {
             bar
         };
         let mut bar = bar;
-        if let Some(view) = &b.thread
-            && width > 144.
-        {
-            bar = bar.child(self.connection::<S>(view, width < 310.));
+        if let Some(view) = connection {
+            bar = bar.child(self.connection::<S>(view, compact));
         }
         root = root.child(bar);
         if let Some(view) = &b.thread

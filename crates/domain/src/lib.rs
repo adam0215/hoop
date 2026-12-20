@@ -4,9 +4,6 @@
 use hoop_canvas::{Bounds, CanvasPoint, ScreenRect, Viewport};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ThreadId(pub u64);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct UserId(pub u64);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -14,8 +11,8 @@ pub struct ProjectId(pub u64);
 
 /// Frame numbers are scoped to a project.
 /// ```compile_fail
-/// use hoop_domain::{ProjectId, ThreadId, FrameId};
-/// let _ = FrameId { project: ThreadId(1), number: 2 };
+/// use hoop_domain::{ProjectId, UserId, FrameId};
+/// let _ = FrameId { project: UserId(1), number: 2 };
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FrameId {
@@ -68,8 +65,48 @@ impl Appearance {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Provider {
     Codex,
-    Claude,
-    Local,
+    ClaudeCode,
+    OpenCode,
+    Pi,
+    Amp,
+    Antigravity,
+}
+
+impl Provider {
+    pub const ALL: [Self; 6] = [
+        Self::Codex,
+        Self::ClaudeCode,
+        Self::OpenCode,
+        Self::Pi,
+        Self::Amp,
+        Self::Antigravity,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Codex => "codex",
+            Self::ClaudeCode => "claude_code",
+            Self::OpenCode => "opencode",
+            Self::Pi => "pi",
+            Self::Amp => "amp",
+            Self::Antigravity => "antigravity",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|p| p.key() == key)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Codex => "Codex",
+            Self::ClaudeCode => "Claude Code",
+            Self::OpenCode => "OpenCode",
+            Self::Pi => "Pi",
+            Self::Amp => "Amp",
+            Self::Antigravity => "Antigravity",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]

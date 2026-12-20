@@ -27,11 +27,27 @@ If `HOOP_MCP_TOKEN` is unset when launching Hoop, omit the token option in Codex
 
 Check `/mcp` in Codex and ask it to list Hoop projects. See [Codex MCP configuration](https://developers.openai.com/codex/mcp/), the [Codex config schema](https://github.com/openai/codex/blob/main/codex-rs/core/config.schema.json) and the [Hoop agent skill](.agents/skills/hoop/SKILL.md).
 
+## Link a project to a conversation
+
+A project has one optional `thread`. A linked project stores the provider and the full, case-sensitive conversation ID assigned by that provider. Multiple projects can share the same conversation. Use `create_project` to link a new project and open it in the active tab in one call.
+
+```json
+{
+  "name": "Posters",
+  "thread": {"provider": "codex", "threadId": "0192a679-b22c-7ca5-8bac-76349752d008"},
+  "open_in_new_tab": false
+}
+```
+
+For Codex, use the current conversation’s `CODEX_THREAD_ID` or the full ID from the desktop picker. The supported provider keys are `codex`, `claude_code`, `opencode`, `pi`, `amp` and `antigravity`. The ID must be a nonempty string of up to 256 bytes without whitespace or control characters. Hoop stores links for all six providers. Only Codex supports live thread lookup and review requests.
+
+Run `set_thread` with `project` and `thread` to change the link on an existing project. Pass `{"project": 1, "thread": null}` to disconnect it. A null `threadId` also clears the whole link. New manual projects and calls to `create_project` that omit `thread` start unlinked. Both tools and `list_projects` return the same object or `null`. Numeric thread IDs are no longer accepted.
+
 ## Send a review request
 
-With the Codex CLI available on PATH, select the chain icon beside a project title and choose one of the ten most recent threads. The menu shows five threads first. Choose **View more** to see up to five more. Hover over the chain icon to see its cached title. Use the same menu to disconnect or switch threads. Linking and sending require a local user action. MCP can inspect the project association.
+With the Codex CLI on PATH or bundled in ChatGPT for Mac, select the chain icon beside a project title and choose one of the ten most recent threads. The menu shows five threads first. Choose **View more** to see up to five more. Hover over the chain icon to see its cached title. Use the same menu to disconnect or switch threads. Choosing a thread or changing its link through MCP never sends a message. Sending a review request requires a click in Hoop.
 
-**Ask Codex to review** appears for a verified idle thread when Hoop’s MCP listener is running. It submits a fixed request naming the project number. The agent still needs Hoop configured in Codex to read the comments and their annotated frames. A receipt means the turn was accepted. If delivery is uncertain, Hoop keeps a warning on the project for this session. Check Codex and acknowledge the warning in the thread menu before sending another request. Keep Hoop open during the review. See the [local integration](crates/integrations/README.md) for transport requirements and limitations.
+**Ask Codex to review** appears for a verified idle thread when Hoop’s MCP listener is running. It submits a fixed request naming the project number. The agent still needs Hoop configured in Codex to read the comments and their annotated frames. **Request sent** means Codex accepted the turn. **Queued** means the Codex session that already has the thread open can pick up the request. Click **Not sent** to see a rejection and dismiss it. If delivery is uncertain, Hoop keeps a warning on the project for this session. Check Codex and acknowledge the warning in the thread menu before sending another request. Keep Hoop open during the review. See the [local integration](crates/integrations/README.md) for transport requirements and limitations.
 
 ## Simulate a review
 
@@ -51,7 +67,7 @@ Send JSON-RPC 2.0 POST requests with `Content-Type: application/json`. Hoop nego
 | Task | Tools |
 | --- | --- |
 | Manage window tabs | `list_tabs`, `open_tab`, `select_tab`, `close_tab`, `move_tab`, `reorder_tabs` |
-| Discover projects and register the local reviewer | `list_projects`, `create_project`, `open_project`, `register_user`, `set_appearance` |
+| Discover projects and register the local reviewer | `list_projects`, `create_project`, `open_project`, `set_thread`, `register_user`, `set_appearance` |
 | Inspect or arrange designs | `list_frames`, `get_frame`, `move_frame`, `set_camera`, `focus_frame`, `set_favorite` |
 | Submit one batch and inspect history | `commit_frames`, `list_changes` |
 | Review and resolve feedback | `list_comments`, `get_annotated_frame`, `add_comment`, `solve_comment`, `delete_comment` |
@@ -96,7 +112,8 @@ snapshot arguments load the full state before applying scripted actions.
 Check three startup cases separately: a new database, Projects with saved
 projects, and a saved canvas with several tabs. Compare like-for-like data
 using disposable copies. The first open upgrades older databases to schema
-version 2. Keep a backup for use with older builds that only accept version 1.
+version 3. External IDs survive the upgrade. Local projects become unlinked.
+Keep a backup for use with older builds.
 
 For foreground launches of a bundled macOS app, Hoop requests interactive
 scheduling before starting Metal and storage. Rune can prefetch executable

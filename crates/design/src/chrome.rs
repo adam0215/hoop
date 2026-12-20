@@ -50,8 +50,8 @@ pub struct ProjectRow<'a> {
     pub id: ProjectId,
     pub name: &'a str,
     pub date: &'a str,
-    pub provider: Provider,
-    pub thread: &'a str,
+    pub provider: Option<Provider>,
+    pub thread_title: &'a str,
 }
 
 pub struct Home<'a> {
@@ -226,25 +226,32 @@ impl Chrome {
         )))
     }
 
+    pub(crate) fn provider_mark(&self, provider: Provider, size: f32) -> El {
+        match provider {
+            Provider::Codex => Symbol::ChatGpt.draw(size, self.openai),
+            Provider::ClaudeCode => Symbol::Claude.draw(size, self.claude),
+            Provider::OpenCode | Provider::Pi | Provider::Amp | Provider::Antigravity => {
+                Symbol::Link.draw(size, self.muted)
+            }
+        }
+    }
+
     fn project_item<S: Controls>(&self, project: ProjectRow<'_>) -> El {
         let id = project.id;
         let mut meta = row().gap(7.).h(18.).center_y();
-        let mark = match project.provider {
-            Provider::Codex => Some((Symbol::ChatGpt, self.openai)),
-            Provider::Claude => Some((Symbol::Claude, self.claude)),
-            Provider::Local => None,
-        };
-        if let Some((icon, color)) = mark {
-            let mut mark = el().size(16., 16.).center().child(icon.draw(13., color));
-            if project.provider == Provider::Codex {
-                mark = mark
-                    .key(format!("thread-{}", id.0))
-                    .help(project.thread.to_owned())
-                    .on_hover_change(move |s: &mut S, inside, _| {
-                        if inside {
-                            s.act(Action::Lookup(id))
-                        }
-                    });
+        if let Some(provider) = project.provider {
+            let mut mark = el()
+                .size(16., 16.)
+                .center()
+                .child(self.provider_mark(provider, 13.))
+                .key(format!("thread-{}", id.0))
+                .help(project.thread_title.to_owned());
+            if provider == Provider::Codex {
+                mark = mark.on_hover_change(move |s: &mut S, inside, _| {
+                    if inside {
+                        s.act(Action::Lookup(id))
+                    }
+                });
             }
             meta = meta.child(mark);
         }

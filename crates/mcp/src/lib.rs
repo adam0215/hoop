@@ -59,10 +59,10 @@ pub fn dispatch_with_save(
 }
 
 pub use hoop_core::library::{Appearance, Change, Details, Library, Sort};
-use hoop_core::{Camera, ProjectId, ThreadId};
+use hoop_core::{Camera, ProjectId};
 
-pub fn create_project(library: &mut Library, details: Details, thread: ThreadId) -> Change {
-    library.add(details, thread)
+pub fn create_project(library: &mut Library, details: Details) -> Change {
+    library.add(details)
 }
 pub fn set_camera(library: &mut Library, id: ProjectId, camera: Camera) -> Option<Change> {
     library.move_camera(id, camera)

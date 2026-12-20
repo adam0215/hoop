@@ -7,7 +7,13 @@ pub use codex::Codex;
 pub trait Integration: Send {
     fn recent(&mut self, limit: usize) -> Result<Vec<Thread>, Error>;
     fn read(&mut self, id: &str) -> Result<Thread, Error>;
-    fn send(&mut self, id: &str, text: &str) -> Result<String, Error>;
+    fn send(&mut self, id: &str, text: &str) -> Result<Receipt, Error>;
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Receipt {
+    Started(String),
+    Queued(String),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Thread {
@@ -32,6 +38,7 @@ pub enum Error {
     Busy,
     SignedOut,
     Unsupported,
+    ActiveWriter,
     Rejected,
     Unconfirmed,
 }
@@ -45,6 +52,9 @@ impl std::fmt::Display for Error {
             Self::Busy => "The thread is busy. Wait for the current turn to finish.",
             Self::SignedOut => "Sign in to Codex to send feedback.",
             Self::Unsupported => "This Codex session does not support messaging.",
+            Self::ActiveWriter => {
+                "Another Codex session owns this thread. Update Codex to enable queued messages."
+            }
             Self::Rejected => "Codex declined the request.",
             Self::Unconfirmed => "Delivery unknown. Check the thread before retrying.",
         })

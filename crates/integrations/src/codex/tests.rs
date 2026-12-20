@@ -16,7 +16,10 @@ fn private_stdio_handles_account_state_id_checks_and_busy_turns() -> Result<(), 
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].name, "Design review");
     assert_eq!(client.read("a")?.status, Status::Ready);
-    assert_eq!(client.send("a", "Rows\nTwo")?, "turn-1");
+    assert_eq!(
+        client.send("a", "Rows\nTwo")?,
+        Receipt::Started("turn-1".into())
+    );
     assert_eq!(client.read("a")?.status, Status::Busy);
     assert_eq!(client.send("a", " "), Err(Error::Rejected));
     let history = client.session.as_mut().ok_or(Error::Offline)?.call(
@@ -39,9 +42,32 @@ fn private_stdio_handles_account_state_id_checks_and_busy_turns() -> Result<(), 
         ("raced", Error::Busy),
         ("disconnected", Error::Unconfirmed),
         ("blocked", Error::Rejected),
+        ("resume-blocked", Error::Rejected),
+        ("wrong-writer", Error::Rejected),
+        ("queue-disconnected", Error::Unconfirmed),
+        ("queue-mismatch", Error::Unconfirmed),
     ] {
         assert_eq!(fake(mode)?.send("a", "Rows\nTwo"), Err(err), "{mode}");
     }
+    Ok(())
+}
+
+#[test]
+fn active_writer_receives_one_queued_message_and_no_direct_turn() -> Result<(), Error> {
+    let mut client = fake("writer")?;
+    assert_eq!(
+        client.send("a", "Review")?,
+        Receipt::Queued("queued-1".into())
+    );
+    let conn = client.session.as_mut().ok_or(Error::Offline)?;
+    let queue = conn.call("thread/queue/list", json!({"threadId":"a"}))?;
+    assert_eq!(queue["data"].as_array().map(Vec::len), Some(1));
+    assert_eq!(
+        queue["data"][0]["input"],
+        json!([{"type":"text","text":"Review"}])
+    );
+    let turns = conn.call("thread/turns/list", json!({"threadId":"a"}))?;
+    assert_eq!(turns["data"], json!([]));
     Ok(())
 }
 

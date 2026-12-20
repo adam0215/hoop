@@ -1,5 +1,5 @@
 //! CPU budget for projection and culling only. Measure batched pans after warmup.
-use hoop_core::{Bounds, Camera, CanvasPoint, Command, Error, Project, ProjectId, ThreadId};
+use hoop_core::{Bounds, Camera, CanvasPoint, Command, Error, Project, ProjectId};
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 #[ignore = "timed in release by scripts/check"]
 fn pan_budget() -> Result<(), Error> {
     for count in [100, 1_000, 10_000] {
-        let mut project = Project::new(ProjectId(1), ThreadId(1));
+        let mut project = Project::new(ProjectId(1));
         for n in 0..count {
             let origin = CanvasPoint {
                 x: f64::from(n % 100) * 400.,

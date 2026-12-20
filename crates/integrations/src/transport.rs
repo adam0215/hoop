@@ -62,7 +62,8 @@ impl Session {
         let init = session.call(
             "initialize",
             json!({
-                "clientInfo":{"name":"hoop","title":"Hoop","version":env!("CARGO_PKG_VERSION")}
+                "clientInfo":{"name":"hoop","title":"Hoop","version":env!("CARGO_PKG_VERSION")},
+                "capabilities":{"experimentalApi":true}
             }),
         )?;
         if !init["userAgent"].is_string() {
@@ -95,21 +96,30 @@ impl Session {
                     .as_str()
                     .unwrap_or_default()
                     .to_ascii_lowercase();
-                return Err(if err["code"] == -32601 {
-                    Error::Unsupported
-                } else if msg.contains("busy")
-                    || msg.contains("already active")
-                    || msg.contains("in progress")
-                {
-                    Error::Busy
-                } else if msg.contains("not found")
-                    || msg.contains("no rollout")
-                    || msg.contains("unknown thread")
-                {
-                    Error::Missing
-                } else {
-                    Error::Rejected
-                });
+                return Err(
+                    if method == "thread/resume"
+                        && err["code"] == -32600
+                        && params["threadId"].as_str().is_some_and(|id| {
+                            err["message"] == format!("thread {id} already has an active writer")
+                        })
+                    {
+                        Error::ActiveWriter
+                    } else if err["code"] == -32601 {
+                        Error::Unsupported
+                    } else if msg.contains("busy")
+                        || msg.contains("already active")
+                        || msg.contains("in progress")
+                    {
+                        Error::Busy
+                    } else if msg.contains("not found")
+                        || msg.contains("no rollout")
+                        || msg.contains("unknown thread")
+                    {
+                        Error::Missing
+                    } else {
+                        Error::Rejected
+                    },
+                );
             }
             return response
                 .get_mut("result")

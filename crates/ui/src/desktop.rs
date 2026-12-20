@@ -14,7 +14,7 @@ pub mod threads;
 pub type Update = Box<dyn FnOnce(&mut Desktop) -> bool>;
 use alloc::{boxed::Box, collections::BTreeMap, format, string::String};
 use hoop_core::library::{Change, Destination, Details, LOCAL_USER, Library, Sort};
-use hoop_core::{Camera, ProjectId, ThreadId, tabs::Command as TabCommand};
+use hoop_core::{Camera, ProjectId, tabs::Command as TabCommand};
 use hoop_design::{
     Cx, Theme, Tile,
     board::{Board, Gesture, Motion, Navigation, PAD, Panel},
@@ -363,8 +363,8 @@ impl ProjectList for Desktop {
             id: e.project.id(),
             name: &e.details.name,
             date: &e.details.date,
-            provider: e.details.provider,
-            thread: self.thread_title(e),
+            provider: e.details.thread.as_ref().map(|t| t.provider()),
+            thread_title: self.thread_title(e),
         }
     }
 }
@@ -442,8 +442,8 @@ impl Controls for Desktop {
                 }
                 let details = self.host.local_details(name.into());
                 // Zero denotes a project with no external harness attached.
-                let event = self.library.add(details, ThreadId(0));
-                if let Change::Create(id, _, _) = event {
+                let event = self.library.add(details);
+                if let Change::Create(id, _) = event {
                     self.host.save(event);
                     self.search = TextEdit::new("");
                     self.act(Action::Open(id));

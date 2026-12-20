@@ -1,6 +1,6 @@
 //! Native composition root. The optional demo never reads or writes real projects.
-use hoop_core::library::{Appearance, Change, Details, Edit, Library, Provider};
-use hoop_core::{Bounds, CanvasPoint, FrameId, ProjectId, ThreadId};
+use hoop_core::library::{Appearance, Change, Details, Edit, Library, Provider, ThreadRef};
+use hoop_core::{Bounds, CanvasPoint, FrameId, ProjectId};
 use hoop_design::chrome::{Action, Controls};
 use hoop_storage::{Canvases, Store, date, local_project};
 use hoop_ui::desktop::{Arrow, Desktop, Host};
@@ -256,20 +256,19 @@ fn sample(preload: bool) -> Desktop {
     .enumerate()
     {
         let created = chrono_now() - (n as i64 * 9 + 1) * 86400;
-        library.add(
-            Details {
-                name: title.into(),
-                created,
-                date: date(created),
-                provider: if n % 2 == 0 {
+        library.add(Details {
+            name: title.into(),
+            created,
+            date: date(created),
+            thread: ThreadRef::new(
+                if n % 2 == 0 {
                     Provider::Codex
                 } else {
-                    Provider::Claude
+                    Provider::ClaudeCode
                 },
-                external_thread: format!("thread-{}", n + 1),
-            },
-            ThreadId(n as u64 + 1),
-        );
+                &format!("thread-{}", n + 1),
+            ),
+        });
     }
     let id = ProjectId(1);
     let edits = ["Radial study", "Waveform", "Soft geometry"]
@@ -608,9 +607,7 @@ mod tests {
     fn large_library_mounts_a_window_of_rows_and_opens_the_filtered_id() {
         let mut desktop = sample(false);
         for n in 6..=1000 {
-            desktop
-                .library
-                .add(local_project(format!("Draft {n}")), ThreadId(0));
+            desktop.library.add(local_project(format!("Draft {n}")));
         }
         let mut rt = Runtime::new(
             desktop,

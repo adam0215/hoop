@@ -1,8 +1,11 @@
 use super::{Output, annotate::FrameImage};
 use hoop_core::tabs::Command as TabCommand;
 use hoop_core::{
-    Bounds, Camera, CanvasPoint, Frame, FrameId, ProjectId, ThreadId,
-    library::{Appearance, Change, Destination, Details, Edit, Entry, LOCAL_USER, Library},
+    Bounds, Camera, CanvasPoint, Frame, FrameId, ProjectId,
+    library::{
+        Appearance, Change, Destination, Details, Edit, Entry, LOCAL_USER, Library, Provider,
+        ThreadRef,
+    },
 };
 use serde_json::{Value, json};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -17,6 +20,16 @@ pub(super) fn list() -> Vec<Value> {
     let num = json!({"type":"number"});
     let flag = json!({"type":"boolean"});
     let text = json!({"type":"string"});
+    let thread = json!({
+        "description":"External conversation, or null for an unlinked project. Use the exact ID returned by the harness. A null threadId clears the link.",
+        "anyOf":[
+            {"type":"null"},
+            object(json!({
+                "provider":{"type":"string","enum":Provider::ALL.map(Provider::key)},
+                "threadId":{"type":["string","null"],"minLength":1,"maxLength":ThreadRef::MAX_LEN}
+            }), &["provider", "threadId"])
+        ]
+    });
     let edit = object(
         json!({"frame":id,"name":text,"x":num,"y":num,"width":px,"height":px,"content":text}),
         &[],
@@ -30,7 +43,7 @@ pub(super) fn list() -> Vec<Value> {
     let pair = &["project", "frame"];
     add(
         "list_projects",
-        "List projects, thread IDs, registered user and appearance. All timestamps are Unix seconds.",
+        "List projects, external thread links, registered user and appearance. All timestamps are Unix seconds.",
         json!({}),
         &[],
     );
@@ -42,9 +55,15 @@ pub(super) fn list() -> Vec<Value> {
     );
     add(
         "create_project",
-        "Create a project. Omit tab options to leave the window unchanged. open_in_new_tab true opens a new tab, false replaces the active one. replace_tab targets a specific tab ID.",
-        json!({"name":text,"thread":id,"open_in_new_tab":flag,"replace_tab":id}),
+        "Create a project, optionally linked to an external thread. Omit thread for manual projects. Omit tab options to leave the window unchanged. open_in_new_tab true opens a new tab, false replaces the active one. replace_tab targets a specific tab ID.",
+        json!({"name":text,"thread":thread,"open_in_new_tab":flag,"replace_tab":id}),
         &["name"],
+    );
+    add(
+        "set_thread",
+        "Link a project to an external conversation or pass null to disconnect it. Sends no message.",
+        json!({"project":id,"thread":thread}),
+        &["project", "thread"],
     );
     add(
         "open_project",
@@ -301,14 +320,39 @@ fn comments(lib: &Library, e: &Entry, frame: Option<u64>, solved: Option<bool>) 
         .collect()
 }
 
+fn parse_thread(value: &Value) -> Result<Option<ThreadRef>, String> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    let provider =
+        Provider::from_key(string(value, "provider")?).ok_or("Unknown thread provider")?;
+    if value.as_object().is_none_or(|obj| obj.len() != 2) {
+        return Err("Expected only provider and threadId".into());
+    }
+    match value.get("threadId") {
+        Some(Value::Null) => Ok(None),
+        Some(Value::String(id)) => ThreadRef::new(provider, id)
+            .map(Some)
+            .ok_or_else(|| "Invalid external thread ID".into()),
+        _ => Err("Expected threadId to be a string or null".into()),
+    }
+}
+
+fn thread_json(thread: Option<&ThreadRef>) -> Value {
+    match thread {
+        Some(t) => json!({"provider":t.provider().key(),"threadId":t.id()}),
+        None => Value::Null,
+    }
+}
+
 fn projects(lib: &Library) -> Value {
     let rows = lib
         .projects
         .iter()
         .map(|e| {
             json!({
-                "project": e.project.id().0, "thread": e.project.thread().0, "name": e.details.name,
-                "provider": format!("{:?}", e.details.provider).to_lowercase(), "created": e.details.created, "external_thread": e.details.external_thread
+                "project": e.project.id().0, "thread": thread_json(e.details.thread.as_ref()),
+                "name": e.details.name, "created": e.details.created
             })
         })
         .collect::<Vec<_>>();
@@ -528,29 +572,22 @@ pub(super) fn run(
             if name.is_empty() {
                 return Err("Enter a name".into());
             }
-            let thread = if v.get("thread").is_some() {
-                lib.projects
-                    .iter()
-                    .filter(|e| e.details.provider == hoop_core::library::Provider::Local)
-                    .map(|e| e.project.thread())
-                    .find(|t| Some(t.0) == v["thread"].as_u64())
-                    .ok_or("Unknown thread")?
-            } else {
-                ThreadId(
-                    lib.projects
-                        .iter()
-                        .map(|e| e.project.thread().0)
-                        .max()
-                        .unwrap_or(0)
-                        .checked_add(1)
-                        .ok_or("Thread overflow")?,
-                )
-            };
+            let thread = parse_thread(&v["thread"])?;
             // Validate before allocating an ID or writing anything.
             if explicit {
                 created_target = Some(open_target(lib, v)?);
             }
-            Some(hoop_mcp::create_project(lib, details(name.into()), thread))
+            let mut project = details(name.into());
+            project.thread = thread;
+            Some(hoop_mcp::create_project(lib, project))
+        }
+        "set_thread" => {
+            let thread = parse_thread(v.get("thread").ok_or("Missing thread")?)?;
+            let id = project()?;
+            if lib.entry(id).ok_or("Unknown project")?.details.thread == thread {
+                return Ok(json!({"project":id.0,"thread":thread_json(thread.as_ref())}).into());
+            }
+            lib.link(id, thread)
         }
         "set_appearance" => {
             lib.appearance = match string(v, "appearance")? {
@@ -600,12 +637,14 @@ pub(super) fn run(
     };
     let change = change.ok_or("Rejected change: check IDs, geometry, edits and local profile")?;
     let result = match &change {
-        Change::Create(id, t, _) | Change::Link(id, t, _, _) => {
+        Change::Link(id, thread) => json!({"project":id.0,"thread":thread_json(thread.as_ref())}),
+        Change::Create(id, d) => {
+            let thread = thread_json(d.thread.as_ref());
             if let Some(target) = created_target {
                 let tab = hoop_mcp::tab(lib, open_command(target, Some(*id)))?;
-                json!({"project":id.0,"thread":t.0,"opened":true,"tab":tab.id})
+                json!({"project":id.0,"thread":thread,"opened":true,"tab":tab.id})
             } else {
-                json!({"project":id.0,"thread":t.0})
+                json!({"project":id.0,"thread":thread})
             }
         }
         Change::Comment(c) => json!({"comment":c.id}),

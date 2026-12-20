@@ -1,22 +1,18 @@
 use hoop_core::{
-    Bounds, CanvasPoint, FrameId, ProjectId, ThreadId,
-    library::{Change, Details, Edit, Library, Provider},
+    Bounds, CanvasPoint, FrameId, ProjectId,
+    library::{Change, Details, Edit, Library},
 };
 
 #[test]
 fn invalid_batches_and_out_of_bounds_anchors_leave_no_partial_state() -> Result<(), &'static str> {
     let mut library = Library::default();
     library.register("Reviewer");
-    library.add(
-        Details {
-            name: "Review".into(),
-            provider: Provider::Local,
-            external_thread: String::new(),
-            created: 1,
-            date: String::new(),
-        },
-        ThreadId(0),
-    );
+    library.add(Details {
+        name: "Review".into(),
+        thread: None,
+        created: 1,
+        date: String::new(),
+    });
     let project = ProjectId(1);
     let id = FrameId { project, number: 0 };
     let point = CanvasPoint { x: 2., y: 3. };

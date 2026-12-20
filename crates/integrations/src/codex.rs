@@ -1,4 +1,4 @@
-use crate::{Error, Integration, Status, Thread, transport::Session};
+use crate::{Error, Integration, Receipt, Status, Thread, transport::Session};
 use serde_json::{Value, json};
 use std::{path::PathBuf, process::Command};
 
@@ -13,8 +13,23 @@ pub struct Codex {
     simulation: Option<Simulation>,
 }
 
+// Finder launches often lack the shell's PATH. Prefer the user's CLI when present.
+fn executable() -> &'static str {
+    #[cfg(target_os = "macos")]
+    {
+        const BUNDLED: &str = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex";
+        let on_path = std::env::var_os("PATH").is_some_and(|path| {
+            std::env::split_paths(&path).any(|dir| dir.join("codex").is_file())
+        });
+        if !on_path && std::path::Path::new(BUNDLED).is_file() {
+            return BUNDLED;
+        }
+    }
+    "codex"
+}
+
 fn command(proxy: bool) -> Command {
-    let mut cmd = Command::new("codex");
+    let mut cmd = Command::new(executable());
     cmd.args(["app-server", if proxy { "proxy" } else { "--stdio" }]);
     cmd
 }
@@ -121,14 +136,60 @@ fn ready(thread: &Thread) -> Result<(), Error> {
     }
 }
 
-fn send(conn: &mut Session, id: &str, text: &str) -> Result<String, Error> {
+fn delivery_error(error: Error) -> Error {
+    if matches!(error, Error::Offline | Error::Timeout) {
+        Error::Unconfirmed
+    } else {
+        error
+    }
+}
+
+// Only a rejected resume can take this path. The current writer consumes the
+// queue, so we never take over its session or start a second turn ourselves.
+fn enqueue(conn: &mut Session, id: &str, text: &str) -> Result<Receipt, Error> {
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let message_id = format!("hoop-{}-{timestamp}", std::process::id());
+    let ack = conn
+        .call(
+            "thread/queue/add",
+            json!({
+                "threadId": id,
+                "clientUserMessageId": message_id,
+                "input": [{"type":"text","text":text}]
+            }),
+        )
+        .map_err(|error| {
+            if error == Error::Unsupported {
+                Error::ActiveWriter
+            } else {
+                delivery_error(error)
+            }
+        })?;
+    let queued = &ack["queuedSubmission"];
+    if queued["clientUserMessageId"] != message_id {
+        return Err(Error::Unconfirmed);
+    }
+    queued["id"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(|s| Receipt::Queued(s.into()))
+        .ok_or(Error::Unconfirmed)
+}
+
+fn send(conn: &mut Session, id: &str, text: &str) -> Result<Receipt, Error> {
     if text.trim().is_empty() || text.len() > 65536 {
         return Err(Error::Rejected);
     }
     ready(&read(conn, id)?)?;
     // Preserve the user's model, approval and sandbox configuration. Never
     // create a thread, fork, steer, or send on a different ID as a fallback.
-    let resumed = conn.call("thread/resume", json!({"threadId":id,"excludeTurns":true}))?;
+    let resumed = match conn.call("thread/resume", json!({"threadId":id,"excludeTurns":true})) {
+        Err(Error::ActiveWriter) => return enqueue(conn, id, text),
+        result => result?,
+    };
     ready(&metadata(&resumed["thread"], Some(id), true)?)?;
     if resumed["thread"]["status"]["type"] != "idle"
         || resumed["model"].as_str().is_none_or(str::is_empty)
@@ -142,18 +203,12 @@ fn send(conn: &mut Session, id: &str, text: &str) -> Result<String, Error> {
                 "threadId":id, "input":[{"type":"text","text":text}]
             }),
         )
-        .map_err(|e| {
-            if matches!(e, Error::Offline | Error::Timeout) {
-                Error::Unconfirmed
-            } else {
-                e
-            }
-        })?;
+        .map_err(delivery_error)?;
     match ack["turn"]["status"].as_str() {
         Some("inProgress" | "completed") => ack["turn"]["id"]
             .as_str()
             .filter(|s| !s.is_empty())
-            .map(str::to_owned)
+            .map(|s| Receipt::Started(s.into()))
             .ok_or(Error::Unconfirmed),
         Some("failed" | "interrupted") => Err(Error::Rejected),
         _ => Err(Error::Unconfirmed),
@@ -239,7 +294,7 @@ impl Integration for Codex {
     fn read(&mut self, id: &str) -> Result<Thread, Error> {
         self.run(|conn| read(conn, id))
     }
-    fn send(&mut self, id: &str, text: &str) -> Result<String, Error> {
+    fn send(&mut self, id: &str, text: &str) -> Result<Receipt, Error> {
         self.run(|conn| send(conn, id, text))
     }
 }

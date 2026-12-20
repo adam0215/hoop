@@ -1,4 +1,4 @@
-use hoop_core::{Camera, CanvasPoint, Error, Project, ProjectId, ThreadId};
+use hoop_core::{Camera, CanvasPoint, Error, Project, ProjectId};
 use hoop_design::Preview;
 use hoop_mcp::{Tool, dispatch};
 use hoop_ui::Review;
@@ -7,7 +7,7 @@ use rune::{Env, Runtime};
 #[test]
 fn headless_review_shares_selection_and_moves_with_tools() -> Result<(), Error> {
     for dark in [false, true] {
-        let mut project = Project::new(ProjectId(7), ThreadId(8));
+        let mut project = Project::new(ProjectId(7));
         let create = |x| Tool::CreateFrame {
             name: None,
             x,
@@ -94,7 +94,7 @@ fn first_run_uses_the_same_profile_rules_for_ui_and_mcp() {
 #[test]
 fn agent_creation_keeps_names_and_numbers_in_sync() -> Result<(), Error> {
     use hoop_core::library::Change;
-    let mut project = Project::new(ProjectId(9), ThreadId(3));
+    let mut project = Project::new(ProjectId(9));
     for (name, expected) in [
         (Some("  Editorial grid  "), "Editorial grid"),
         (Some("  "), "Variant 2"),
