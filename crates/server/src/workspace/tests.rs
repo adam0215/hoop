@@ -386,3 +386,271 @@ fn assets_and_reexports_are_part_of_the_graph() -> Result<(), String> {
     );
     Ok(())
 }
+
+#[test]
+fn recovery_exposes_unsaved_discovery_without_a_write_channel() -> Result<(), String> {
+    let w = Workspace::new()?;
+    w.lib.borrow_mut().projects[0]
+        .files
+        .insert("legacy/0.txt".into(), "Archived".into());
+    let generation = w.lib.borrow().projects[0].generation;
+    let recover = |name: &str, mut args: Value| {
+        args["project"] = json!(1);
+        super::super::call(
+            json!({"name":name,"arguments":args}),
+            &|request| {
+                request
+                    .recover(&w.lib.borrow())
+                    .finish(|_| Err("Unexpected navigation"));
+            },
+            &w.renderer,
+        )
+    };
+    for name in [
+        "get_project_context",
+        "list_modules",
+        "list_components",
+        "list_instances",
+        "list_tokens",
+        "list_assets",
+        "get_module",
+        "get_component",
+        "get_dependencies",
+        "get_usages",
+    ] {
+        let args = if matches!(
+            name,
+            "get_module" | "get_component" | "get_dependencies" | "get_usages"
+        ) {
+            json!({"path":"components/Button.tsx"})
+        } else {
+            json!({})
+        };
+        let response = recover(name, args.clone())?;
+        let mut expected = w.call(name, args)?;
+        assert!(expected.get("saving_failed").is_none());
+        expected["saving_failed"] = json!(true);
+        assert_eq!(response["structuredContent"], expected);
+        assert_eq!(response["content"][0]["text"], expected.to_string());
+    }
+    let ctx = recover("get_project_context", json!({}))?;
+    assert_eq!(
+        ctx["structuredContent"]["archives"],
+        json!(["legacy/0.txt"])
+    );
+    let archive = recover("get_module", json!({"path":"legacy/0.txt"}))?;
+    assert_eq!(archive["structuredContent"]["content"], "Archived");
+    assert_eq!(archive["structuredContent"]["saving_failed"], true);
+    assert!(recover("get_component", json!({"path":"legacy/0.txt"})).is_err());
+
+    for (name, args) in [
+        (
+            "commit_frames",
+            json!({"message":"Old","edits":[{"frame":0,"name":"Changed"}]}),
+        ),
+        (
+            "commit_changes",
+            json!({"message":"Edit","files":{"DESIGN.md":"Changed"}}),
+        ),
+        (
+            "preview_changes",
+            json!({"message":"Edit","files":{"DESIGN.md":"Changed"}}),
+        ),
+        (
+            "edit_instance",
+            json!({"frame":0,"action":"detach","instance":"order"}),
+        ),
+        ("restore_version", json!({"frame":0,"iteration":1})),
+        ("set_canvas_ui", json!({"enabled":false})),
+        ("jump_to_latest", json!({})),
+    ] {
+        assert!(
+            recover(name, args).is_err_and(|e| e.starts_with("Saving stopped")),
+            "{name}"
+        );
+    }
+    assert!(
+        recover(
+            "get_module",
+            json!({"path":"DESIGN.md","files":{"DESIGN.md":"Changed"}})
+        )
+        .is_err()
+    );
+    // The old single-phase path must not bypass workspace validation.
+    let legacy = json!({"name":"commit_frames","arguments":{"project":1,
+        "message":"Bypass","edits":[{"frame":0,"name":"Changed"}]}});
+    assert!(
+        tools::run(
+            legacy,
+            &mut w.lib.borrow_mut(),
+            |_| unreachable!(),
+            |_| unreachable!()
+        )
+        .is_err()
+    );
+    assert_eq!(w.lib.borrow().projects[0].generation, generation);
+    assert_eq!(w.frame(0)?["name"], "Checkout");
+    Ok(())
+}
+
+#[test]
+fn saving_failure_between_snapshot_and_publish_cannot_commit() -> Result<(), String> {
+    let w = Workspace::new()?;
+    let result = super::super::call(
+        json!({"name":"commit_changes","arguments":{
+            "project":1,"message":"Discard","files":{"DESIGN.md":"Discard"}
+        }}),
+        &|request| {
+            if matches!(request.phase, Phase::Read) {
+                request
+                    .apply(
+                        &mut w.lib.borrow_mut(),
+                        |_| unreachable!(),
+                        |_| unreachable!(),
+                    )
+                    .finish(|_| Ok(()));
+            } else {
+                request
+                    .recover(&w.lib.borrow())
+                    .finish(|_| Err("Unexpected navigation"));
+            }
+        },
+        &w.renderer,
+    );
+    assert!(result.is_err_and(|e| e.starts_with("Saving stopped")));
+    assert_eq!(
+        w.lib.borrow().projects[0].files["DESIGN.md"].as_ref(),
+        "Use the shared palette."
+    );
+    Ok(())
+}
+
+#[test]
+fn a_comment_draft_prevents_hiding_the_canvas_ui() -> Result<(), String> {
+    let w = Workspace::new()?;
+    w.lib.borrow_mut().tabs.draft = true;
+    assert!(
+        w.call("set_canvas_ui", json!({"enabled":false}))
+            .is_err_and(|e| e.contains("draft"))
+    );
+    assert_eq!(w.call("get_activity", json!({}))?["canvas_ui"], true);
+    w.call("set_canvas_ui", json!({"enabled":true}))?;
+    assert!(w.lib.borrow().tabs.draft);
+    w.lib.borrow_mut().tabs.draft = false;
+    w.call("set_canvas_ui", json!({"enabled":false}))?;
+    assert_eq!(w.call("get_activity", json!({}))?["canvas_ui"], false);
+    Ok(())
+}
+
+#[test]
+fn detach_rejects_conflicting_frozen_modules_and_assets() -> Result<(), String> {
+    let w = Workspace::new()?;
+    let args = json!({"project":1,"frame":0,"instance":"order","action":"detach"});
+    let generated = edit_instance(&args, &w.lib.borrow().projects[0], &w.renderer)?;
+    let frozen = generated
+        .as_object()
+        .ok_or("Missing files")?
+        .keys()
+        .find(|p| p.starts_with("modules/frozen/"))
+        .ok_or("Missing frozen module")?;
+    w.lib.borrow_mut().projects[0]
+        .files
+        .insert(frozen.clone(), "export const custom = 1".into());
+    let saves = w.saves.get();
+    assert!(
+        check_detach(&generated, &w.lib.borrow().projects[0].files)
+            .is_err_and(|e| e.contains(frozen))
+    );
+    // A worker generating a fresh name on every call can avoid the collision.
+    match w.call("edit_instance", args) {
+        Ok(result) => {
+            let paths = result["changed_files"].as_array().ok_or("Missing files")?;
+            assert!(!paths.is_empty() && paths.iter().all(|p| p.as_str() != Some(frozen.as_str())));
+        }
+        Err(error) => {
+            assert!(error.contains(frozen));
+            assert_eq!(w.saves.get(), saves);
+            assert_eq!(w.frame(0)?["content"], APP);
+        }
+    }
+    assert_eq!(
+        w.lib.borrow().projects[0].files[frozen].as_ref(),
+        "export const custom = 1"
+    );
+    let asset = "assets/frozen/copy/assets/dot.png";
+    let existing = Files::from([(asset.into(), "original".into())]);
+    assert!(check_detach(&json!({(asset):"different"}), &existing).is_err());
+    check_detach(&json!({(asset):"original"}), &existing)?;
+    Ok(())
+}
+
+#[test]
+fn mutation_limits_reject_growth_but_allow_cleanup_and_archives() -> Result<(), String> {
+    let w = Workspace::new()?;
+    let saves = w.saves.get();
+    let large = format!("data:image/png;base64,{}", "A".repeat(MAX_ASSET_BYTES));
+    let asset = json!({"message":"Large","files":{"assets/large.png":large}});
+    for tool in ["preview_changes", "commit_changes"] {
+        assert!(
+            w.call(tool, asset.clone())
+                .is_err_and(|e| e.contains("1 MiB") && e.contains("assets/large.png"))
+        );
+    }
+    {
+        let mut lib = w.lib.borrow_mut();
+        let files = &mut lib.projects[0].files;
+        let data: std::sync::Arc<str> = large.into();
+        for n in 0..8 {
+            files.insert(format!("assets/{n}.png"), data.clone());
+        }
+    }
+    assert!(
+        w.call(
+            "commit_changes",
+            json!({"message":"More","files":{"assets/extra.png":"data:image/png;base64,AAAA"}})
+        )
+        .is_err_and(|e| e.contains("8 MiB"))
+    );
+    {
+        let mut lib = w.lib.borrow_mut();
+        let files = &mut lib.projects[0].files;
+        files.retain(|p, _| !p.starts_with("assets/"));
+        files.insert("DESIGN.md".into(), "X".repeat(MAX_PROJECT_BYTES).into());
+    }
+    assert!(
+        w.call(
+            "commit_frames",
+            json!({"message":"More","edits":[{"x":0,"y":0,"width":20,"height":20}]})
+        )
+        .is_err_and(|e| e.contains("16 MiB"))
+    );
+    assert!(
+        w.call("duplicate_version", json!({"frame":0,"iteration":1}))
+            .is_err_and(|e| e.contains("16 MiB"))
+    );
+    assert_eq!(w.saves.get(), saves);
+    assert_eq!(
+        w.lib.borrow().projects[0].files["DESIGN.md"].len(),
+        MAX_PROJECT_BYTES
+    );
+    w.call(
+        "commit_changes",
+        json!({"message":"Shrink","files":{"DESIGN.md":"Smaller"}}),
+    )?;
+    {
+        let mut lib = w.lib.borrow_mut();
+        let files = &mut lib.projects[0].files;
+        for n in files.len()..MAX_PROJECT_FILES {
+            files.insert(format!("modules/{n}.tsx"), EMPTY.into());
+        }
+    }
+    assert!(
+        w.call(
+            "commit_changes",
+            json!({"message":"More","files":{"modules/extra.tsx":EMPTY}})
+        )
+        .is_err_and(|e| e.contains("1024"))
+    );
+    assert_eq!(w.saves.get(), saves + 1);
+    Ok(())
+}
