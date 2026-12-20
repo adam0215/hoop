@@ -372,16 +372,25 @@ fn projects(lib: &Library) -> Value {
     })
 }
 
-pub(super) fn recover(params: &Value, lib: &Library) -> Result<Output, String> {
+pub(super) fn recover(
+    params: &Value,
+    phase: &super::workspace::Phase,
+    lib: &Library,
+) -> Result<Output, String> {
+    use super::workspace::{self, Phase};
     let v = &params["arguments"];
-    let mut out = match string(params, "name")? {
-        "list_projects" => Output::from(projects(lib)),
-        "list_tabs" => Output::from(tabs(lib)),
-        tool @ ("list_frames"
-        | "list_changes"
-        | "list_comments"
-        | "get_frame"
-        | "get_annotated_frame") => query(tool, v, lib, ProjectId(int(v, "project")?))?,
+    let mut out = match (phase, string(params, "name")?) {
+        (Phase::Read, tool) if workspace::discovery(tool) => workspace::snapshot(v, lib)?,
+        (Phase::Normal, "list_projects") => Output::from(projects(lib)),
+        (Phase::Normal, "list_tabs") => Output::from(tabs(lib)),
+        (
+            Phase::Normal,
+            tool @ ("list_frames"
+            | "list_changes"
+            | "list_comments"
+            | "get_frame"
+            | "get_annotated_frame"),
+        ) => query(tool, v, lib, ProjectId(int(v, "project")?))?,
         _ => return Err("Saving stopped. Copy recent changes before restarting Hoop.".into()),
     };
     out.data["saving_failed"] = json!(true);

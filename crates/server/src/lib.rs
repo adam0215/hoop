@@ -69,7 +69,7 @@ impl Request {
         let result = if Instant::now() >= self.expires {
             Err("Hoop did not respond".into())
         } else {
-            tools::recover(&self.params, library)
+            tools::recover(&self.params, &self.phase, library)
         };
         PendingReply {
             response: self.response,
@@ -189,10 +189,21 @@ fn call(params: Value, send: &impl Fn(Request), renderer: &Renderer) -> Result<V
     tools::check_arguments(&params)?;
     let mut images = Vec::new();
     let Output { data, image, .. } = if workspace::handles(&params) {
-        let draft = dispatch(params.clone(), workspace::Phase::Read, send)?
-            .draft
-            .ok_or("Project unavailable")?;
-        workspace::process(params, *draft, renderer, send, &mut images)?
+        let snapshot = dispatch(params.clone(), workspace::Phase::Read, send)?;
+        let draft = snapshot.draft.ok_or("Project unavailable")?;
+        let tool = params["name"].as_str().ok_or("Missing tool name")?;
+        if workspace::discovery(tool) {
+            // Discovery has no publish channel. Keep recovery status through
+            // the off-thread graph lookup, including cached responses.
+            let mut data =
+                workspace::discover(tool, &params["arguments"], &draft.projects[0], renderer)?;
+            if snapshot.data["saving_failed"] == true {
+                data["saving_failed"] = true.into();
+            }
+            data.into()
+        } else {
+            workspace::process(params, *draft, renderer, send, &mut images)?
+        }
     } else {
         dispatch(params, workspace::Phase::Normal, send)?
     };

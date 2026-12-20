@@ -19,6 +19,11 @@ use std::{
 mod tests;
 
 const MAX_FILES: usize = 256;
+const MAX_PROJECT_FILES: usize = 1024;
+const MIB: usize = 1 << 20;
+const MAX_PROJECT_BYTES: usize = 16 * MIB;
+const MAX_ASSET_BYTES: usize = MIB;
+const MAX_ASSETS_BYTES: usize = 8 * MIB;
 
 pub enum Phase {
     Normal,
@@ -150,7 +155,7 @@ pub fn register(add: &mut impl FnMut(&str, &str, Value, &[&str])) {
         add(
             name,
             if name == "commit_changes" {
-                "Atomically publish TSX edits and files. files maps virtual paths to text, data URLs or null to remove. Frames use edits. Existing frames may also be updated by path. Changing restored frame source reconnects it to live files."
+                "Atomically publish TSX edits and files. files maps virtual paths to text, data URLs or null to remove. Frames use edits. Existing frames may also be updated by path. Changing restored frame source reconnects it to live files. Limits: 1024 shared files, 16 MiB including current frame source, 1 MiB per asset data URL and 8 MiB of assets total."
             } else {
                 "Validate the same batch and return impact and up to four rendered images without saving."
             },
@@ -219,27 +224,34 @@ pub fn register(add: &mut impl FnMut(&str, &str, Value, &[&str])) {
     }
 }
 
-pub fn handles(params: &Value) -> bool {
+pub(super) fn discovery(tool: &str) -> bool {
     matches!(
-        params["name"].as_str(),
-        Some(
-            "commit_frames"
-                | "commit_changes"
-                | "preview_changes"
-                | "edit_instance"
-                | "preview_version"
-                | "get_project_context"
-                | "list_modules"
-                | "list_components"
-                | "list_tokens"
-                | "list_assets"
-                | "list_instances"
-                | "get_module"
-                | "get_component"
-                | "get_dependencies"
-                | "get_usages"
-        )
+        tool,
+        "get_project_context"
+            | "list_modules"
+            | "list_components"
+            | "list_tokens"
+            | "list_assets"
+            | "list_instances"
+            | "get_module"
+            | "get_component"
+            | "get_dependencies"
+            | "get_usages"
     )
+}
+
+pub fn handles(params: &Value) -> bool {
+    params["name"].as_str().is_some_and(|tool| {
+        discovery(tool)
+            || matches!(
+                tool,
+                "commit_frames"
+                    | "commit_changes"
+                    | "preview_changes"
+                    | "edit_instance"
+                    | "preview_version"
+            )
+    })
 }
 pub fn snapshot(v: &Value, lib: &Library) -> Result<Output, String> {
     let e = lib
@@ -352,7 +364,12 @@ impl Sources {
     }
 }
 
-fn discover(tool: &str, v: &Value, e: &Entry, renderer: &Renderer) -> Result<Value, String> {
+pub(super) fn discover(
+    tool: &str,
+    v: &Value,
+    e: &Entry,
+    renderer: &Renderer,
+) -> Result<Value, String> {
     let sources = Sources::new(e);
     if matches!(
         tool,
@@ -369,7 +386,8 @@ fn discover(tool: &str, v: &Value, e: &Entry, renderer: &Renderer) -> Result<Val
             return Ok(match tool {
                 "get_usages" => json!({"usages":[]}),
                 "get_dependencies" => json!({"imports":[],"dependencies":[]}),
-                _ => json!({"path":p,"content":source.as_ref(),"metadata":null}),
+                "get_module" => json!({"path":p,"content":source.as_ref(),"metadata":null}),
+                _ => return Err("Archived source is only available via get_module".into()),
             });
         }
         let g = sources.graph(renderer)?;
@@ -412,6 +430,12 @@ fn discover(tool: &str, v: &Value, e: &Entry, renderer: &Renderer) -> Result<Val
         json!({"project":e.project.id().0,"name":e.details.name,"items":list,"instructions":null});
     if tool == "get_project_context" {
         result["instructions"] = json!(e.files.get("DESIGN.md").map(|s| s.as_ref()));
+        result["archives"] = json!(
+            e.files
+                .keys()
+                .filter(|p| p.starts_with("legacy/"))
+                .collect::<Vec<_>>()
+        );
         result["frames"] = Value::Array(e.project.scene().0.iter().map(|f| {
             let m = e.meta(f.id);
             json!({"frame":f.id.number,"path":path(f.id),"name":e.project.frame_name(f.id),
@@ -447,7 +471,87 @@ fn edit_instance(v: &Value, e: &Entry, renderer: &Renderer) -> Result<Value, Str
     req["action"] = json!(text(v, "action")?);
     req["id"] = json!(text(v, "instance")?);
     req["values"] = v["values"].clone();
-    renderer.request(&req)
+    let output = renderer.request(&req)?;
+    // The editor only sees this frame's closure. Check all generated paths
+    // against the complete directory, including other detached instances.
+    if v["action"] == "detach" {
+        check_detach(&output, &e.files)?;
+        if m.pinned {
+            check_detach(&output, &m.dependencies)?;
+        }
+    }
+    Ok(output)
+}
+
+fn check_detach(output: &Value, existing: &Files) -> Result<(), String> {
+    for (p, value) in output.as_object().ok_or("Expected detached files")? {
+        if let Some(old) = existing.get(p)
+            && value.as_str() != Some(old.as_ref())
+        {
+            return Err(format!(
+                "Detach would overwrite an existing file with different contents: {p}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct Usage {
+    files: usize,
+    bytes: usize,
+    assets: usize,
+}
+
+impl Usage {
+    fn shared(files: &Files) -> Self {
+        let mut usage = Self::default();
+        for (path, source) in files {
+            if path.starts_with("legacy/") {
+                continue;
+            }
+            usage.files += 1;
+            usage.bytes += source.len();
+            if path.starts_with("assets/") {
+                usage.assets += source.len();
+            }
+        }
+        usage
+    }
+}
+
+// Count live source once. Archived files and historical dependency snapshots
+// are immutable. Never truncate them or block cleanup of an oversized project.
+fn check_limits(
+    e: &Entry,
+    files: &Files,
+    frames: impl Iterator<Item = (FrameId, usize)>,
+) -> Result<(), String> {
+    let old = Usage::shared(&e.files);
+    let new = Usage::shared(files);
+    if new.files > MAX_PROJECT_FILES && new.files > old.files {
+        return Err(format!(
+            "Project has {} shared files. Limit is {MAX_PROJECT_FILES}. Remove unused files.",
+            new.files
+        ));
+    }
+    if new.assets > MAX_ASSETS_BYTES && new.assets > old.assets {
+        return Err(format!(
+            "Asset data URLs total {} bytes. Limit is 8 MiB. Remove or compress assets.",
+            new.assets
+        ));
+    }
+    let current: usize = e.metadata.values().map(|m| m.content.len()).sum();
+    let mut total = new.bytes + current;
+    for (id, len) in frames {
+        total = total - e.meta(id).map_or(0, |m| m.content.len()) + len;
+    }
+    if total > MAX_PROJECT_BYTES && total > old.bytes + current {
+        return Err(format!(
+            "Project source and assets total {total} bytes. Limit is 16 MiB. Remove unused files or reduce frame source."
+        ));
+    }
+    Ok(())
 }
 
 // Stage explicit edits first so the graph sees the final source, even if a
@@ -503,6 +607,20 @@ fn stage(
     for (p, source) in changes {
         if p.starts_with("legacy/") {
             return Err("Legacy archives are read-only".into());
+        }
+        if p.contains(['\\', ':', '\0']) || p.split('/').any(|part| matches!(part, "" | "." | ".."))
+        {
+            return Err("Invalid virtual file path".into());
+        }
+        if p.starts_with("assets/")
+            && let Some(data) = source.as_str()
+            && data.len() > MAX_ASSET_BYTES
+            && data.len() > e.files.get(p).map_or(0, |old| old.len())
+        {
+            return Err(format!(
+                "{p} has a {} byte data URL. Limit is 1 MiB. Compress the asset.",
+                data.len()
+            ));
         }
         if p.len() > 200
             || (p.ends_with(".tsx") && source.as_str().is_some_and(|s| s.len() > 65536))
@@ -582,12 +700,6 @@ pub fn process(
         )?));
         return Ok(json!({"iteration":m.iteration,"name":version.name}).into());
     }
-    if !matches!(
-        tool,
-        "commit_changes" | "preview_changes" | "commit_frames" | "edit_instance"
-    ) {
-        return Ok(discover(tool, v, e, r)?.into());
-    }
     let instance = tool == "edit_instance";
     let message = if instance && v.get("message").is_none() {
         "Edit instance"
@@ -613,6 +725,12 @@ pub fn process(
         .as_secs() as i64;
     let mut files = e.files.clone();
     let mut rows = stage(&lib, v, changes, message, now, &mut files)?;
+    check_limits(
+        e,
+        &files,
+        rows.iter()
+            .map(|row| (row.frame.id, row.meta.content.len())),
+    )?;
     let changed: BTreeSet<_> = changes
         .keys()
         .filter(|p| files.get(*p) != e.files.get(*p))
@@ -754,13 +872,17 @@ pub fn command(
             json!({"working":v["frame"],"reminder":"Send set_working_frame with frame:null in finally, including on failure."})
         }
         "follow_agent" | "set_canvas_ui" => {
+            let enabled = enabled()?;
+            if tool == "set_canvas_ui" && !enabled && lib.tabs.draft {
+                return Err("Finish the current comment draft before hiding the canvas UI".into());
+            }
             let e = lib.entry_mut(project()?).ok_or("Unknown project")?;
             if tool == "follow_agent" {
-                e.follow(enabled()?)
+                e.follow(enabled)
             } else {
-                e.activity.hidden = !enabled()?
+                e.activity.hidden = !enabled
             }
-            json!({"enabled":enabled()?})
+            json!({"enabled":enabled})
         }
         "get_activity" => {
             let e = lib.entry(project()?).ok_or("Unknown project")?;
@@ -787,12 +909,28 @@ pub fn command(
             let id = frame(v)?;
             let change = match tool {
                 "delete_frame" => lib.delete_frame(id),
-                "restore_version" | "duplicate_version" => lib.use_version(
-                    id,
-                    number(v, "iteration")?,
-                    tool == "duplicate_version",
-                    now,
-                ),
+                "restore_version" | "duplicate_version" => {
+                    let iteration = number(v, "iteration")?;
+                    let duplicate = tool == "duplicate_version";
+                    let e = lib.entry(id.project).ok_or("Unknown project")?;
+                    let version = e
+                        .version(id, iteration)
+                        .ok_or("No saved source for this version")?;
+                    let target = if duplicate {
+                        FrameId {
+                            number: e.project.next_number(),
+                            ..id
+                        }
+                    } else {
+                        id
+                    };
+                    check_limits(
+                        e,
+                        &e.files,
+                        std::iter::once((target, version.meta.content.len())),
+                    )?;
+                    lib.use_version(id, iteration, duplicate, now)
+                }
                 _ => {
                     let width = v
                         .get("width")
