@@ -69,6 +69,7 @@ fn location(
 /// Retain the original geometry so successive agent resizes cannot accumulate
 /// rounding errors while the user is still editing their comment.
 struct Draft {
+    iteration: u64,
     anchor: Anchor,
     bounds: Bounds,
 }
@@ -122,7 +123,11 @@ impl Desktop {
         let padded = self.base.pan(PAD.into(), PAD.into());
         let camera = self.library.camera(entry);
         let mut active = None;
-        for c in entry.comments.iter().filter(|c| !c.solved) {
+        for c in entry
+            .comments
+            .iter()
+            .filter(|c| !c.solved && Some(c.frame) != self.playing())
+        {
             let anchor = Anchor {
                 frame: c.frame,
                 point: c.point,
@@ -183,7 +188,11 @@ impl Desktop {
     }
 
     pub(super) fn cancel_draft(&mut self) {
-        self.feedback.draft = None;
+        if let Some(draft) = self.feedback.draft.take()
+            && let Some(entry) = self.library.entry_mut(draft.anchor.frame.project)
+        {
+            entry.activity.draft_frame = None;
+        }
         self.feedback.editing = false;
         self.feedback.text = TextEdit::new("");
     }
@@ -202,10 +211,18 @@ impl Desktop {
             return;
         };
         let (point, area) = location(f.bounds, self.library.camera(entry), start, current);
+        let iteration = self.feedback.draft.as_ref().map_or_else(
+            || entry.meta(frame).map_or(0, |m| m.iteration),
+            |d| d.iteration,
+        );
         self.feedback.draft = Some(Draft {
+            iteration,
             anchor: Anchor { frame, point, area },
             bounds: f.bounds,
         });
+        if let Some(entry) = self.library.entry_mut(frame.project) {
+            entry.activity.draft_frame = Some(frame);
+        }
         self.feedback.editing = released;
     }
 
@@ -265,13 +282,16 @@ impl Compose for Desktop {
         if !self.composing() {
             return;
         }
-        if let Some(change) = self.library.comment(
-            a.frame,
-            a.point,
-            a.area,
-            self.feedback.text.text.trim(),
-            self.host.now(),
-        ) {
+        if let Some(draft) = &self.feedback.draft
+            && let Some(change) = self.library.comment_at(
+                a.frame,
+                draft.iteration,
+                a.point,
+                a.area,
+                self.feedback.text.text.trim(),
+                self.host.now(),
+            )
+        {
             self.host.save(change);
             self.cancel_draft();
         }

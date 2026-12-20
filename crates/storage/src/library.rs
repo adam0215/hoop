@@ -1,10 +1,11 @@
-use super::Store;
+use super::{Store, blobs::Reader};
 use chrono::{Datelike, Local, Locale, TimeZone};
 use hoop_core::library::{
     Appearance, Change, Comment, Details, Entry, LOCAL_USER, Library, Log, Metadata, Provider,
     Revision, ThreadRef, User, UserId,
 };
 use hoop_core::tabs::{Session, Tab, Tabs};
+use hoop_core::workspace::Files;
 use hoop_core::{Bounds, Camera, CanvasPoint, Command, FrameId, Project, ProjectId};
 use rusqlite::{Error, OptionalExtension, Result, params};
 use std::collections::BTreeMap;
@@ -97,6 +98,7 @@ pub fn local_project(name: String) -> Details {
 pub struct Canvases(Vec<Canvas>);
 
 struct Canvas {
+    files: Files,
     project: Project,
     metadata: BTreeMap<FrameId, Metadata>,
     comments: Vec<Comment>,
@@ -109,6 +111,7 @@ impl Canvases {
         for (entry, canvas) in library.projects.iter_mut().zip(self.0) {
             assert_eq!(entry.project.id(), canvas.project.id());
             entry.project = canvas.project;
+            entry.files = canvas.files;
             entry.comments = canvas.comments;
             entry.metadata = canvas.metadata;
             entry.log = canvas.log;
@@ -152,15 +155,16 @@ impl Store {
             .filter(|_| library.users.contains_key(&LOCAL_USER))
             .and_then(|id| projects.binary_search_by_key(&id, |p| p.0).ok());
         publish(library);
+        let mut reader = self.blobs.reader()?;
         let mut canvases = Vec::with_capacity(projects.len());
         if let Some(i) = first {
             let (id, created) = projects.remove(i);
-            let canvas = self.canvas(id, created)?;
+            let canvas = self.canvas(id, created, &mut reader)?;
             preview(&canvas.project, &canvas.metadata, active.camera);
             canvases.push(canvas);
         }
         for (id, created) in projects {
-            canvases.push(self.canvas(id, created)?);
+            canvases.push(self.canvas(id, created, &mut reader)?);
         }
         // Installation zips the canvases with the original project index.
         if let Some(i) = first {
@@ -171,11 +175,11 @@ impl Store {
     }
 
     fn migrate(&self) -> Result<()> {
-        const VERSION: u32 = 4;
+        const VERSION: u32 = 6;
         let version = self.schema_version()?;
         match version {
             VERSION => return Ok(()),
-            0..=3 => {}
+            0..=5 => {}
             _ => return Err(Error::InvalidQuery),
         }
         let tx = self.connection.unchecked_transaction()?;
@@ -227,8 +231,51 @@ impl Store {
                    (SELECT x,y,zoom FROM projects WHERE projects.id=open_tabs.project);",
             )?;
         }
+        if tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('frame_metadata') WHERE name='content')",
+            [],
+            |r| r.get::<_, bool>(0),
+        )? {
+            tx.execute_batch("ALTER TABLE frame_metadata ADD COLUMN snapshot TEXT;
+                ALTER TABLE frame_metadata ADD COLUMN points TEXT;
+                ALTER TABLE revisions ADD COLUMN snapshot TEXT;
+                ALTER TABLE comments ADD COLUMN iteration INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE projects ADD COLUMN files TEXT;
+                ALTER TABLE projects ADD COLUMN next_frame INTEGER NOT NULL DEFAULT 0;
+                UPDATE projects SET next_frame=COALESCE((SELECT MAX(number)+1 FROM frames WHERE project=projects.id),0);
+                UPDATE comments SET iteration=COALESCE((SELECT iteration FROM frame_metadata m WHERE m.project=comments.project AND m.frame=comments.frame),0);
+                CREATE TABLE archived_sources(project INTEGER,frame INTEGER,blob TEXT,PRIMARY KEY(project,frame));")?;
+            {
+                let mut query = tx.prepare(
+                    "SELECT project,frame,content FROM frame_metadata WHERE content<>''",
+                )?;
+                let mut rows = query.query([])?;
+                while let Some(row) = rows.next()? {
+                    let source: String = row.get(2)?;
+                    let key = self.blobs.put(&source)?;
+                    tx.execute(
+                        "INSERT INTO archived_sources VALUES(?,?,?)",
+                        params![row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, key],
+                    )?;
+                }
+            }
+            tx.execute_batch("ALTER TABLE frame_metadata DROP COLUMN content;")?;
+        }
+        if !tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('projects') WHERE name='last_commit')",
+            [],
+            |r| r.get::<_, bool>(0),
+        )? {
+            // The revisions primary key starts with (project,batch). Seed
+            // once from surviving history, then keep the counter on deletion.
+            tx.execute_batch(
+                "ALTER TABLE projects ADD COLUMN last_commit INTEGER NOT NULL DEFAULT 0;
+                 UPDATE projects SET last_commit=COALESCE(
+                    (SELECT MAX(batch) FROM revisions WHERE project=projects.id),0);",
+            )?;
+        }
         tx.pragma_update(None, "user_version", VERSION)?;
-        tx.commit()
+        self.blobs.commit(tx)
     }
 
     fn migrate_library(tx: &rusqlite::Transaction<'_>) -> Result<()> {
@@ -316,7 +363,7 @@ impl Store {
         // day label without building a second index of the entire library.
         let mut last_day: Option<(chrono::NaiveDate, String)> = None;
         let mut statement = db.prepare(
-            "SELECT id,name,provider,thread_id,created,x,y,zoom
+            "SELECT id,name,provider,thread_id,created,x,y,zoom,last_commit
              FROM projects ORDER BY id",
         )?;
         let projects = statement
@@ -326,6 +373,10 @@ impl Store {
                 let created = r.get(4)?;
                 let id = ProjectId(read_id(r, 0)?);
                 Ok(Entry {
+                    files: Files::new(),
+                    generation: 0,
+                    activity: Default::default(),
+                    last_commit: read_id(r, 8)?,
                     log: Vec::new(),
                     metadata: BTreeMap::new(),
                     comments: Vec::new(),
@@ -363,13 +414,13 @@ impl Store {
         })
     }
 
-    fn canvas(&self, id: ProjectId, created: i64) -> Result<Canvas> {
+    fn canvas(&self, id: ProjectId, created: i64, reader: &mut Reader<'_>) -> Result<Canvas> {
         let db = &self.connection;
         let mut project = Project::new(id);
         let mut metadata = BTreeMap::new();
         let mut frames = db.prepare_cached(
             "SELECT f.number,x,y,width,height,name,m.favorite,m.created,m.updated,
-                    COALESCE(m.iteration,0),m.content
+                    COALESCE(m.iteration,0),m.snapshot,m.points
              FROM frames f LEFT JOIN frame_metadata m ON f.project=m.project AND f.number=m.frame
              WHERE f.project=? ORDER BY f.number",
         )?;
@@ -384,12 +435,23 @@ impl Store {
                 row.get(4)?,
             )
             .map_err(|_| Error::InvalidQuery)?;
+            project.reserve_numbers(read_id(row, 0)?);
             let frame = project
                 .execute(Command::Create {
                     bounds: b,
                     name: row.get::<_, Option<String>>(5)?.as_deref(),
                 })
                 .map_err(|_| Error::InvalidQuery)?;
+            let iteration = read_id(row, 9)?;
+            let mut current = if let Some(key) = row.get::<_, Option<String>>(10)? {
+                reader.snapshot(&key, iteration)?.meta.clone()
+            } else {
+                Metadata::default()
+            };
+            if let Some(points) = row.get::<_, Option<String>>(11)? {
+                current.breakpoints =
+                    serde_json::from_str(&points).map_err(|_| Error::InvalidQuery)?;
+            }
             metadata.insert(
                 frame,
                 Metadata {
@@ -397,20 +459,53 @@ impl Store {
                     created: row.get::<_, Option<i64>>(7)?.unwrap_or(created),
                     updated: row.get::<_, Option<i64>>(8)?.unwrap_or(created),
                     iteration: read_id(row, 9)?,
-                    content: row.get::<_, Option<String>>(10)?.unwrap_or_default(),
+                    ..current
                 },
             );
             if frame.number != read_id(row, 0)? {
                 return Err(Error::InvalidQuery);
             }
         }
+        let (next, root) = db.query_row(
+            "SELECT next_frame,files FROM projects WHERE id=?",
+            [sql_id(id.0)?],
+            |r| Ok((read_id(r, 0)?, r.get::<_, Option<String>>(1)?)),
+        )?;
+        project.reserve_numbers(next);
+        let mut files = root
+            .map(|key| reader.files(&key))
+            .transpose()?
+            .unwrap_or_default();
+        let mut legacy = db.prepare_cached(
+            "SELECT a.frame,a.blob,m.snapshot IS NULL
+             FROM archived_sources a LEFT JOIN frame_metadata m USING(project,frame)
+             WHERE a.project=?",
+        )?;
+        let mut rows = legacy.query([sql_id(id.0)?])?;
+        while let Some(row) = rows.next()? {
+            let frame = FrameId {
+                project: id,
+                number: read_id(row, 0)?,
+            };
+            let source = reader.source(&row.get::<_, String>(1)?)?;
+            files.insert(format!("legacy/{}.txt", frame.number), source);
+            if row.get::<_, bool>(2)?
+                && let Some(m) = metadata.get_mut(&frame)
+            {
+                m.content = "export default function Legacy(){return <p className='p-6'>Legacy design · original source archived</p>}".into();
+            }
+        }
         let mut revisions = db.prepare_cached(
-            "SELECT batch,frame,created,iteration,message FROM revisions
+            "SELECT batch,frame,created,iteration,message,snapshot FROM revisions
              WHERE project=? ORDER BY batch,frame",
         )?;
         let log = revisions
             .query_map([sql_id(id.0)?], |row| {
                 Ok(Log {
+                    snapshot: row
+                        .get::<_, Option<String>>(5)?
+                        .map(|key| reader.snapshot(&key, read_id(row, 3)?))
+                        .transpose()?,
                     commit: read_id(row, 0)?,
                     frame: FrameId {
                         project: id,
@@ -423,13 +518,14 @@ impl Store {
             })?
             .collect::<Result<Vec<_>>>()?;
         let mut notes = db.prepare_cached(
-            "SELECT frame,x,y,body,author_id,c.id,width,height,COALESCE(i.created,?1),COALESCE(solved,0)
+            "SELECT frame,x,y,body,author_id,c.id,width,height,COALESCE(i.created,?1),COALESCE(solved,0),c.iteration
              FROM comments c LEFT JOIN comment_info i USING(id)
              WHERE project=?2 ORDER BY 9,c.id",
         )?;
         let comments = notes
             .query_map(params![created, sql_id(id.0)?], |row| {
                 Ok(Comment {
+                    iteration: read_id(row, 10)?,
                     id: read_id(row, 5)?,
                     area: row.get::<_, Option<f64>>(6)?.zip(row.get(7)?),
                     created: row.get(8)?,
@@ -451,6 +547,7 @@ impl Store {
             })?
             .collect::<Result<Vec<_>>>()?;
         Ok(Canvas {
+            files,
             project,
             metadata,
             comments,
@@ -528,6 +625,39 @@ impl Store {
         tx.commit()
     }
 
+    fn save_batch(
+        &self,
+        project: ProjectId,
+        files: Option<Files>,
+        revisions: Vec<Revision>,
+    ) -> Result<()> {
+        let tx = self.connection.unchecked_transaction()?;
+        let root = files
+            .map(|mut files| {
+                files.retain(|path, _| !path.starts_with("legacy/"));
+                self.blobs.save_files(&files)
+            })
+            .transpose()?;
+        let batch = revisions.first().map(|rev| rev.log.commit);
+        // Advance the counter once per batch in the same transaction as the
+        // manifest and revisions. File-only saves leave it untouched.
+        if tx.execute(
+            "UPDATE projects SET files=COALESCE(?1,files), last_commit=COALESCE(?2,last_commit)
+             WHERE id=?3 AND (?2 IS NULL OR ?2>last_commit)",
+            params![root, batch.map(sql_id).transpose()?, sql_id(project.0)?],
+        )? != 1
+        {
+            return Err(Error::QueryReturnedNoRows);
+        }
+        for rev in revisions {
+            if rev.frame.id.project != project || Some(rev.log.commit) != batch {
+                return Err(Error::InvalidQuery);
+            }
+            write_revision(&tx, rev, &self.blobs)?;
+        }
+        self.blobs.commit(tx)
+    }
+
     pub fn save(&self, change: Change) -> Result<()> {
         let db = &self.connection;
         let count = match change {
@@ -536,8 +666,8 @@ impl Store {
                 let tx = db.unchecked_transaction()?;
                 let id = sql_id(c.id)?;
                 tx.execute(
-                    "INSERT INTO comments(id,project,frame,x,y,body,author_id) VALUES(?,?,?,?,?,?,?)",
-                    params![id,sql_id(c.frame.project.0)?,sql_id(c.frame.number)?,c.point.x,c.point.y,c.text,c.author.map(|u|sql_id(u.0)).transpose()?],
+                    "INSERT INTO comments(id,project,frame,x,y,body,author_id,iteration) VALUES(?,?,?,?,?,?,?,?)",
+                    params![id,sql_id(c.frame.project.0)?,sql_id(c.frame.number)?,c.point.x,c.point.y,c.text,c.author.map(|u|sql_id(u.0)).transpose()?,sql_id(c.iteration)?],
                 )?;
                 tx.execute(
                     "INSERT INTO comment_info(id,width,height,created,solved) VALUES(?,?,?,?,?)",
@@ -559,12 +689,42 @@ impl Store {
                  ON CONFLICT(project,frame) DO UPDATE SET favorite=?3",
                 params![sql_id(id.project.0)?,sql_id(id.number)?,favorite],
             )?,
-            Change::Commit(revisions) => {
-                let tx = db.unchecked_transaction()?;
-                for rev in revisions {
-                    write_revision(&tx,rev)?;
+            Change::Layout(id,points,updates)=>{
+                let tx=db.unchecked_transaction()?;
+                let p=sql_id(id.project.0)?;
+                let n=sql_id(id.number)?;
+                let old:f64=tx.query_row("SELECT width FROM frames WHERE project=? AND number=?",params![p,n],|r|r.get(0))?;
+                for frame in updates {
+                    let (origin,width,_)=frame.bounds.geometry();
+                    tx.execute("UPDATE frames SET x=?,width=? WHERE project=? AND number=?",params![origin.x,width,p,sql_id(frame.id.number)?])?;
+                    if frame.id==id && width!=old{
+                        tx.execute("UPDATE comments SET x=x*? WHERE project=? AND frame=?",params![width/old,p,n])?;
+                        tx.execute("UPDATE comment_info SET width=width*? WHERE id IN (SELECT id FROM comments WHERE project=? AND frame=?)",params![width/old,p,n])?;
+                    }
                 }
-                return tx.commit();
+                tx.execute("INSERT INTO frame_metadata(project,frame,points) VALUES(?,?,?) ON CONFLICT(project,frame) DO UPDATE SET points=excluded.points",params![p,n,serde_json::json!(points).to_string()])?;
+                return tx.commit()
+            }
+            Change::DeleteFrame(id)=>{
+                let tx=db.unchecked_transaction()?;
+                let (p,n)=(sql_id(id.project.0)?,sql_id(id.number)?);
+                tx.execute("UPDATE projects SET next_frame=max(next_frame,?+1) WHERE id=?",params![n,p])?;
+                // Archived originals are read-only project files, even after the
+                // corresponding placeholder frame has been removed.
+                for table in ["comments","revisions","frame_metadata"]{
+                    tx.execute(&format!("DELETE FROM {table} WHERE project=? AND frame=?"),params![p,n])?;
+                }
+                tx.execute("DELETE FROM frames WHERE project=? AND number=?",params![p,n])?;
+                return tx.commit()
+            }
+            Change::Workspace(project, files, revisions) => {
+                return self.save_batch(project, Some(files), revisions);
+            }
+            Change::Commit(revisions) => {
+                let Some(first) = revisions.first() else {
+                    return Ok(());
+                };
+                return self.save_batch(first.frame.id.project, None, revisions);
             }
             Change::Register(name) => db.execute(
                 "INSERT INTO users(id,name) VALUES(?,?)",
@@ -642,7 +802,12 @@ impl Store {
     }
 }
 
-fn write_revision(tx: &rusqlite::Transaction<'_>, rev: Revision) -> Result<()> {
+fn write_revision(
+    tx: &rusqlite::Transaction<'_>,
+    rev: Revision,
+    blobs: &crate::blobs::Blobs,
+) -> Result<()> {
+    let snapshot = blobs.save_snapshot(rev.log.snapshot.as_deref().ok_or(Error::InvalidQuery)?)?;
     let (point, width, height) = rev.frame.bounds.geometry();
     let project = sql_id(rev.frame.id.project.0)?;
     let number = sql_id(rev.frame.id.number)?;
@@ -653,9 +818,9 @@ fn write_revision(tx: &rusqlite::Transaction<'_>, rev: Revision) -> Result<()> {
     )?;
     let m = rev.meta;
     tx.execute(
-        "INSERT INTO frame_metadata(project,frame,favorite,created,updated,iteration,content)
+        "INSERT INTO frame_metadata(project,frame,favorite,created,updated,iteration,snapshot)
          VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(project,frame)
-         DO UPDATE SET favorite=?3,created=?4,updated=?5,iteration=?6,content=?7",
+         DO UPDATE SET favorite=?3,created=?4,updated=?5,iteration=?6,snapshot=?7,points=NULL",
         params![
             project,
             number,
@@ -663,18 +828,18 @@ fn write_revision(tx: &rusqlite::Transaction<'_>, rev: Revision) -> Result<()> {
             m.created,
             m.updated,
             sql_id(m.iteration)?,
-            m.content
+            snapshot
         ],
     )?;
     tx.execute(
-        "INSERT INTO revisions(project,batch,frame,created,iteration,message) VALUES(?,?,?,?,?,?)",
+        "INSERT INTO revisions(project,batch,frame,created,iteration,message,snapshot) VALUES(?,?,?,?,?,?,?)",
         params![
             project,
             sql_id(rev.log.commit)?,
             number,
             rev.log.created,
             sql_id(rev.log.iteration)?,
-            rev.log.message
+            rev.log.message,snapshot
         ],
     )?;
     if let Some((sx, sy)) = rev.anchor_scale {
@@ -787,7 +952,7 @@ mod tests {
             "DROP TABLE open_tabs; DROP TABLE tab_session; PRAGMA user_version=1;",
         )?;
         let upgraded = store.load()?;
-        assert_eq!(store.schema_version()?, 4);
+        assert_eq!(store.schema_version()?, 6);
         assert_eq!(upgraded.projects[0].details.name, "Archive");
         assert_eq!(upgraded.tabs.active().project, None);
         store.connection.execute_batch("PRAGMA query_only=ON;")?;
@@ -893,7 +1058,7 @@ mod tests {
         store.save(library.register(" Alma Lind ").ok_or(Error::InvalidQuery)?)?;
         store.connection.execute_batch(
             "INSERT INTO frames(project,number,x,y,width,height) VALUES(1,0,0,0,32,32);
-            INSERT INTO comments VALUES(2,1,0,6,9,'New',1);",
+            INSERT INTO comments VALUES(2,1,0,6,9,'New',1,0);",
         )?;
         let saved = store.load()?;
         assert_eq!(
@@ -935,7 +1100,7 @@ mod tests {
         tx.commit()?;
         for _ in 0..2 {
             let library = store.load()?;
-            assert_eq!(store.schema_version()?, 4);
+            assert_eq!(store.schema_version()?, 6);
             assert_eq!(library.tabs.active().project, Some(ProjectId(1)));
             let poster = &library.projects[0];
             assert_eq!(poster.camera.scale(), 0.5);

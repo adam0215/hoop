@@ -1,13 +1,51 @@
 //! Keep the requested working set within the cache's byte and count limits.
 //! Otherwise a miss can evict another visible image on every redraw.
-use super::Desktop;
+use super::{Desktop, Route};
 use crate::Previews;
-use alloc::collections::BTreeSet;
-use core::cmp::Reverse;
+use alloc::collections::{BTreeSet, VecDeque};
+use core::{cell::Cell, cmp::Reverse};
 use hoop_core::{Camera, FrameId, Project, ScreenRect, library::Entry};
-use hoop_design::{Preview, board::PAD};
+use hoop_design::{
+    Preview,
+    board::{PAD, Panel},
+};
 
 const BYTE_LIMIT: u64 = 128 << 20;
+
+// Keep the foreground cache intact for instant restoration on pointer leave.
+// Budget 32 MiB separately for two windows of four historical images.
+const WINDOW: usize = 4;
+const HISTORY_IMAGE_LIMIT: u64 = 4 << 20;
+
+#[derive(Default)]
+pub(super) struct History {
+    pub(super) hovered: Option<(FrameId, u64)>,
+    wanted: Cell<[Option<PreviewRequest>; WINDOW]>,
+    images: VecDeque<(PreviewRequest, Option<Preview>)>,
+}
+
+impl History {
+    fn ready(&mut self, request: PreviewRequest, preview: Option<Preview>) {
+        let wanted = self.wanted.get();
+        if !wanted.contains(&Some(request)) {
+            return;
+        }
+        self.images.retain(|(r, _)| *r != request);
+        if self.images.len() == WINDOW * 2
+            && let Some(index) = self
+                .images
+                .iter()
+                .position(|(r, _)| !wanted.contains(&Some(*r)))
+        {
+            self.images.remove(index);
+        }
+        // Remember failed renders as well to avoid retrying on every redraw.
+        self.images.push_back((
+            request,
+            preview.filter(|p| p.byte_len() <= HISTORY_IMAGE_LIMIT),
+        ));
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PreviewRequest {
@@ -27,7 +65,10 @@ impl PreviewRequest {
         Some(Self {
             id,
             iteration,
-            target: raster_size(size, count),
+            target: raster_size(
+                size,
+                BYTE_LIMIT / count.clamp(1, Previews::MAX_ENTRIES) as u64,
+            ),
         })
     }
 }
@@ -61,8 +102,8 @@ pub fn visible_previews(
 }
 
 // Quantize to powers of two to reuse thumbnails as the visible set changes.
-fn raster_size((mut w, mut h): (u32, u32), count: usize) -> (u32, u32) {
-    let pixels = BYTE_LIMIT / 4 / count.clamp(1, Previews::MAX_ENTRIES) as u64;
+fn raster_size((mut w, mut h): (u32, u32), bytes: u64) -> (u32, u32) {
+    let pixels = bytes / 4;
     while u64::from(w) * u64::from(h) > pixels {
         w = w.div_ceil(2);
         h = h.div_ceil(2);
@@ -107,14 +148,57 @@ pub(super) fn candidates(
 }
 
 impl Desktop {
+    // Called after submitting the visible canvas. Start with recent versions,
+    // then follow the pointer, warming both directions for quick scrubbing.
+    pub(super) fn preload_history(&self, entry: &Entry) {
+        let history = &self.sidebar.history;
+        let selected = entry.project.selected();
+        let anchor = history
+            .hovered
+            .and_then(|key| {
+                entry
+                    .log
+                    .iter()
+                    .rposition(|r| (r.frame, r.iteration) == key)
+            })
+            .map_or(entry.log.len(), |index| index + 1);
+        let (older, newer) = entry.log.split_at(anchor);
+        let request = |row: &hoop_core::library::Log| {
+            if selected.is_some_and(|id| id != row.frame)
+                || entry.meta(row.frame)?.iteration == row.iteration
+            {
+                return None;
+            }
+            let (_, w, h) = row.snapshot.as_ref()?.bounds.geometry();
+            Some(PreviewRequest {
+                id: row.frame,
+                iteration: row.iteration,
+                target: raster_size(((w + 0.5) as u32, (h + 0.5) as u32), HISTORY_IMAGE_LIMIT),
+            })
+        };
+        let mut older = older.iter().rev().filter_map(request);
+        let mut newer = newer.iter().filter_map(request);
+        let wanted = core::array::from_fn(|i| {
+            if i == 2 {
+                newer.next().or_else(|| older.next())
+            } else {
+                older.next().or_else(|| newer.next())
+            }
+        });
+        history.wanted.set(wanted);
+        for request in wanted.into_iter().flatten() {
+            if !history.images.iter().any(|(r, _)| *r == request) {
+                self.host.request(entry, request);
+            }
+        }
+    }
+
     pub fn preview_ready(&mut self, request: PreviewRequest, preview: Option<Preview>) -> bool {
         let id = request.id;
-        if self
-            .library
-            .entry(id.project)
-            .and_then(|e| e.meta(id))
-            .is_some_and(|m| m.iteration == request.iteration)
-        {
+        let Some(meta) = self.library.entry(id.project).and_then(|e| e.meta(id)) else {
+            return false;
+        };
+        if meta.iteration == request.iteration {
             // Speculative loads must never evict a foreground image. Leave
             // this as a miss so selection can retry at foreground priority.
             if let Some(image) = &preview
@@ -132,16 +216,43 @@ impl Desktop {
             let loaded = preview.is_some_and(|p| self.previews.insert(id, p, BYTE_LIMIT));
             self.versions.insert(id, (request, loaded));
             return loaded;
+        } else if self.route == Route::Canvas(id.project) && self.panel() == Some(Panel::History) {
+            self.sidebar.history.ready(request, preview);
         }
         false
     }
 
     pub(super) fn preview(&self, entry: &Entry, id: FrameId, count: usize) -> Option<&Preview> {
+        // Continue loading the current version even while displaying history.
+        let current = self.current_preview(entry, id, count);
+        self.history_preview(entry, id).or(current)
+    }
+
+    pub(super) fn history_preview(&self, entry: &Entry, id: FrameId) -> Option<&Preview> {
+        let history = &self.sidebar.history;
+        let (frame, iteration) = history.hovered?;
+        if frame != id
+            || self.route != Route::Canvas(id.project)
+            || self.panel() != Some(Panel::History)
+            || entry
+                .project
+                .selected()
+                .is_some_and(|selected| selected != id)
+        {
+            return None;
+        }
+        history
+            .images
+            .iter()
+            .find(|(r, _)| r.id == id && r.iteration == iteration)?
+            .1
+            .as_ref()
+    }
+
+    fn current_preview(&self, entry: &Entry, id: FrameId, count: usize) -> Option<&Preview> {
         let request = PreviewRequest::new(entry, id, count)?;
         let mut fallback = None;
-        if let Some(&(previous, loaded)) = self.versions.get(&id)
-            && previous.iteration == request.iteration
-        {
+        if let Some(&(previous, loaded)) = self.versions.get(&id) {
             if loaded {
                 fallback = self.previews.get(id);
             }
@@ -150,7 +261,8 @@ impl Desktop {
             }
         }
         self.host.request(entry, request);
-        // Keep showing the same design while a different resolution loads.
+        // Keep the last paint until the worker swaps in the new revision.
+        // A failed render clears it in preview_ready.
         fallback
     }
 }

@@ -320,7 +320,7 @@ fn manual_picker_and_mcp_share_the_full_external_identity() -> Result<(), &'stat
 }
 
 #[test]
-fn review_action_never_replaces_the_link_target() {
+fn review_action_keeps_link_and_follow_in_place() -> Result<(), &'static str> {
     for width in [410., 1080.] {
         let host = Harness::default();
         let mut rt = named_canvas(
@@ -329,7 +329,9 @@ fn review_action_never_replaces_the_link_target() {
             "A long project title that fills the entire canvas toolbar",
         );
         let before = rt.find("threads");
-        assert!(before.is_some());
+        let follow = rt.find("follow-agent");
+        let (link_x, link_y) = before.ok_or("link")?;
+        let (follow_x, follow_y) = follow.ok_or("follow")?;
         rt.update(|s, _| {
             let id = ProjectId(1);
             s.library.link(id, ThreadRef::new(Provider::Codex, "a"));
@@ -340,9 +342,21 @@ fn review_action_never_replaces_the_link_target() {
         rt.update(|s, _| s.thread_response(Response::Read("a".into(), Ok(thread("a", None)))));
         rt.frame(0.016);
         rt.frame(1.);
-        assert!(rt.find("ask-agent-1-2").is_some());
         assert_eq!(rt.find("threads"), before);
+        assert_eq!(rt.find("follow-agent"), follow);
+        let (ask_x, ask_y) = rt.find("ask-agent-1-2").ok_or("review")?;
+        assert!(link_x < follow_x && follow_x < ask_x);
+        assert!((follow_y - link_y).abs() <= 1.);
+        assert!((follow_y - ask_y).abs() <= 1.);
+        for following in [true, false] {
+            rt.click("follow-agent");
+            rt.frame(0.016);
+            assert_eq!(rt.state.library.projects[0].activity.follow, following);
+            assert_eq!(rt.find("follow-agent"), follow);
+            assert!(rt.find("ask-agent-1-2").is_some());
+        }
     }
+    Ok(())
 }
 
 #[test]

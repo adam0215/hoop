@@ -119,12 +119,20 @@ fn title_drag_snaps_and_persists_once_on_release() -> Result<(), &'static str> {
             .and_then(|e| e.meta(id))
             .is_some_and(|m| m.favorite)
     );
+    assert!(rt.find("frame-1-0-info").is_none());
+    rt.click("frame-1-0-more");
+    rt.frame(0.016);
     rt.click("frame-1-0-info");
     rt.frame(0.016);
     assert!(rt.find("frame-details").is_some());
-    rt.click("frame-1-0-info");
+    rt.click("frame-1-0-more");
     rt.frame(0.016);
     assert!(rt.find("frame-details").is_none());
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Escape,
+        mods: Default::default(),
+    });
+    rt.frame(0.016);
     rt.pointer_down(60., 600.);
     rt.pointer_up(60., 600.);
     rt.frame(0.016);
@@ -210,6 +218,9 @@ fn remote_camera_change_cancels_an_unfinished_area_selection() -> Result<(), &'s
 fn frame_details_follow_the_first_zoom_frame_without_scaling() -> Result<(), &'static str> {
     let mut rt = canvas(&Recorder::default())?;
     rt.wheel_event(WheelEvent::new(30., 10.).precise(true).at(180., 250.));
+    rt.frame(0.016);
+    assert!(rt.find("frame-1-0-info").is_none());
+    rt.click("frame-1-0-more");
     rt.frame(0.016);
     rt.click("frame-1-0-info");
     rt.frame(0.016);
@@ -657,6 +668,7 @@ fn draft_follows_agent_resizes_and_survives_settings() -> Result<(), &'static st
         let entry = rt.state.library.entry(id.project).ok_or("entry")?;
         let c = entry.comments.first().ok_or("missing comment")?;
         assert_eq!(c.text, "Keep my draft");
+        assert_eq!(c.iteration, 1);
         assert_eq!(c.point, CanvasPoint { x: 80., y: 120. });
         assert_eq!(c.area, area.then_some((20., 30.)));
         assert!(matches!(host.0.borrow().last(), Some(Change::Comment(_))));

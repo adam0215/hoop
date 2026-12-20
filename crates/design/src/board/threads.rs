@@ -28,42 +28,51 @@ pub struct Choice {
 }
 
 impl Chrome {
-    pub(super) fn connection<S: Controls>(&self, view: &ThreadView<'_>, compact: bool) -> rune::El {
+    pub(super) fn connection<S: Controls>(
+        &self,
+        view: &ThreadView<'_>,
+        compact: bool,
+        follow: rune::El,
+    ) -> rune::El {
         let id = view.project;
         let generation = view.generation;
-        let mut group = row().center_y().gap(4.).child(
-            el().key("threads")
-                .label(if view.provider.is_some() {
-                    "Linked thread"
-                } else {
-                    "Link thread"
-                })
-                .role("button")
-                .focusable(true)
-                .cursor(Cursor::Pointer)
-                .size(BUTTON_SIZE, BUTTON_SIZE)
-                .radius(corners::CONTROL)
-                .hover_fill(self.hover)
-                .center()
-                .on_hover(move |s: &mut S| s.act(Action::Lookup(id)))
-                .live_tip::<S>(Subject::Thread(id), rune::Side::Bottom)
-                .on_press(|s: &mut S| s.act(Action::Threads))
-                .child(
-                    if view.provider.is_some() {
-                        Symbol::Link
+        let mut group = row()
+            .center_y()
+            .gap(4.)
+            .child(
+                el().key("threads")
+                    .label(if view.provider.is_some() {
+                        "Linked thread"
                     } else {
-                        Symbol::AddLink
-                    }
-                    .draw(
-                        18.,
+                        "Link thread"
+                    })
+                    .role("button")
+                    .focusable(true)
+                    .cursor(Cursor::Pointer)
+                    .size(BUTTON_SIZE, BUTTON_SIZE)
+                    .radius(corners::CONTROL)
+                    .hover_fill(self.hover)
+                    .center()
+                    .on_hover(move |s: &mut S| s.act(Action::Lookup(id)))
+                    .live_tip::<S>(Subject::Thread(id), rune::Side::Bottom)
+                    .on_press(|s: &mut S| s.act(Action::Threads))
+                    .child(
                         if view.provider.is_some() {
-                            self.fg
+                            Symbol::Link
                         } else {
-                            self.muted
-                        },
+                            Symbol::AddLink
+                        }
+                        .draw(
+                            18.,
+                            if view.provider.is_some() {
+                                self.fg
+                            } else {
+                                self.muted
+                            },
+                        ),
                     ),
-                ),
-        );
+            )
+            .child(follow);
         if let Some(action) = view.action {
             let mut button = row()
                 .key(format!("ask-agent-{}-{generation}", id.0))

@@ -35,7 +35,7 @@ fn review_from_creation_to_resolution() -> Result<(), String> {
     invoke("register_user", json!({"name":"Ari Lee"}))?;
     let created = invoke("create_project", json!({"name":"Paper"}))?;
     assert_eq!(created["structuredContent"]["project"], 1);
-    let source = r#"return '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="90"><rect width="100" height="90" fill="red"/></svg>'"#;
+    let source = r#"export default function App(){return <div className="h-screen bg-[red]" />}"#;
     let commit = invoke(
         "commit_frames",
         json!({
@@ -289,13 +289,12 @@ fn upload_limits_and_timeout_leave_worker_ready_for_ping() -> io::Result<()> {
 fn recovery_reads_unsaved_designs_but_blocks_changes_and_navigation() -> Result<(), String> {
     let mut library = Library::default();
     library.add(details("Recovery".into()));
-    let frame = json!({"x":0,"y":0,"width":200,"height":120,"content":"return original()"});
-    tools::run(
-        json!({"name":"commit_frames","arguments":{"project":1,"message":"Unsaved","edits":[frame]}}),
-        &mut library,
-        drop,
-        details,
-    )?;
+    let source = "export default () => <div>Original</div>";
+    let input = json!({"edits":[{"x":0,"y":0,"width":200,"height":120,"content":source}]});
+    let id = hoop_core::ProjectId(1);
+    library
+        .commit(id, tools::edits(&input, id)?, "Unsaved", 1)
+        .ok_or("commit")?;
     let renderer = Renderer::default();
     let recover = |name: &str, args: Value| {
         call(
@@ -308,7 +307,7 @@ fn recovery_reads_unsaved_designs_but_blocks_changes_and_navigation() -> Result<
     };
     let args = json!({"project":1,"frame":0});
     let result = recover("get_frame", args.clone())?;
-    assert_eq!(result["structuredContent"]["content"], "return original()");
+    assert_eq!(result["structuredContent"]["content"], source);
     assert_eq!(result["structuredContent"]["saving_failed"], true);
     let session = recover("list_tabs", json!({}))?;
     assert_eq!(session["structuredContent"]["saving_failed"], true);
@@ -320,7 +319,7 @@ fn recovery_reads_unsaved_designs_but_blocks_changes_and_navigation() -> Result<
         ("delete_comment", json!({"comment":1})),
         (
             "commit_frames",
-            json!({"project":1,"edits":[frame],"message":"Edit"}),
+            json!({"project":1,"edits":input["edits"],"message":"Edit"}),
         ),
     ] {
         assert!(matches!(recover(name,args), Err(e) if e.starts_with("Saving stopped")));

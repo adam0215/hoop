@@ -1,7 +1,7 @@
 //! Render the restored viewport while the native window is being created.
 //! The same queue stays alive for later navigation and edits.
 use hoop_core::{
-    Camera, FrameId, Project,
+    Bounds, Camera, FrameId, Project,
     library::{Entry, Metadata},
 };
 use hoop_design::Preview;
@@ -35,35 +35,47 @@ struct Cached {
 
 struct Job {
     request: PreviewRequest,
-    source: String,
+    source: Metadata,
     width: u32,
     height: u32,
 }
 
 impl Job {
     fn new(entry: &Entry, request: PreviewRequest) -> Option<Self> {
-        Self::from_frame(&entry.project, entry.meta(request.id)?, request)
+        let id = request.id;
+        let meta = entry.meta(id)?;
+        if request.iteration == meta.iteration {
+            Some(Self::from_frame(
+                entry.project.frame(id)?.bounds,
+                meta,
+                request,
+            ))
+        } else {
+            let version = entry.version(id, request.iteration)?;
+            Some(Self::from_frame(version.bounds, &version.meta, request))
+        }
     }
 
-    fn from_frame(project: &Project, meta: &Metadata, request: PreviewRequest) -> Option<Self> {
-        let (_, w, h) = project.frame(request.id)?.bounds.geometry();
-        Some(Self {
+    fn from_frame(bounds: Bounds, meta: &Metadata, request: PreviewRequest) -> Self {
+        let (_, w, h) = bounds.geometry();
+        Self {
             request,
-            source: meta.content.clone(),
+            source: meta.clone(),
             width: w.round() as u32,
             height: h.round() as u32,
-        })
+        }
     }
 
     fn key(&self, library: u64) -> u64 {
         // Bump the format tag when the renderer changes.
         let mut hash = DefaultHasher::new();
         (
-            "rgba-v1",
+            "tsx-rgba-v1",
             env!("CARGO_PKG_VERSION"),
             library,
             self.request.id,
-            &self.source,
+            &self.source.content,
+            &self.source.dependencies,
             self.width,
             self.height,
             self.request.target,
@@ -83,8 +95,13 @@ impl Job {
     }
 
     fn render(&self) -> Option<Arc<hoop_runtime::Preview>> {
-        match hoop_runtime::Renderer::default().render_at(
-            &self.source,
+        let document = hoop_runtime::document(
+            self.request.id.number,
+            &self.source.content,
+            &self.source.dependencies,
+        );
+        match hoop_runtime::Renderer::default().web(
+            document,
             self.width,
             self.height,
             self.request.target,
@@ -184,7 +201,7 @@ impl Worker {
             .filter_map(|(id, count)| {
                 let meta = metadata.get(&id)?;
                 let request = PreviewRequest::for_frame(project, id, meta.iteration, count)?;
-                Job::from_frame(project, meta, request)
+                Some(Job::from_frame(project.frame(id)?.bounds, meta, request))
             })
             .collect();
         (!jobs.is_empty()).then(|| Self::spawn(status, jobs, move || library.and_then(open_cache)))
@@ -327,7 +344,7 @@ mod tests {
                 target: (64, 64),
                 iteration: 1,
             },
-            source: String::new(),
+            source: Metadata::default(),
             width: 128,
             height: 128,
         }
@@ -338,9 +355,14 @@ mod tests {
         let mut job = job();
         let original = job.key(1);
         assert_ne!(original, job.key(2));
-        job.source.push_str("return '<svg/>'");
+        job.source.content = "export default () => <div/>".into();
         assert_ne!(original, job.key(1));
-        job.source.clear();
+        job.source.content = "".into();
+        job.source
+            .dependencies
+            .insert("tokens.ts".into(), "export const tone = 'red'".into());
+        assert_ne!(original, job.key(1));
+        job.source.dependencies.clear();
         job.request.target = (32, 32);
         assert_ne!(original, job.key(1));
         job.request.target = (64, 64);
@@ -356,12 +378,19 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let path = std::env::temp_dir().join(format!("hoop-stale-{}.sqlite", std::process::id()));
         let mut db = PreviewCache::open(&path)?;
-        let key = job().key(1);
+        let mut job = job();
+        job.source.content =
+            "import Swatch from '../components/Swatch'; export default Swatch".into();
+        job.source.dependencies.insert(
+            "components/Swatch.tsx".into(),
+            "export default () => <div className='h-screen' style={{background:'red'}}/>".into(),
+        );
+        let key = job.key(1);
         db.put(key, &vec![0; 64 * 64 * 4])?;
-        let mut worker = Worker::spawn(Default::default(), vec![job()], move || {
+        let mut worker = Worker::spawn(Default::default(), vec![job], move || {
             Some(Cache { library: 1, db })
         });
-        let timeout = Duration::from_secs(5);
+        let timeout = Duration::from_secs(30);
         let cached = worker.ready.recv_timeout(timeout)?;
         assert!(cached.provisional && cached.image.is_some());
         assert!(worker.ready.try_recv().is_err());
@@ -381,7 +410,10 @@ mod tests {
             Err(mpsc::RecvTimeoutError::Disconnected)
         ));
         let db = PreviewCache::open(&path)?;
-        assert_eq!(db.get(key, 64 * 64 * 4), Some(vec![255; 64 * 64 * 4]));
+        assert_eq!(
+            db.get(key, 64 * 64 * 4),
+            Some([255, 0, 0, 255].repeat(64 * 64))
+        );
         drop(db);
         std::fs::remove_file(path)?;
         Ok(())

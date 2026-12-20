@@ -5,13 +5,16 @@ pub use cache::PreviewCache;
 use rusqlite::{Connection, Error, ErrorCode, Result};
 use std::{path::Path, time::Duration};
 
+mod blobs;
 pub struct Store {
+    blobs: blobs::Blobs,
     connection: Connection,
 }
 
 impl Store {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
+        let blobs = blobs::Blobs::new(path);
         let connection = Connection::open(path)?;
         // Each desktop keeps its own snapshot and allocates IDs from it. Take the
         // lock before loading, and keep it between transactions until close.
@@ -31,7 +34,7 @@ impl Store {
                 error
             })?;
         connection.pragma_update(None, "foreign_keys", true)?;
-        Ok(Self { connection })
+        Ok(Self { connection, blobs })
     }
 
     /// SQLite resolves URI filenames and returns no file for memory and temporary databases.

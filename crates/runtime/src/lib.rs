@@ -1,317 +1,398 @@
-//! Shared, bounded preview worker for the desktop and MCP. Call from a background
-//! task: a cache miss runs a JS/TS function body returning an SVG string.
-//! The guest has no host bindings, module loader, filesystem, network or DOM.
-use oxc_allocator::Allocator;
-use oxc_codegen::Codegen;
-use oxc_parser::Parser;
-use oxc_semantic::SemanticBuilder;
-use oxc_span::SourceType;
-use oxc_transformer::{TransformOptions, Transformer};
-use resvg::{tiny_skia, usvg};
-use rquickjs::{Context, Runtime};
+//! One lazy browser worker shared by desktop and MCP. Only call from background threads.
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
-    path::Path,
+    io::{self, BufRead, BufReader, BufWriter, Cursor, Read, Write},
+    process::{Child, Command, Stdio},
     sync::{
-        Arc, OnceLock,
-        mpsc::{SyncSender, sync_channel},
+        Arc, Mutex, OnceLock,
+        mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
     },
+    thread,
     time::{Duration, Instant},
 };
 
 #[derive(Debug)]
 pub struct Preview {
     pub png: Vec<u8>,
-    /// Straight alpha, row-major.
     pub rgba: Vec<u8>,
 }
 type Output = Result<Arc<Preview>, String>;
-struct Job {
-    source: String,
-    size: (u32, u32),
-    target: (u32, u32),
-    reply: SyncSender<Output>,
-}
 
-#[derive(Clone)]
-pub struct Renderer {
-    queue: Result<SyncSender<Job>, String>,
-}
-
-impl Default for Renderer {
-    fn default() -> Self {
-        static QUEUE: OnceLock<Result<SyncSender<Job>, String>> = OnceLock::new();
-        let queue = QUEUE.get_or_init(|| {
-            let (tx, rx) = sync_channel::<Job>(4);
-            std::thread::Builder::new()
-                .name("hoop-preview".into())
-                .stack_size(32 << 20)
-                .spawn(move || {
-                    let mut worker = Worker::new();
-                    for job in rx {
-                        let _ = job.reply.send(worker.run(job.source, job.size, job.target));
-                    }
-                })
-                .map_err(|e| e.to_string())?;
-            Ok(tx)
-        });
-        Self {
-            queue: queue.clone(),
-        }
-    }
-}
-
-impl Renderer {
-    pub fn render(&self, source: &str, width: u32, height: u32) -> Output {
-        self.render_at(source, width, height, (width, height))
-    }
-
-    /// Downsample at rasterization time. The frame program and SVG layout
-    /// always receive the original dimensions, even for a small preview.
-    pub fn render_at(&self, source: &str, width: u32, height: u32, target: (u32, u32)) -> Output {
-        if !(1..=8192).contains(&width) || !(1..=8192).contains(&height) || width * height > 1 << 24
-        {
-            return Err("Invalid frame dimensions (limit 8192 per side and 16 megapixels)".into());
-        }
-        if !(1..=width).contains(&target.0) || !(1..=height).contains(&target.1) {
-            return Err("Invalid preview dimensions".into());
-        }
-        if source.len() > 65536 {
-            return Err("Frame source exceeds 64 KiB".into());
-        }
-        let (reply, result) = sync_channel(1);
-        self.queue
-            .as_ref()
-            .map_err(Clone::clone)?
-            .send(Job {
-                source: source.into(),
-                size: (width, height),
-                target,
-                reply,
-            })
-            .map_err(|_| "Preview worker unavailable")?;
-        result.recv().map_err(|_| "Preview worker stopped")?
-    }
-}
-
-struct Cached {
-    source: String,
-    size: (u32, u32),
-    target: (u32, u32),
-    js: Arc<str>,
-    preview: Arc<Preview>,
-}
+// Allow cold startup in addition to the worker's 12 s JavaScript timer.
+// That timer cannot run during synchronous type checking or blocked pipe I/O.
+const WORKER_TIMEOUT: Duration = Duration::from_secs(15);
+// A maximum-size 16-megapixel RGBA preview takes about 86 MiB in base64.
+const MAX_REPLY: u64 = 128 << 20;
 
 struct Worker {
-    fonts: usvg::FontdbResolver,
-    recent: VecDeque<Cached>,
+    child: Child,
+    input: SyncSender<Value>,
+    replies: Receiver<io::Result<Value>>,
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        // Killing Node closes its pipes. Never join a blocked I/O thread here:
+        // a descendant might still have an inherited pipe handle.
+        if self.child.kill().is_ok() {
+            let _ = self.child.wait();
+        } else {
+            let _ = self.child.try_wait();
+        }
+    }
 }
 
 impl Worker {
-    fn new() -> Self {
-        Self {
-            fonts: usvg::FontdbResolver::new(|| {
-                // Some fontconfig aliases point at unavailable families. Resolve
-                // generic names against the faces actually installed.
-                let mut db = usvg::fontdb::Database::new();
-                db.load_system_fonts();
-                let available = |name: &&str| {
-                    db.faces()
-                        .any(|face| face.families.iter().any(|f| f.0 == *name))
-                };
-                let sans = [
-                    "Helvetica Neue",
-                    "Arial",
-                    "Liberation Sans",
-                    "DejaVu Sans",
-                    "Noto Sans",
-                ]
-                .into_iter()
-                .find(available);
-                let serif = [
-                    "Times New Roman",
-                    "Liberation Serif",
-                    "DejaVu Serif",
-                    "Noto Serif",
-                ]
-                .into_iter()
-                .find(available);
-                if let Some(name) = sans {
-                    db.set_sans_serif_family(name);
-                }
-                if let Some(name) = serif.or(sans) {
-                    db.set_serif_family(name);
-                }
-                db
-            }),
-            recent: VecDeque::new(),
-        }
+    fn new() -> Result<Self, String> {
+        let dir = std::env::var_os("HOOP_WEB_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web"));
+        Self::spawn(
+            Command::new("node")
+                .current_dir(dir)
+                .arg("--max-old-space-size=512")
+                .arg("worker.mjs"),
+        )
     }
 
-    fn run(&mut self, source: String, size: (u32, u32), target: (u32, u32)) -> Output {
-        if let Some(i) = self
-            .recent
-            .iter()
-            .position(|e| e.size == size && e.target == target && e.source == source)
-            && let Some(entry) = self.recent.remove(i)
-        {
-            let preview = entry.preview.clone();
-            self.recent.push_front(entry);
-            return Ok(preview);
-        }
-        let mut pixels = tiny_skia::Pixmap::new(target.0, target.1).ok_or("Invalid image size")?;
-        let js = if source.trim().is_empty() {
-            pixels.fill(tiny_skia::Color::WHITE);
-            Arc::from("")
-        } else {
-            let js = match self.recent.iter().find(|e| e.source == source) {
-                Some(e) => e.js.clone(),
-                None => Arc::from(compile(&source)?),
-            };
-            let svg = execute(&js, size)?;
-            paint(&self.fonts, &svg, size, &mut pixels)?;
-            js
+    fn spawn(command: &mut Command) -> Result<Self, String> {
+        let (input, requests) = mpsc::sync_channel::<Value>(1);
+        let (output, replies) = mpsc::sync_channel(1);
+        let child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("Cannot start Hoop web worker: {e}"))?;
+        // Own the process before any fallible setup so failures also reap it.
+        let mut worker = Self {
+            child,
+            input,
+            replies,
         };
-        let png = pixels.encode_png().map_err(|e| e.to_string())?;
-        let preview = Arc::new(Preview {
-            png,
-            rgba: pixels.take_demultiplied(),
-        });
-        self.recent.push_front(Cached {
-            source,
-            size,
+        let mut stdin = BufWriter::new(worker.child.stdin.take().ok_or("Missing worker input")?);
+        let mut reader = BufReader::new(worker.child.stdout.take().ok_or("Missing worker output")?);
+        thread::Builder::new()
+            .name("Hoop web worker I/O".into())
+            .spawn(move || {
+                for request in requests {
+                    let reply = exchange(&mut stdin, &mut reader, &request);
+                    if output.send(reply).is_err() {
+                        break;
+                    }
+                }
+            })
+            .map_err(|e| format!("Cannot start web worker I/O: {e}"))?;
+        Ok(worker)
+    }
+
+    fn send(&mut self, request: &Value, deadline: Instant) -> Result<Value, String> {
+        let request = request.clone();
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .ok_or("Web worker timed out")?;
+        self.input
+            .try_send(request)
+            .map_err(|_| "Web worker stopped")?;
+        self.replies
+            .recv_timeout(remaining)
+            .map_err(|e| match e {
+                RecvTimeoutError::Timeout => "Web worker timed out",
+                RecvTimeoutError::Disconnected => "Web worker stopped",
+            })?
+            .map_err(|e| e.to_string())
+    }
+}
+
+fn exchange(
+    input: &mut impl Write,
+    output: &mut impl BufRead,
+    request: &Value,
+) -> io::Result<Value> {
+    serde_json::to_writer(&mut *input, request)?;
+    input.write_all(b"\n")?;
+    input.flush()?;
+    let mut line = Vec::new();
+    if output.take(MAX_REPLY).read_until(b'\n', &mut line)? == 0 {
+        return Err(io::Error::other(
+            "Web worker timed out or exited. Check Node, npm ci and Chromium.",
+        ));
+    }
+    if !line.ends_with(b"\n") {
+        return Err(io::Error::other(
+            "Incomplete or oversized web worker response",
+        ));
+    }
+    Ok(serde_json::from_slice(&line)?)
+}
+
+struct Cached {
+    key: Value,
+    bytes: usize,
+    image: Arc<Preview>,
+}
+#[derive(Default)]
+struct Pool {
+    worker: Option<Worker>,
+    recent: VecDeque<Cached>,
+    bytes: usize,
+}
+impl Pool {
+    fn call(&mut self, request: &Value) -> Result<Value, String> {
+        self.call_with(request, WORKER_TIMEOUT, Worker::new)
+    }
+
+    fn call_with(
+        &mut self,
+        request: &Value,
+        timeout: Duration,
+        start: impl FnOnce() -> Result<Worker, String>,
+    ) -> Result<Value, String> {
+        // A failed exchange invalidates this pair of pipes. Never retry an
+        // input event or let a late response satisfy the next request.
+        let deadline = Instant::now() + timeout;
+        let mut worker = match self.worker.take() {
+            Some(worker) => worker,
+            None => start()?,
+        };
+        let mut result = worker.send(request, deadline)?;
+        let reply = if let Some(message) = result["error"].as_str() {
+            // A reported project error leaves the protocol in sync.
+            Err(message.to_owned())
+        } else if let Some(data) = result.get_mut("data") {
+            Ok(data.take())
+        } else {
+            return Err("Invalid web worker response".into());
+        };
+        self.worker = Some(worker);
+        reply
+    }
+}
+#[derive(Clone)]
+pub struct Renderer(&'static Mutex<Pool>);
+impl Default for Renderer {
+    fn default() -> Self {
+        static POOL: OnceLock<Mutex<Pool>> = OnceLock::new();
+        Self(POOL.get_or_init(Default::default))
+    }
+}
+impl Renderer {
+    /// An independent queue keeps pointer input responsive during bulk validation.
+    pub fn live() -> Self {
+        static LIVE: OnceLock<Mutex<Pool>> = OnceLock::new();
+        Self(LIVE.get_or_init(Default::default))
+    }
+
+    pub fn request(&self, request: &Value) -> Result<Value, String> {
+        self.0.lock().map_err(|_| "Renderer stopped")?.call(request)
+    }
+    pub fn render(&self, source: &str, width: u32, height: u32) -> Output {
+        self.render_at(source, width, height, (width, height))
+    }
+    pub fn render_at(&self, source: &str, width: u32, height: u32, target: (u32, u32)) -> Output {
+        if source.len() > 65536 {
+            return Err("Source exceeds 64 KiB".into());
+        }
+        let source = if source.is_empty() {
+            "export default function Empty(){return null}"
+        } else {
+            source
+        };
+        self.web(
+            json!({"entry":"frames/0.tsx","files":{"frames/0.tsx":source}}),
+            width,
+            height,
             target,
-            js,
-            preview: preview.clone(),
-        });
-        let mut bytes = 0;
-        let keep = self
-            .recent
-            .iter()
-            .take(128)
-            .take_while(|e| {
-                bytes += e.source.capacity()
-                    + e.js.len()
-                    + e.preview.png.capacity()
-                    + e.preview.rgba.capacity();
-                bytes <= 96 << 20
-            })
-            .count();
-        self.recent.truncate(keep);
-        Ok(preview)
+        )
     }
-}
-
-fn compile(source: &str) -> Result<String, String> {
-    let arena = Allocator::default();
-    let body = format!("function variant(width, height) {{\n{source}\n}}");
-    let parsed = Parser::new(&arena, &body, SourceType::ts()).parse();
-    if let Some(error) = parsed.diagnostics.first() {
-        return Err(format!("Invalid frame code: {error}"));
+    pub fn web(&self, document: Value, width: u32, height: u32, target: (u32, u32)) -> Output {
+        self.capture(document, width, height, target)?
+            .ok_or_else(|| "Missing preview".into())
     }
-    let mut program = parsed.program;
-    let semantic = SemanticBuilder::new().build(&program);
-    if let Some(error) = semantic.diagnostics.first() {
-        return Err(format!("Invalid frame code: {error}"));
+    pub fn live_pixels(
+        &self,
+        mut document: Value,
+        w: u32,
+        h: u32,
+    ) -> Result<Option<Arc<Preview>>, String> {
+        document["changesOnly"] = true.into();
+        self.capture(document, w, h, (w, h))
     }
-    let result = Transformer::new(
-        &arena,
-        Path::new("variant.ts"),
-        &TransformOptions::default(),
-    )
-    .build_with_scoping(semantic.semantic.into_scoping(), &mut program);
-    if let Some(error) = result.diagnostics.first() {
-        return Err(format!("Cannot transform frame: {error}"));
-    }
-    Ok(Codegen::new().build(&program).code)
-}
-
-fn execute(js: &str, (width, height): (u32, u32)) -> Result<String, String> {
-    // Drop the whole heap after each miss, including pending jobs and guest globals.
-    let vm = Runtime::new().map_err(|e| e.to_string())?;
-    vm.set_memory_limit(16 << 20);
-    vm.set_max_stack_size(512 << 10);
-    let deadline = Instant::now() + Duration::from_millis(200);
-    vm.set_interrupt_handler(Some(Box::new(move || Instant::now() >= deadline)));
-    let context = Context::full(&vm).map_err(|e| e.to_string())?;
-    let svg = context
-        .with(|ctx| ctx.eval::<String, _>(format!("{js}\nvariant({width}, {height})")))
-        .map_err(|e| {
-            if Instant::now() >= deadline {
-                "Frame execution timed out".into()
-            } else {
-                format!("Frame must return an SVG string: {e}")
-            }
-        })?;
-    if svg.len() > 1 << 20 {
-        return Err("SVG exceeds 1 MiB".into());
-    }
-    Ok(svg)
-}
-
-fn paint(
-    fonts: &usvg::FontdbResolver,
-    svg: &str,
-    size: (u32, u32),
-    pixels: &mut tiny_skia::Pixmap,
-) -> Result<(), String> {
-    use usvg::roxmltree::{Document, ParsingOptions};
-    let doc = Document::parse_with_options(
-        svg,
-        ParsingOptions {
-            nodes_limit: 8192,
-            ..Default::default()
-        },
-    )
-    .map_err(|e| format!("Invalid SVG: {e}"))?;
-    if !doc
-        .root_element()
-        .has_tag_name(("http://www.w3.org/2000/svg", "svg"))
-    {
-        return Err("Expected <svg xmlns=\"http://www.w3.org/2000/svg\">".into());
-    }
-    for node in doc.descendants() {
-        let tag = node.tag_name().name();
-        if node.has_attribute("filter")
-            || node.attribute("style").is_some_and(|css| {
-                css.split(';').any(|declaration| {
-                    declaration
-                        .split_once(':')
-                        .is_some_and(|(key, _)| key.trim().eq_ignore_ascii_case("filter"))
-                })
-            })
+    fn capture(
+        &self,
+        mut document: Value,
+        width: u32,
+        height: u32,
+        target: (u32, u32),
+    ) -> Result<Option<Arc<Preview>>, String> {
+        if !(1..=8192).contains(&width)
+            || !(1..=8192).contains(&height)
+            || width * height > 1 << 24
+            || !(1..=width).contains(&target.0)
+            || !(1..=height).contains(&target.1)
         {
-            return Err("Unsupported SVG filter".into());
+            return Err("Invalid frame dimensions".into());
         }
-        if matches!(
-            tag,
-            "filter" | "use" | "pattern" | "image" | "foreignObject" | "script" | "marker"
-        ) {
-            return Err(format!("Unsupported SVG element: {tag}"));
+        document["width"] = width.into();
+        document["height"] = height.into();
+        document["target"] = json!(target);
+        let mut pool = self.0.lock().map_err(|_| "Renderer stopped")?;
+        let cacheable = document["session"].is_null();
+        if cacheable
+            && let Some(i) = pool.recent.iter().position(|v| v.key == document)
+            && let Some(hit) = pool.recent.remove(i)
+        {
+            let image = hit.image.clone();
+            pool.recent.push_back(hit);
+            return Ok(Some(image));
+        }
+        let data = pool.call(&document)?;
+        if data.is_null() {
+            return Ok(None);
+        }
+        let png = STANDARD
+            .decode(data.as_str().ok_or("Missing preview")?)
+            .map_err(|e| e.to_string())?;
+        let image = Arc::new(Preview {
+            rgba: decode(&png, target)?,
+            png,
+        });
+        if cacheable {
+            let bytes = image.png.len() + image.rgba.len() + document.to_string().len();
+            pool.bytes += bytes;
+            pool.recent.push_back(Cached {
+                key: document,
+                bytes,
+                image: image.clone(),
+            });
+            while (pool.recent.len() > 128 || pool.bytes > 96 << 20)
+                && let Some(item) = pool.recent.pop_front()
+            {
+                pool.bytes -= item.bytes
+            }
+        }
+        Ok(Some(image))
+    }
+}
+fn decode(bytes: &[u8], target: (u32, u32)) -> Result<Vec<u8>, String> {
+    let mut reader = png::Decoder::new(Cursor::new(bytes))
+        .read_info()
+        .map_err(|e| e.to_string())?;
+    let mut raw = vec![0; reader.output_buffer_size().ok_or("Oversized PNG")?];
+    let frame = reader.next_frame(&mut raw).map_err(|e| e.to_string())?;
+    let channels = match frame.color_type {
+        png::ColorType::Rgb => 3,
+        png::ColorType::Rgba => 4,
+        png::ColorType::Grayscale | png::ColorType::Indexed | png::ColorType::GrayscaleAlpha => {
+            return Err("Expected RGB preview".into());
+        }
+    };
+    let (w, h) = (target.0 as usize, target.1 as usize);
+    let mut pixels = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        let row = (y * frame.height as usize / h) * frame.width as usize;
+        for x in 0..w {
+            let offset = (row + x * frame.width as usize / w) * channels;
+            pixels.extend_from_slice(&raw[offset..offset + 3]);
+            pixels.push(if channels == 4 { raw[offset + 3] } else { 255 });
         }
     }
-    let options = usvg::Options {
-        max_depth: 64,
-        font_family: "sans-serif".into(),
-        default_size: usvg::Size::from_wh(size.0 as f32, size.1 as f32).ok_or("Invalid size")?,
-        ..Default::default()
-    };
-    let resolvers = usvg::Resolvers {
-        font: fonts,
-        image_href: usvg::ImageHrefResolver {
-            resolve_data: Box::new(|_, _, _, _| None),
-            resolve_string: Box::new(|_, _, _| None),
-        },
-    };
-    let tree = usvg::Tree::from_xmltree(&doc, &options, &resolvers).map_err(|e| e.to_string())?;
-    // CSS functions can create filters even in documents without a filter element.
-    if !tree.filters().is_empty() {
-        return Err("Unsupported SVG filter".into());
+    Ok(pixels)
+}
+
+pub fn document(
+    number: u64,
+    source: &str,
+    deps: &std::collections::BTreeMap<String, Arc<str>>,
+) -> Value {
+    let entry = format!("frames/{number}.tsx");
+    let mut files = serde_json::Map::new();
+    for (name, source) in deps {
+        files.insert(name.clone(), Value::String(source.to_string()));
     }
-    let transform = tiny_skia::Transform::from_scale(
-        pixels.width() as f32 / tree.size().width(),
-        pixels.height() as f32 / tree.size().height(),
-    );
-    resvg::render(&tree, transform, &mut pixels.as_mut());
-    Ok(())
+    let source = if source.is_empty() {
+        "export default function Empty(){return null}"
+    } else {
+        source
+    };
+    files.insert(entry.clone(), Value::String(source.into()));
+    json!({"entry":entry,"files":files})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Pool, WORKER_TIMEOUT, Worker};
+    use serde_json::{Value, json};
+    use std::{
+        process::Command,
+        time::{Duration, Instant},
+    };
+
+    // Real pipes, no browser or project files. Block Node's event loop just
+    // like a synchronous checker, with a fallback exit if the test regresses.
+    fn fixture() -> Result<Worker, String> {
+        Worker::spawn(Command::new("node").arg("-e").arg(
+            r#"
+            const {writeSync} = require('node:fs');
+            const lines = require('node:readline').createInterface({input: process.stdin});
+            let count = 0;
+            lines.on('line', line => {
+                const op = JSON.parse(line).op;
+                count++;
+                if (op === 'invalid') return writeSync(1, '{"error":"TS error"}\n');
+                if (op === 'malformed') return writeSync(1, '{}\n');
+                if (op === 'exit') process.exit(1);
+                if (op === 'validate') writeSync(1, '{"data":');
+                else writeSync(1, JSON.stringify({data: count}) + '\n');
+                if (op === 'validate' || op === 'stop-reading') {
+                    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 6000);
+                    process.exit(1);
+                }
+            });
+        "#,
+        ))
+    }
+
+    fn assert_timeout(first: &str, request: Value) -> Result<(), String> {
+        let mut pool = Pool::default();
+        assert_eq!(
+            pool.call_with(&json!({"op":first}), WORKER_TIMEOUT, fixture)?,
+            1
+        );
+        let start = Instant::now();
+        let reply = pool.call_with(&request, Duration::from_millis(500), fixture);
+        assert!(
+            start.elapsed() < Duration::from_secs(3),
+            "elapsed {:?}, reply {reply:?}",
+            start.elapsed()
+        );
+        assert_eq!(reply, Err("Web worker timed out".into()));
+        assert!(pool.worker.is_none());
+        assert_eq!(pool.call_with(&json!({}), WORKER_TIMEOUT, fixture)?, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn wall_timeout_interrupts_partial_reply_and_restarts() -> Result<(), String> {
+        assert_timeout("ready", json!({"op":"validate"}))
+    }
+
+    #[test]
+    fn wall_timeout_interrupts_full_input_pipe_and_restarts() -> Result<(), String> {
+        assert_timeout("stop-reading", json!({"source":"x".repeat(4 << 20)}))
+    }
+
+    #[test]
+    fn only_transport_failures_discard_the_worker() -> Result<(), String> {
+        let mut pool = Pool::default();
+        let mut call = |op| pool.call_with(&json!({"op":op}), WORKER_TIMEOUT, fixture);
+        assert_eq!(call("invalid"), Err("TS error".into()));
+        assert_eq!(call("ready")?, 2);
+        assert!(call("malformed").is_err());
+        assert_eq!(call("ready")?, 1);
+        assert!(call("exit").is_err());
+        assert_eq!(call("ready")?, 1);
+        Ok(())
+    }
 }

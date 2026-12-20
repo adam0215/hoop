@@ -193,10 +193,11 @@ pub(super) fn list() -> Vec<Value> {
     );
     add(
         "commit_frames",
-        "Submit one atomic batch. Omit frame to create (requires x,y,width,height), supply frame to update. Geometry uses all four fields together. Optional name and content. Content is a JS/TS function body (64 KiB max) given width,height returning a standalone SVG string. No DOM, imports or external resources. Once per affected frame, increase iteration and log message.",
+        "Submit one atomic batch. Omit frame to create (requires x,y,width,height), supply frame to update. Geometry uses all four fields together. Optional name and content. Content is a TSX module (64 KiB max) with a default React component, Tailwind 4 and project imports. Once per affected frame, increase iteration and log message.",
         json!({"project":id,"message":text,"edits":{"type":"array","items":edit,"minItems":1,"maxItems":64}}),
         &["project", "message", "edits"],
     );
+    super::workspace::register(&mut add);
     tools
 }
 
@@ -306,6 +307,8 @@ fn describe(e: &Entry, f: &Frame) -> Value {
     json!({
         "project": f.id.project.0, "frame": f.id.number, "name": e.project.frame_name(f.id),
         "x": p.x, "y": p.y, "width": w, "height": h,
+        "path":hoop_core::workspace::path(f.id),"breakpoints":m.map(|m|&m.breakpoints),
+        "pinned_dependencies":m.is_some_and(|m|m.pinned),
         "favorite": m.is_some_and(|m| m.favorite),
         "created": m.map(|m| m.created), "updated": m.map(|m| m.updated),
         "iteration": m.map_or(0, |m| m.iteration)
@@ -317,7 +320,7 @@ fn comments(lib: &Library, e: &Entry, frame: Option<u64>, solved: Option<bool>) 
         .filter(|c| frame.is_none_or(|f| f==c.frame.number) && solved.is_none_or(|s|s==c.solved))
         .enumerate()
         .map(|(i,c)| json!({
-            "number": i+1, "comment": c.id, "project": c.frame.project.0,
+            "iteration":c.iteration,"number": i+1, "comment": c.id, "project": c.frame.project.0,
             "frame": c.frame.number, "name": e.project.frame_name(c.frame),
             "created": c.created, "author": c.author.and_then(|id|lib.users.get(&id)).map(|u|&u.name),
             "author_id": c.author.map(|id|id.0), "solved": c.solved, "text": c.text,
@@ -369,16 +372,25 @@ fn projects(lib: &Library) -> Value {
     })
 }
 
-pub(super) fn recover(params: &Value, lib: &Library) -> Result<Output, String> {
+pub(super) fn recover(
+    params: &Value,
+    phase: &super::workspace::Phase,
+    lib: &Library,
+) -> Result<Output, String> {
+    use super::workspace::{self, Phase};
     let v = &params["arguments"];
-    let mut out = match string(params, "name")? {
-        "list_projects" => Output::from(projects(lib)),
-        "list_tabs" => Output::from(tabs(lib)),
-        tool @ ("list_frames"
-        | "list_changes"
-        | "list_comments"
-        | "get_frame"
-        | "get_annotated_frame") => query(tool, v, lib, ProjectId(int(v, "project")?))?,
+    let mut out = match (phase, string(params, "name")?) {
+        (Phase::Read, tool) if workspace::discovery(tool) => workspace::snapshot(v, lib)?,
+        (Phase::Normal, "list_projects") => Output::from(projects(lib)),
+        (Phase::Normal, "list_tabs") => Output::from(tabs(lib)),
+        (
+            Phase::Normal,
+            tool @ ("list_frames"
+            | "list_changes"
+            | "list_comments"
+            | "get_frame"
+            | "get_annotated_frame"),
+        ) => query(tool, v, lib, ProjectId(int(v, "project")?))?,
         _ => return Err("Saving stopped. Copy recent changes before restarting Hoop.".into()),
     };
     out.data["saving_failed"] = json!(true);
@@ -429,14 +441,18 @@ fn query(tool: &str, v: &Value, lib: &Library, p: ProjectId) -> Result<Output, S
             };
             let f = e.project.frame(id).ok_or("Unknown frame")?;
             let mut out = Output::from(describe(e, f));
-            let source = e.meta(id).map(|m| m.content.as_str()).unwrap_or_default();
+            let source = e.meta(id).map(|m| m.content.as_ref()).unwrap_or_default();
             if tool == "focus_frame" {
                 out.focus = Some(Destination::Frame(id));
             } else if tool == "get_frame" {
                 out.data["content"] = json!(source);
             } else {
                 out.data["comments"] = Value::Array(comments(lib, e, Some(id.number), None));
-                out.image = Some(FrameImage::new(f, source, &e.comments));
+                out.image = Some(FrameImage::new(
+                    f,
+                    e.meta(id).ok_or("Missing source")?,
+                    &e.comments,
+                ));
             }
             Ok(out)
         }
@@ -444,22 +460,12 @@ fn query(tool: &str, v: &Value, lib: &Library, p: ProjectId) -> Result<Output, S
     }
 }
 
-fn edits(v: &Value, p: ProjectId) -> Result<Vec<Edit>, String> {
+pub(super) fn edits(v: &Value, p: ProjectId) -> Result<Vec<Edit>, String> {
     let edits = v["edits"]
         .as_array()
         .filter(|a| !a.is_empty() && a.len() <= 64)
         .ok_or("Expected 1 to 64 edits")?;
     edits.iter().map(|e| parse_edit(p, e)).collect()
-}
-
-pub(super) fn stage(v: &Value, lib: &Library) -> Result<Vec<hoop_core::library::Revision>, String> {
-    let p = ProjectId(int(v, "project")?);
-    let message = string(v, "message")?;
-    if message.len() > 4096 {
-        return Err("Commit message exceeds 4096 bytes".into());
-    }
-    lib.stage(p, edits(v, p)?, message, 0)
-        .ok_or_else(|| "Invalid frame batch or project".into())
 }
 
 fn open_target(lib: &Library, v: &Value) -> Result<Option<u64>, String> {
@@ -567,6 +573,9 @@ pub(super) fn run(
         let tab = hoop_mcp::tab(lib, TabCommand::open(p, target))?;
         return Ok(json!({"project":p.0,"name":name,"tab":tab.id,"opened":true}).into());
     }
+    if let Some(result) = super::workspace::command(tool, v, lib, &mut save, now)? {
+        return Ok(result);
+    }
     let change = match tool {
         "list_projects" => return Ok(projects(lib).into()),
         "clear_selection" => {
@@ -632,15 +641,6 @@ pub(super) fn run(
             };
             lib.comment(frame()?, point(v)?, area, string(v, "text")?, now)
         }
-        "commit_frames" => {
-            let p = project()?;
-            let edits = edits(v, p)?;
-            let message = string(v, "message")?;
-            if message.len() > 4096 {
-                return Err("Commit message exceeds 4096 bytes".into());
-            }
-            lib.commit(p, edits, message, now)
-        }
         _ => return query(tool, v, lib, project()?),
     };
     let change = change.ok_or("Rejected change: check IDs, geometry, edits and local profile")?;
@@ -656,7 +656,7 @@ pub(super) fn run(
             }
         }
         Change::Comment(c) => json!({"comment":c.id}),
-        Change::Commit(rows) => {
+        Change::Commit(rows) | Change::Workspace(_, _, rows) => {
             let revisions = rows
                 .iter()
                 .map(|r| {
@@ -668,7 +668,9 @@ pub(super) fn run(
                 .collect::<Vec<_>>();
             json!({"revisions":revisions})
         }
-        Change::Solve(..)
+        Change::DeleteFrame(_)
+        | Change::Layout(..)
+        | Change::Solve(..)
         | Change::DeleteComment(_)
         | Change::Favorite(..)
         | Change::Move(..)

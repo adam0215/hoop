@@ -67,6 +67,8 @@ impl Motion {
 }
 
 pub struct Board<'a> {
+    pub hidden: bool,
+    pub following: bool,
     pub name: &'a str,
     pub size: (f32, f32),
     pub thread: Option<ThreadView<'a>>,
@@ -103,6 +105,7 @@ pub struct ReviewRow<'a> {
 pub enum ReviewKind<'a> {
     Comment {
         id: u64,
+        iteration: u64,
         solved: bool,
         expanded: bool,
         author: Option<(UserId, &'a str, &'a str)>,
@@ -110,6 +113,8 @@ pub enum ReviewKind<'a> {
     Revision {
         commit: u64,
         iteration: u64,
+        current: bool,
+        available: bool,
     },
 }
 
@@ -142,7 +147,7 @@ impl Panel {
     fn heading(self) -> &'static str {
         match self {
             Self::Comments => "Comments",
-            Self::History => "Activity",
+            Self::History => "Version history",
         }
     }
 }
@@ -172,55 +177,92 @@ impl Chrome {
         let frame = item.frame;
         let focus = move |s: &mut S| s.review_frame(frame, size);
         let time = label(&item.time, typeface::METADATA, self.muted);
-        let (id, solved, expanded, author) = match item.kind {
+        let (id, iteration, solved, expanded, author) = match item.kind {
             ReviewKind::Comment {
                 id,
+                iteration,
                 solved,
                 expanded,
                 author,
-            } => (id, solved, expanded, author),
-            ReviewKind::Revision { iteration, commit } => {
-                let name = label(item.frame_name, typeface::BODY, self.fg)
-                    .min_w(0.)
-                    .grow(1.);
-                return col()
-                    .key(format!("revision-{commit}-{}", frame.number))
+            } => (id, iteration, solved, expanded, author),
+            ReviewKind::Revision {
+                commit,
+                iteration,
+                current,
+                available,
+            } => {
+                let key = format!("{commit}-{}", frame.number);
+                let mut header = row()
+                    .w_full()
+                    .center_y()
+                    .gap(8.)
+                    .child(
+                        row()
+                            .gap(4.)
+                            .center_y()
+                            .key(format!("iteration-{key}"))
+                            .label(format!("Iteration {iteration}"))
+                            .tip::<S>("Iteration", rune::Side::Bottom)
+                            .child(Symbol::Iteration.draw(14., self.muted))
+                            .child(label(&format!("v{iteration}"), typeface::TOOLBAR, self.fg)),
+                    )
+                    .child(
+                        label(item.frame_name, typeface::CONTROL, self.fg)
+                            .min_w(0.)
+                            .grow(1.)
+                            .key(format!("revision-name-{key}"))
+                            .tip_if_cut::<S>(item.frame_name, typeface::CONTROL),
+                    );
+                if available {
+                    header = header.child(self.version_actions::<S>(
+                        frame,
+                        item.frame_name,
+                        iteration,
+                        current,
+                    ));
+                }
+                let mut meta = row().gap(8.).center_y().child(time);
+                if current {
+                    meta = meta.child(label("Current", typeface::METADATA, self.fg));
+                }
+                if !available {
+                    meta = meta.child(label("Unavailable", typeface::METADATA, self.muted));
+                }
+                let mut card = col()
+                    .key(format!("revision-{key}"))
                     .label(format!("Go to {}, iteration {iteration}", item.frame_name))
                     .role("button")
                     .focusable(true)
                     .cursor(Cursor::Pointer)
                     .w_full()
-                    .padding(12.)
-                    .gap(6.)
+                    .pl(12.)
+                    .pr(corners::CONTROL_INSET)
+                    .pt(corners::CONTROL_INSET)
+                    .pb(10.)
+                    .gap(4.)
                     .fill(self.bg)
                     .radius(corners::FLOATING)
                     .hover_fill(self.hover)
                     .on_press(focus)
-                    .child(
-                        row().w_full().center_y().gap(8.).child(name).child(
-                            row()
-                                .center_y()
-                                .gap(4.)
-                                .label(format!("Iteration {iteration}"))
-                                .key(format!("iteration-{commit}-{}", frame.number))
-                                .tip::<S>("Iteration", rune::Side::Bottom)
-                                .child(Symbol::Iteration.draw(14., self.muted))
-                                .child(label(
-                                    &iteration.to_string(),
-                                    typeface::TOOLBAR,
-                                    self.muted,
-                                )),
-                        ),
-                    )
-                    .child(
+                    .child(header.h(28.));
+                if !item.body.is_empty() {
+                    card = card.child(
                         rune::text(item.body.to_owned())
                             .font(typeface::MENU)
-                            .color(self.muted)
+                            .color(self.fg)
+                            .pr(8.)
                             .w_full()
                             .wrap()
-                            .max_lines(3),
-                    )
-                    .child(time);
+                            .max_lines(2),
+                    );
+                }
+                if available && !current {
+                    card = card.on_hover_change(move |s: &mut S, inside, tx| {
+                        tx.instant();
+                        s.hover_version(frame, iteration, inside);
+                    });
+                }
+                return card.child(meta);
             }
         };
         let (name, initials, (fill, ink)) = match author {
@@ -255,6 +297,11 @@ impl Chrome {
                     .cursor(Cursor::Pointer)
                     .tip_if_cut::<S>(item.frame_name, typeface::CAPTION)
                     .on_press(focus),
+            )
+            .child(
+                label(&format!("v{iteration}"), typeface::METADATA, self.muted)
+                    .key(format!("comment-iteration-{id}"))
+                    .label(format!("Iteration {iteration}")),
             )
             .child(
                 self.review_actions::<S>(id, solved, false)
@@ -382,7 +429,7 @@ impl Chrome {
             .scroll(ScrollSpec::default())
             .min_h(0.)
             .shrink()
-            .gap(16.);
+            .gap(if panel == Panel::History { 8. } else { 16. });
         let mut day = None;
         for item in items {
             if day.as_ref() != Some(&item.day) {
@@ -402,7 +449,7 @@ impl Chrome {
             list = list.child(label(
                 match panel {
                     Panel::Comments => "No comments yet",
-                    Panel::History => "No changes yet",
+                    Panel::History => "No versions yet",
                 },
                 typeface::CONTROL,
                 self.muted,
@@ -429,7 +476,7 @@ impl Chrome {
             .child(list)
     }
 
-    pub fn board<S: crate::gestures::Interaction>(
+    pub fn board<S: crate::gestures::Interaction + crate::live::LiveControls>(
         &self,
         b: Board<'_>,
         surface: Surface<'_>,
@@ -443,10 +490,13 @@ impl Chrome {
             .origin(0., 0.)
             .live_scale(&b.motion.scale)
             .live_offset(&b.motion.offset)
-            .child(surface.0.fill(rune::Color::TRANSPARENT));
+            .child(rune::El::from(surface).fill(rune::Color::TRANSPARENT));
         let mut root = el().w_full().h_full().fill(self.bg).clip_soft(0.);
         let field = crate::gestures::field::<S>(b.size, self.dark, b.space, stage);
         root = root.child(field);
+        if b.hidden {
+            return Page(root);
+        }
         let mut right = w - 16.;
         let mut buttons = row()
             .key("panel-buttons")
@@ -484,7 +534,8 @@ impl Chrome {
         right -= button_width + 10.;
         // Keep the link button stationary when a status or review action appears.
         let width = right - TITLE_LEFT;
-        let compact = width < 400.;
+        let follow_width = BUTTON_SIZE + 4.;
+        let compact = width < 400. + follow_width;
         let connection = b.thread.as_ref().filter(|_| width > 168.);
         let bar = row()
             .key("project-title")
@@ -497,24 +548,27 @@ impl Chrome {
             .border(1., self.line)
             .px(corners::CONTROL_INSET)
             .child(self.button::<S>("back", "Back to projects", Symbol::Back, Action::Back));
-        let bar = if width > 100. {
-            let controls = if connection.is_some() {
-                let review = if compact { BUTTON_SIZE + 9. } else { 176. };
-                BAR_HEIGHT + 20. + BUTTON_SIZE + review
-            } else {
-                BAR_HEIGHT + 16.
-            };
+        let controls = if connection.is_some() {
+            let review = if compact { BUTTON_SIZE + 9. } else { 176. };
+            BAR_HEIGHT + 20. + BUTTON_SIZE + review + follow_width
+        } else {
+            BAR_HEIGHT + 16. + follow_width
+        };
+        let mut bar = bar;
+        if width > controls + 24. {
             let title = label(b.name, typeface::BODY, self.fg)
                 .max_w((width - controls).min(332.))
                 .key("canvas-project-name")
                 .tip_if_cut::<S>(b.name, typeface::BODY);
-            bar.child(title).child(el().w(8.))
-        } else {
-            bar
-        };
-        let mut bar = bar;
-        if let Some(view) = connection {
-            bar = bar.child(self.connection::<S>(view, compact));
+            bar = bar.child(title).child(el().w(8.));
+        }
+        if width >= BAR_HEIGHT + follow_width {
+            let follow = self.follow_button::<S>(b.following);
+            bar = bar.child(if let Some(view) = connection {
+                self.connection::<S>(view, compact, follow)
+            } else {
+                follow
+            });
         }
         root = root.child(bar);
         if let Some(view) = &b.thread

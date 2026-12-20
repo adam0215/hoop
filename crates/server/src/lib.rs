@@ -4,8 +4,9 @@
 mod annotate;
 mod tools;
 mod transport;
+mod workspace;
 
-use hoop_core::library::{Change, Destination, Details, Library, Revision};
+use hoop_core::library::{Change, Destination, Details, Library};
 use hoop_runtime::Renderer;
 use serde_json::{Value, json};
 use std::{
@@ -22,13 +23,13 @@ const VERSION: &str = "2025-11-25";
 
 pub struct Request {
     params: Value,
-    validate: bool,
+    phase: workspace::Phase,
     response: Sender<Result<Output, String>>,
     expires: Instant,
 }
 struct Output {
     data: Value,
-    staged: Vec<Revision>,
+    draft: Option<Box<Library>>,
     image: Option<annotate::FrameImage>,
     focus: Option<Destination>,
 }
@@ -36,7 +37,7 @@ impl From<Value> for Output {
     fn from(data: Value) -> Self {
         Self {
             data,
-            staged: Vec::new(),
+            draft: None,
             image: None,
             focus: None,
         }
@@ -68,7 +69,7 @@ impl Request {
         let result = if Instant::now() >= self.expires {
             Err("Hoop did not respond".into())
         } else {
-            tools::recover(&self.params, library)
+            tools::recover(&self.params, &self.phase, library)
         };
         PendingReply {
             response: self.response,
@@ -85,13 +86,12 @@ impl Request {
     ) -> PendingReply {
         let result = if Instant::now() >= self.expires {
             Err("Hoop did not respond".into())
-        } else if self.validate {
-            tools::stage(&self.params["arguments"], library).map(|staged| Output {
-                staged,
-                ..Value::Null.into()
-            })
         } else {
-            tools::run(self.params, library, save, details)
+            match self.phase {
+                workspace::Phase::Read => workspace::snapshot(&self.params["arguments"], library),
+                workspace::Phase::Publish(batch) => batch.publish(library, save),
+                workspace::Phase::Normal => tools::run(self.params, library, save, details),
+            }
         };
         PendingReply {
             response: self.response,
@@ -170,11 +170,15 @@ fn rpc(mut value: Value, send: &impl Fn(Request), renderer: &Renderer) -> Option
     Some(json!({"jsonrpc":"2.0","id":id,"result":result}))
 }
 
-fn dispatch(params: Value, validate: bool, send: &impl Fn(Request)) -> Result<Output, String> {
+fn dispatch(
+    params: Value,
+    phase: workspace::Phase,
+    send: &impl Fn(Request),
+) -> Result<Output, String> {
     let (response, rx) = channel();
     send(Request {
         params,
-        validate,
+        phase,
         response,
         expires: Instant::now() + WAIT,
     });
@@ -183,17 +187,28 @@ fn dispatch(params: Value, validate: bool, send: &impl Fn(Request)) -> Result<Ou
 
 fn call(params: Value, send: &impl Fn(Request), renderer: &Renderer) -> Result<Value, String> {
     tools::check_arguments(&params)?;
-    if params["name"] == "commit_frames" {
-        // Only this serial worker can change a design's source or dimensions.
-        // Re-stage at commit so concurrent UI moves and stars are preserved.
-        let staged = dispatch(params.clone(), true, send)?.staged;
-        for revision in staged {
-            let (_, w, h) = revision.frame.bounds.geometry();
-            renderer.render(&revision.meta.content, w.round() as u32, h.round() as u32)?;
+    let mut images = Vec::new();
+    let Output { data, image, .. } = if workspace::handles(&params) {
+        let snapshot = dispatch(params.clone(), workspace::Phase::Read, send)?;
+        let draft = snapshot.draft.ok_or("Project unavailable")?;
+        let tool = params["name"].as_str().ok_or("Missing tool name")?;
+        if workspace::discovery(tool) {
+            // Discovery has no publish channel. Keep recovery status through
+            // the off-thread graph lookup, including cached responses.
+            let mut data =
+                workspace::discover(tool, &params["arguments"], &draft.projects[0], renderer)?;
+            if snapshot.data["saving_failed"] == true {
+                data["saving_failed"] = true.into();
+            }
+            data.into()
+        } else {
+            workspace::process(params, *draft, renderer, send, &mut images)?
         }
-    }
-    let Output { data, image, .. } = dispatch(params, false, send)?;
+    } else {
+        dispatch(params, workspace::Phase::Normal, send)?
+    };
     let mut content = vec![json!({"type":"text","text":data.to_string()})];
+    content.extend(images);
     if let Some(image) = image {
         content.push(json!({"type":"image","mimeType":"image/png","data":image.draw(renderer)?}));
     }

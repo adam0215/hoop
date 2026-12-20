@@ -77,9 +77,15 @@ mod tests {
 
 pub use rune::{Cx, Waker};
 pub mod feedback;
+pub mod live;
 
 /// Keep Rune builders and visual literals in this crate.
-pub struct Surface<'a>(El, &'a Tokens);
+pub struct Surface<'a> {
+    world: El,
+    tokens: &'a Tokens,
+    // Mount the anchored menu after all frames, web inputs and comment pins.
+    menu: Option<Box<El>>,
+}
 
 /// An immutable handle to a decoded preview. Clones share the pixel backing.
 #[derive(Clone)]
@@ -145,14 +151,15 @@ impl Tokens {
 }
 impl Theme {
     pub fn surface(&self) -> Surface<'_> {
-        Surface(
-            rune::el()
+        Surface {
+            world: rune::el()
                 .w_full()
                 .h_full()
                 .fill(self.tokens.canvas)
                 .clip_soft(0.),
-            &self.tokens,
-        )
+            tokens: &self.tokens,
+            menu: None,
+        }
     }
 }
 
@@ -167,12 +174,15 @@ pub struct Tile<'a> {
 impl Surface<'_> {
     #[must_use]
     pub fn on_background_press<M>(self, action: impl IntoPressHandler<M>) -> Self {
-        Self(self.0.on_background_press(action), self.1)
+        Self {
+            world: self.world.on_background_press(action),
+            ..self
+        }
     }
 
     #[must_use]
     pub fn tile<M>(self, tile: Tile<'_>, action: impl IntoPressHandler<M>) -> Self {
-        let tokens = self.1;
+        let tokens = self.tokens;
         let r = tile.rect;
         let [x, y, w, h] = [
             r.origin.x as f32,
@@ -210,13 +220,19 @@ impl Surface<'_> {
                     .color(tokens.caption_color),
             ),
         };
-        Self(self.0.child(frame), tokens)
+        Self {
+            world: self.world.child(frame),
+            ..self
+        }
     }
 }
 
 impl From<Surface<'_>> for El {
     fn from(surface: Surface<'_>) -> Self {
-        surface.0
+        match surface.menu {
+            Some(menu) => surface.world.child(*menu),
+            None => surface.world,
+        }
     }
 }
 

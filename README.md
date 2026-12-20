@@ -2,17 +2,19 @@
 
 Hoop is a desktop app for iterating on designs together with an agent. Compare drafts side by side and pin comments where you want changes. The agent can revise each draft in place.
 
-![Three Forma covers side by side with review comments](.github/hoop.png)
+![Three Forma product pages side by side with review comments](.github/hoop.png)
 
-## Try the demo
+## Run Hoop
 
-The demo requires stable Rust and runs without an agent.
+Install stable Rust, Node.js 22 or later, and Chrome or Chromium. From the repository root, run `npm ci --prefix web` once.
+
+### Try the demo
 
 ```sh
 cargo run -p hoop -- --demo
 ```
 
-Open **Forma — Identity system**. Click a cover or drag over an area to comment. Changes disappear when you quit the demo.
+Open **Forma — Identity system**. Click a design or drag over an area to comment. The demo runs without an agent and discards changes on exit.
 
 ## Third-party harnesses
 
@@ -39,4 +41,6 @@ Once Hoop opens, run `codex` and try this prompt.
 
 Link the thread using the chain icon beside the project name. Click **Ask Codex to fix** to have Codex address unresolved comments.
 
-Hoop saves projects locally. Without `HOOP_MCP_TOKEN`, any local process can read and edit them through MCP.
+Without `HOOP_MCP_TOKEN`, any local process can read and edit projects through MCP.
+
+Hoop saves projects locally. To back them up, quit Hoop and copy both the database and its adjacent `.blobs` directory.

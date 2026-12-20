@@ -1,6 +1,7 @@
 //! Shared project navigation and review state. Dates are formatted by the host.
+use crate::workspace::{Activity, Files, Snapshot};
 use crate::{Bounds, Camera, CanvasPoint, Command, Frame, FrameId, Project, ProjectId};
-use alloc::{collections::BTreeMap, string::String, vec::Vec};
+use alloc::{collections::BTreeMap, string::String, sync::Arc, vec::Vec};
 
 pub use hoop_domain::{Appearance, Provider, Sort, UserId};
 
@@ -73,6 +74,7 @@ impl User {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Comment {
+    pub iteration: u64,
     pub id: u64,
     pub created: i64,
     pub solved: bool,
@@ -86,15 +88,19 @@ pub struct Comment {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Metadata {
+    pub dependencies: Files,
+    pub breakpoints: Vec<u32>,
+    pub pinned: bool,
     pub favorite: bool,
     pub created: i64,
     pub updated: i64,
     pub iteration: u64,
-    pub content: String,
+    pub content: Arc<str>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Log {
+    pub snapshot: Option<Arc<Snapshot>>,
     pub frame: FrameId,
     pub created: i64,
     pub iteration: u64,
@@ -128,7 +134,12 @@ pub struct Revision {
 }
 
 pub struct Entry {
+    pub files: Files,
+    pub generation: u64,
+    pub activity: Activity,
     pub metadata: BTreeMap<FrameId, Metadata>,
+    /// Highest published batch in this project, including deleted frames.
+    pub last_commit: u64,
     pub log: Vec<Log>,
     pub project: Project,
     pub details: Details,
@@ -172,6 +183,9 @@ pub enum Change {
     Favorite(FrameId, bool),
     Move(FrameId, CanvasPoint),
     Commit(Vec<Revision>),
+    Workspace(ProjectId, Files, Vec<Revision>),
+    Layout(FrameId, Vec<u32>, Vec<Frame>),
+    DeleteFrame(FrameId),
     Register(String),
     FrameCreated(crate::Frame, String),
     Appearance(Appearance),
@@ -240,7 +254,11 @@ impl Library {
                 + 1,
         );
         self.projects.push(Entry {
+            files: Files::new(),
+            generation: 0,
+            activity: Activity::default(),
             metadata: BTreeMap::new(),
+            last_commit: 0,
             log: Vec::new(),
             project: Project::new(id),
             details: details.clone(),
@@ -305,6 +323,7 @@ impl Library {
             .project
             .execute(Command::Move(id, origin))
             .ok()?;
+        self.entry_mut(id.project)?.generation += 1;
         Some(Change::Move(id, origin))
     }
 
@@ -312,6 +331,7 @@ impl Library {
         let entry = self.entry_mut(id.project)?;
         entry.project.frame(id)?;
         entry.metadata.entry(id).or_default().favorite = favorite;
+        entry.generation += 1;
         Some(Change::Favorite(id, favorite))
     }
 
@@ -323,6 +343,28 @@ impl Library {
         text: &str,
         created: i64,
     ) -> Option<Change> {
+        let iteration = self.entry(id.project)?.meta(id)?.iteration;
+        self.comment_at(id, iteration, point, area, text, created)
+    }
+
+    pub fn comment_at(
+        &mut self,
+        id: FrameId,
+        iteration: u64,
+        point: CanvasPoint,
+        area: Option<(f64, f64)>,
+        text: &str,
+        created: i64,
+    ) -> Option<Change> {
+        let entry = self.entry(id.project)?;
+        if entry.meta(id)?.iteration != iteration
+            && !entry
+                .log
+                .iter()
+                .any(|row| row.frame == id && row.iteration == iteration)
+        {
+            return None;
+        }
         self.users.get(&LOCAL_USER)?;
         let text = text.trim();
         let number = self.last_comment.checked_add(1)?;
@@ -339,6 +381,7 @@ impl Library {
             return None;
         }
         let comment = Comment {
+            iteration,
             id: number,
             author: Some(LOCAL_USER),
             frame: id,
@@ -392,14 +435,11 @@ impl Library {
             return None;
         }
         let entry = self.entry(project)?;
-        let commit = entry
-            .log
-            .last()
-            .map_or(0, |row| row.commit)
-            .checked_add(1)?;
-        let mut next = entry.project.frames.len() as u64;
+        let commit = entry.last_commit.checked_add(1)?;
+        let mut next = entry.project.next_number();
         let mut staged = BTreeMap::new();
         let log = |frame, iteration| Log {
+            snapshot: None,
             frame,
             iteration,
             message: message.into(),
@@ -430,9 +470,9 @@ impl Library {
                             meta: Metadata {
                                 created,
                                 updated: created,
-                                content,
+                                content: content.into(),
                                 iteration: 1,
-                                favorite: false,
+                                ..Metadata::default()
                             },
                             log: log(id, 1),
                             anchor_scale: None,
@@ -472,7 +512,7 @@ impl Library {
                         rev.name = name.trim().into();
                     }
                     if let Some(content) = content {
-                        rev.meta.content = content;
+                        rev.meta.content = content.into();
                     }
                     if let Some(bounds) = bounds {
                         rev.frame.bounds = bounds;
@@ -501,16 +541,52 @@ impl Library {
         created: i64,
     ) -> Option<Change> {
         let revisions = self.stage(project, edits, message, created)?;
+        self.publish(project, revisions, None)
+    }
+
+    pub fn publish(
+        &mut self,
+        project: ProjectId,
+        mut revisions: Vec<Revision>,
+        files: Option<Files>,
+    ) -> Option<Change> {
         let entry = self.entry_mut(project)?;
+        let mut next = entry.project.next_number();
+        let next_commit = entry.last_commit.checked_add(1);
         for rev in &revisions {
+            if rev.frame.id.project != project || Some(rev.log.commit) != next_commit {
+                return None;
+            }
+            if entry.project.frame(rev.frame.id).is_none() {
+                if rev.frame.id.number != next {
+                    return None;
+                }
+                next = next.checked_add(1)?;
+            }
+        }
+        // Previewing, rejecting a staged batch, or saving only files consumes no ID.
+        if let Some(first) = revisions.first() {
+            entry.last_commit = first.log.commit;
+        }
+        entry.project.reserve_numbers(next);
+        entry.generation += 1;
+        for rev in &mut revisions {
             let id = rev.frame.id;
-            let index = id.number as usize;
-            if index == entry.project.frames.len() {
-                entry.project.frames.push(rev.frame);
-                entry.project.labels.push(rev.name.clone());
-            } else {
+            if let Some(index) = entry.project.index(id) {
                 entry.project.frames[index] = rev.frame;
                 entry.project.labels[index].clone_from(&rev.name);
+            } else {
+                entry.project.frames.push(rev.frame);
+                entry.project.labels.push(rev.name.clone());
+            }
+            rev.log.snapshot = Some(Arc::new(Snapshot {
+                meta: rev.meta.clone(),
+                name: rev.name.clone(),
+                bounds: rev.frame.bounds,
+            }));
+            entry.activity.latest = Some(id);
+            if entry.activity.follow && entry.activity.working.is_none() {
+                entry.activity.focus = Some(id);
             }
             if let Some((sx, sy)) = rev.anchor_scale {
                 for comment in entry.comments.iter_mut().filter(|c| c.frame == id) {
@@ -522,6 +598,11 @@ impl Library {
             entry.log.push(rev.log.clone());
             entry.metadata.insert(id, rev.meta.clone());
         }
-        Some(Change::Commit(revisions))
+        if let Some(files) = files {
+            entry.files = files.clone();
+            Some(Change::Workspace(project, files, revisions))
+        } else {
+            Some(Change::Commit(revisions))
+        }
     }
 }

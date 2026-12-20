@@ -1,14 +1,18 @@
-//! Wake Rune when the local agent has data.
-use hoop_ui::desktop::Update;
+//! Wake Rune when the local agent or live browser has data.
+use hoop_ui::desktop::{Update, WebRequest};
 use std::sync::mpsc;
 
+mod browser;
+
 pub struct Bridge {
+    web: browser::Stream,
     pub threads: Option<crate::threads::Worker>,
     requests: mpsc::Receiver<hoop_server::Request>,
 }
 
 impl Bridge {
     pub fn start(wake: rune::Waker, serve: bool, simulated: bool) -> Self {
+        let web = browser::Stream::new(wake.clone());
         let (send, requests) = mpsc::sync_channel(32);
         let signal = wake.clone();
         let mut online = serve;
@@ -23,6 +27,7 @@ impl Bridge {
             eprintln!("Hoop: cannot start local MCP server: {e}");
         }
         Self {
+            web,
             threads: online.then(|| {
                 let provider = if simulated {
                     hoop_integrations::Codex::simulator(
@@ -37,7 +42,13 @@ impl Bridge {
             requests,
         }
     }
+    pub fn web(&self, req: WebRequest) -> bool {
+        self.web.send(req)
+    }
     pub fn poll(&mut self) -> Option<Update> {
+        if let Some(update) = self.web.poll() {
+            return Some(update);
+        }
         if let Some(response) = self.threads.as_ref().and_then(|w| w.poll()) {
             return Some(Box::new(move |s| {
                 s.thread_response(response);

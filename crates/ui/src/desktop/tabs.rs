@@ -38,6 +38,9 @@ impl Desktop {
         };
         self.host.save(Change::Tabs(session));
         if activate {
+            self.arriving = None;
+            self.stop_playback();
+            self.clear_history_hover();
             self.tips.clear();
             self.feedback.hovered = None;
             self.overflow = false;

@@ -1,51 +1,11 @@
-# Hoop frame programs
+# React frame runtime
 
-Supply a JavaScript or TypeScript **function body**. The renderer passes
-`width` and `height` in frame pixels. Return a self-contained SVG string.
+Run `npm ci --prefix web` with Node 22+ (include development dependencies for the React types). Install Chromium with `npm run browser --prefix web` or point `HOOP_CHROMIUM` at a local Chrome executable. For a relocated installation set `HOOP_WEB_DIR` to the directory containing worker.mjs and its dependencies.
 
-```ts
-const paper: string = "#f4ede3";
-return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">
-  <rect width="100%" height="100%" fill="${paper}"/>
-  <text x="20" y="46" font-family="sans-serif" font-size="24">Review</text>
-</svg>`;
-```
+Project files live in a virtual directory. Each frames/{number}.tsx exports a React component. Use static relative imports or @/ paths to components/, tokens/, modules/ and assets/. The [agent guide](../../.agents/skills/hoop/SKILL.md) contains a complete MCP batch. The [SDK](../../web/sdk.tsx) defines typed tokens, mode maps, asset and frame helpers, and components with main defaults, props and local overrides in that order. Modes are project-defined values. Select them with ordinary React state, CSS or media queries.
 
-A blank source creates a white frame. Use a matching SVG viewport for accurate
-comment coordinates. Text uses installed fonts. Prefer generic fallbacks, escape
-XML text, and keep drawing deterministic. A program runs only on cache misses.
-Frames are static previews. There is no DOM, package loader or event loop.
+A persistent Node worker validates virtual imports and React TSX, bundles only the reachable graph with esbuild and generates Tailwind 4 styles from literal class names. Keep each TSX file within 64 KiB. Frames have 1–8192 pixels per side and at most 16,777,216 pixels. Cycles, imports from other frames, arbitrary packages, dynamic imports and filesystem imports are unsupported.
 
-## Embedding
+Frame code runs in Chromium in a fresh offline browser context with a sandboxed document and a restrictive content security policy. Use local data assets. Static previews share a bounded pixel cache. Play creates a live page on a separate worker, forwards input and streams changed pixels into the native canvas. Stop discards React state. Preview and history pixels are rendered by the browser. The canvas does not embed an OS webview. Browser extensions, OS clipboard integration, IME composition and browser accessibility trees are outside this input bridge.
 
-Call `Renderer::default().render(source, width, height)` from a background task.
-All clients in the process share a bounded queue and a single rendering thread.
-Oxc strips TypeScript syntax without type checking. A fresh QuickJS heap runs
-one program and is discarded, including any pending promises. Only a string
-crosses back to Rust. The host rasterizes it with resvg. Use `render_at` to rasterize a smaller
-preview without changing design coordinates. Identical source, frame size and
-raster size share the same reference-counted PNG and straight RGBA pixels.
-Resizing can reuse transformed JS. Editing the source bypasses both caches.
-The combined LRU keeps at most 128 entries and 96 MiB of payloads. Clients
-holding a preview reference can retain its pixels after eviction.
-
-[Bun's AOT compiler](https://bun.com/docs/compiler/aot) produces a native
-executable at build time. Its documentation describes the mode as experimental
-and says builds do not share a cache. Hoop uses embedded engines so edits can
-be rendered locally without installing a compiler or launching native code
-from the project.
-
-## Isolation and limits
-
-- Up to 64 KiB of source and 1 MiB of SVG. Frame dimensions are 1–8192 px
-  per side, up to 16,777,216 pixels total.
-- QuickJS has no host bindings for I/O, process APIs, module loading or network
-  access. It has a 16 MiB heap limit, a 512 KiB stack limit and a cooperative
-  200 ms execution deadline.
-- The SVG parser rejects DTDs and limits document depth and node count.
-  Image resolution is disabled, including file paths and data URLs. Filters,
-  images, scripts, foreignObject, use, markers and patterns are unsupported.
-- Isolation is at the language VM level. The compiler, VM and rasterizer share
-  the host process. The JS deadline does not bound parsing or rasterization.
-  Treat imported projects as trusted local content. Adversarial workloads
-  require a separately sandboxed process and OS resource limits.
+Production requires the Chromium sandbox. The HOOP_TRUSTED_TEST_FIXTURES switch exists exclusively for controlled fixtures in isolated CI without user namespaces. Never enable it for real projects or a network-facing service.

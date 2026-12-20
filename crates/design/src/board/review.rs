@@ -11,6 +11,8 @@ use std::sync::LazyLock;
 
 pub trait SidebarControls: Controls {
     fn toggle_history(&mut self);
+    fn hover_version(&mut self, _frame: FrameId, _iteration: u64, _inside: bool) {}
+    fn use_version(&mut self, _frame: FrameId, _iteration: u64, _duplicate: bool) {}
     fn review_frame(&mut self, frame: FrameId, size: (f32, f32));
     fn expand_comment(&mut self, id: u64);
     fn solve_comment(&mut self, id: u64, solved: bool);
@@ -18,6 +20,35 @@ pub trait SidebarControls: Controls {
 }
 
 impl Chrome {
+    pub(super) fn version_actions<S: SidebarControls>(
+        &self,
+        frame: FrameId,
+        name: &str,
+        iteration: u64,
+        current: bool,
+    ) -> El {
+        let button = |action: &str, title: &str, icon: Symbol, duplicate| {
+            let title = format!("{title} v{iteration}");
+            el().key(format!("version-{action}-{}-{iteration}", frame.number))
+                .size(28., 28.)
+                .role("button")
+                .label(format!("{title} · {name}"))
+                .tip::<S>(title, rune::Side::Top)
+                .focusable(true)
+                .cursor(Cursor::Pointer)
+                .center()
+                .radius(corners::CONTROL)
+                .hover_fill(self.line)
+                .child(icon.draw(16., self.fg))
+                .on_press(move |s: &mut S| s.use_version(frame, iteration, duplicate))
+        };
+        let mut actions = row();
+        if !current {
+            actions = actions.child(button("revert", "Revert to", Symbol::Revert, false));
+        }
+        actions.child(button("duplicate", "Duplicate", Symbol::Duplicate, true))
+    }
+
     pub(crate) fn review_actions<S: SidebarControls>(
         &self,
         id: u64,

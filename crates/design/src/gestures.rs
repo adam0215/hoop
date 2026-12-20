@@ -13,14 +13,15 @@ use hoop_canvas::{ScreenPoint, ScreenRect};
 use hoop_domain::FrameId;
 use rune::{Cursor, El, WheelEvent, col, el, row};
 pub use rune::{Drag, Phase};
+mod controls;
+pub use controls::{FrameAction, FrameControls, FrameMenu};
 mod guides;
 pub use guides::{AxisGuides, Measurement};
 
 pub trait Interaction: Navigation + SidebarControls {
     fn canvas_drag(&mut self, event: &Drag, size: (f32, f32)) -> bool;
     fn frame_drag(&mut self, id: FrameId, header: bool, event: &Drag, size: (f32, f32)) -> bool;
-    fn toggle_info(&mut self, id: FrameId);
-    fn toggle_favorite(&mut self, id: FrameId);
+    fn frame_action(&mut self, id: FrameId, action: FrameAction);
 }
 
 fn wheel(e: WheelEvent) -> Gesture {
@@ -91,11 +92,11 @@ impl Surface<'_> {
     /// Keep buttons as separate siblings so pressing one can't start a move.
     #[must_use]
     pub fn variant<S: Interaction>(
-        self,
+        mut self,
         tile: Tile<'_>,
         id: FrameId,
         c: Chrome,
-        favorite: bool,
+        controls: FrameControls<'_>,
         space: bool,
         size: (f32, f32),
     ) -> Self {
@@ -115,10 +116,13 @@ impl Surface<'_> {
             .absolute(x, y)
             .size(w, h)
             .label(tile.label.clone())
-            .fill(self.1.frame)
+            .fill(self.tokens.frame)
             .radius(corners::FRAME)
-            .clip_soft(corners::FRAME)
-            .cursor(if space {
+            .clip_soft(corners::FRAME);
+        let body = if controls.hidden {
+            body
+        } else {
+            body.cursor(if space {
                 Cursor::Grab
             } else {
                 crate::feedback::cursor(c.dark, true)
@@ -128,31 +132,38 @@ impl Surface<'_> {
                 if s.frame_drag(id, false, d, size) {
                     tx.live_only();
                 }
-            });
+            })
+        };
         let body = match tile.preview {
             Some(preview) => body.pixels(&preview.0),
             None => body,
         };
-        let mut world = self.0.child(body);
+        let mut world = self.world.child(controls.entrance(body));
+        if controls.hidden {
+            return Self { world, ..self };
+        }
         let edge = if tile.selected {
-            self.1.selection
+            self.tokens.selection
         } else {
-            self.1.outline
+            self.tokens.outline
         };
         let thickness = if tile.selected { 2. } else { 1. };
         world = world.child(
-            el().key(format!("{key}-outline"))
-                .absolute(x - thickness, y - thickness)
-                .size(w + 2. * thickness, h + 2. * thickness)
-                .radius(corners::FRAME + thickness)
-                .border(thickness, edge),
+            controls.entrance(
+                el().key(format!("{key}-outline"))
+                    .absolute(x - thickness, y - thickness)
+                    .size(w + 2. * thickness, h + 2. * thickness)
+                    .radius(corners::FRAME + thickness)
+                    .border(thickness, edge),
+            ),
         );
 
+        let layout = controls.layout(r, tile.selected);
         let title_color = if tile.selected { c.fg } else { c.muted };
-        let name = el()
+        let mut name = row()
             .key(format!("{key}-title"))
             .absolute(x - 8., y - 48.)
-            .size((w - 48.).max(48.), 48.)
+            .size(layout.title + 8., 48.)
             .pl(8.)
             .center_y()
             .label(format!("Move {}", tile.label))
@@ -162,39 +173,38 @@ impl Surface<'_> {
                 if s.frame_drag(id, true, d, size) {
                     tx.live_only();
                 }
-            })
-            .child(label(&tile.label, typography::TOOLBAR, title_color).w_full());
-        world = world.child(name);
-        if w >= 96. {
-            let control = |offset: f32, suffix: &str, title: &str| {
-                el().key(format!("{key}-{suffix}"))
-                    .absolute(x + w - offset, y - 38.)
-                    .role("button")
-                    .label(title.to_owned())
-                    .focusable(true)
-                    .cursor(Cursor::Pointer)
-                    .size(28., 28.)
-                    .center()
-                    .radius(corners::CONTROL)
-                    .hover_fill(c.hover)
-            };
-            let info = control(56., "info", "Frame details")
-                .tip::<S>("Frame details", rune::Side::Bottom)
-                .child(Symbol::Info.draw(16., c.muted))
-                .on_press(move |s: &mut S| s.toggle_info(id));
-            let action = crate::tooltip::favorite_label(favorite);
-            let (icon, color) = if favorite {
-                (Symbol::FavoriteFilled, accents::favorite(c.dark))
-            } else {
-                (Symbol::Favorite, c.muted)
-            };
-            let heart = control(28., "favorite", action)
-                .live_tip::<S>(crate::tooltip::Subject::Favorite(id), rune::Side::Bottom)
-                .child(icon.draw(16., color))
-                .on_press(move |s: &mut S| s.toggle_favorite(id));
-            world = world.child(info).child(heart);
+            });
+        if controls.working {
+            name = name.gap(6.).child(
+                el().key(format!("{key}-working"))
+                    .role("status")
+                    .label("Agent working")
+                    .size(7., 7.)
+                    .radius(corners::CIRCLE)
+                    .fill(accents::linked(c.dark))
+                    .looping(rune::LoopSpec::opacity(1.6, 0., 0.5, 1.)),
+            );
         }
-        Self(world, self.1)
+        name = name.child(
+            label(&tile.label, typography::TOOLBAR, title_color)
+                .min_w(0.)
+                .grow(1.),
+        );
+        world = world.child(name);
+        if layout.actions {
+            if let Some(menu) = controls.menu {
+                self.menu = Some(Box::new(controls.popover::<S>(
+                    id,
+                    c,
+                    &key,
+                    &tile.label,
+                    &layout,
+                    menu,
+                )));
+            }
+            world = controls.draw::<S>(world, id, c, &key, layout);
+        }
+        Self { world, ..self }
     }
 
     #[must_use]
@@ -222,7 +232,7 @@ impl Surface<'_> {
             .fill(c.panel)
             .border(1., c.line)
             .on_background_press(|_: &mut S| ())
-            .on_escape(move |s: &mut S, _| s.toggle_info(id))
+            .on_escape(move |s: &mut S, _| s.frame_action(id, FrameAction::Info))
             .child(label(data.name, typography::BODY, c.fg).w_full());
         for (title, value) in [
             ("Resolution", data.resolution),
@@ -238,7 +248,10 @@ impl Surface<'_> {
                     .child(label(&value, typography::CAPTION, c.fg).shrink().min_w(0.)),
             );
         }
-        Self(self.0.child(info), self.1)
+        Self {
+            world: self.world.child(info),
+            ..self
+        }
     }
 }
 

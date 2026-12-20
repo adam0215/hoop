@@ -5,7 +5,8 @@ use hoop_core::{Frame, library::Comment};
 use hoop_runtime::Renderer;
 
 pub(super) struct FrameImage {
-    source: String,
+    number: u64,
+    source: hoop_core::library::Metadata,
     width: u32,
     height: u32,
     marks: Vec<Mark>,
@@ -16,7 +17,7 @@ struct Mark {
     area: Option<(i32, i32)>,
 }
 impl FrameImage {
-    pub fn new(f: &Frame, source: &str, comments: &[Comment]) -> Self {
+    pub fn new(f: &Frame, source: &hoop_core::library::Metadata, comments: &[Comment]) -> Self {
         let (_, w, h) = f.bounds.geometry();
         let marks = comments
             .iter()
@@ -28,14 +29,17 @@ impl FrameImage {
             })
             .collect();
         Self {
-            source: source.into(),
+            number: f.id.number,
+            source: source.clone(),
             width: w.round() as u32,
             height: h.round() as u32,
             marks,
         }
     }
     pub fn draw(self, renderer: &Renderer) -> Result<String, String> {
-        let preview = renderer.render(&self.source, self.width, self.height)?;
+        let doc =
+            hoop_runtime::document(self.number, &self.source.content, &self.source.dependencies);
+        let preview = renderer.web(doc, self.width, self.height, (self.width, self.height))?;
         if self.marks.is_empty() {
             return Ok(STANDARD.encode(&preview.png));
         }
