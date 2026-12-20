@@ -55,7 +55,7 @@ Send JSON-RPC 2.0 POST requests with `Content-Type: application/json`. Hoop nego
 | Submit one batch and inspect history | `commit_frames`, `list_changes` |
 | Review and resolve feedback | `list_comments`, `get_annotated_frame`, `add_comment`, `solve_comment`, `delete_comment` |
 
-The HTTP worker validates rendered content off the UI thread. The desktop applies accepted operations through the same live library and background writer as local edits. Success acknowledges application to the open library. The database writer flushes asynchronously. A request may contain up to 2 MiB of JSON and each commit supports up to 64 edits.
+The HTTP worker validates rendered content off the UI thread. The desktop applies accepted operations through the same live library and background writer as local edits. Success acknowledges application to the open library. The database writer flushes asynchronously. Only one Hoop instance can own a database at a time. If a save fails, Hoop shows a persistent warning and blocks further MCP changes. Read-only queries still return the live snapshot with `saving_failed: true` so you can copy unsaved work before closing. A request may contain up to 2 MiB of JSON and each commit supports up to 64 edits.
 
 Run `cargo test -p hoop-server` for transport and workflow tests. Run `scripts/check` for workspace checks.
 

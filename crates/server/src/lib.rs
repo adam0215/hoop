@@ -62,10 +62,17 @@ impl PendingReply {
 }
 
 impl Request {
-    pub fn reject(self, reason: &str) -> PendingReply {
+    /// Allow recovery of the live snapshot after a failed save. No mutation
+    /// or camera/navigation command is available through this shared borrow.
+    pub fn recover(self, library: &Library) -> PendingReply {
+        let result = if Instant::now() >= self.expires {
+            Err("Hoop did not respond".into())
+        } else {
+            tools::recover(&self.params, library)
+        };
         PendingReply {
             response: self.response,
-            result: Err(reason.into()),
+            result,
         }
     }
 

@@ -135,8 +135,7 @@ impl Bridge {
         Some(Box::new(move |s| {
             let reply = s.agent_update(|library, host| {
                 if host.save_failed() {
-                    return request
-                        .reject("Saving stopped. Restart Hoop before making more changes.");
+                    return request.recover(library);
                 }
                 request.apply(
                     library,

@@ -282,6 +282,21 @@ fn projects(lib: &Library) -> Value {
     })
 }
 
+pub(super) fn recover(params: &Value, lib: &Library) -> Result<Output, String> {
+    let v = &params["arguments"];
+    let mut out = match string(params, "name")? {
+        "list_projects" => Output::from(projects(lib)),
+        tool @ ("list_frames"
+        | "list_changes"
+        | "list_comments"
+        | "get_frame"
+        | "get_annotated_frame") => query(tool, v, lib, ProjectId(int(v, "project")?))?,
+        _ => return Err("Saving stopped. Copy recent changes before restarting Hoop.".into()),
+    };
+    out.data["saving_failed"] = json!(true);
+    Ok(out)
+}
+
 fn query(tool: &str, v: &Value, lib: &Library, p: ProjectId) -> Result<Output, String> {
     let e = lib.entry(p).ok_or("Unknown project")?;
     if matches!(tool, "open_project" | "focus_frame") && !lib.users.contains_key(&LOCAL_USER) {
