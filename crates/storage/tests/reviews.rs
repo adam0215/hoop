@@ -70,7 +70,7 @@ fn reopening_restores_feedback_and_per_commit_history() -> Result<(), Box<dyn st
         origin
     );
     let meta = entry.meta(id).ok_or("meta")?;
-    assert_eq!(meta.content, "return updated");
+    assert_eq!(&*meta.content, "return updated");
     assert_eq!((meta.created, meta.updated, meta.iteration), (1, 4, 2));
     assert!(meta.favorite);
     assert_eq!(entry.log.len(), 3);

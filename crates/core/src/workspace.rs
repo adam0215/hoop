@@ -100,14 +100,14 @@ impl Library {
             Edit::Create {
                 name: format!("{} · v{}", version.name, iteration),
                 bounds,
-                content: version.meta.content.clone(),
+                content: String::from(&*version.meta.content),
             }
         } else {
             Edit::Update {
                 id,
                 name: Some(version.name.clone()),
                 bounds: Some(bounds),
-                content: Some(version.meta.content.clone()),
+                content: Some(String::from(&*version.meta.content)),
             }
         };
         let verb = if duplicate { "Duplicate" } else { "Restore" };

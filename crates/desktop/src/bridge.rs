@@ -21,7 +21,7 @@ impl Job {
         let (_, w, h) = entry.project.frame(id)?.bounds.geometry();
         Some(Self {
             request,
-            source: meta.content.clone(),
+            source: meta.content.to_string(),
             width: w.round() as u32,
             height: h.round() as u32,
         })

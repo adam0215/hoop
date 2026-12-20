@@ -30,6 +30,7 @@ impl From<InvalidGeometry> for Error {
     }
 }
 
+#[derive(Clone)]
 pub struct Project {
     id: ProjectId,
     frames: Vec<Frame>,

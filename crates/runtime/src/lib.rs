@@ -191,3 +191,22 @@ fn decode(bytes: &[u8], target: (u32, u32)) -> Result<Vec<u8>, String> {
     }
     Ok(pixels)
 }
+
+pub fn document(
+    number: u64,
+    source: &str,
+    deps: &std::collections::BTreeMap<String, Arc<str>>,
+) -> Value {
+    let entry = format!("frames/{number}.tsx");
+    let mut files = serde_json::Map::new();
+    for (name, source) in deps {
+        files.insert(name.clone(), Value::String(source.to_string()));
+    }
+    let source = if source.is_empty() {
+        "export default function Empty(){return null}"
+    } else {
+        source
+    };
+    files.insert(entry.clone(), Value::String(source.into()));
+    json!({"entry":entry,"files":files})
+}
