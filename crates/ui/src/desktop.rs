@@ -7,11 +7,12 @@ mod gestures;
 mod previews;
 pub use previews::PreviewRequest;
 mod sidebar;
+mod tabs;
 pub mod threads;
 pub type Update = Box<dyn FnOnce(&mut Desktop)>;
 use alloc::{boxed::Box, collections::BTreeMap, format, string::String};
 use hoop_core::library::{Change, Destination, Details, LOCAL_USER, Library, Sort};
-use hoop_core::{Camera, ProjectId, ThreadId};
+use hoop_core::{Camera, ProjectId, ThreadId, tabs::Command as TabCommand};
 use hoop_design::{
     Cx, Theme, Tile,
     board::{Board, Gesture, Motion, Navigation, PAD, Panel},
@@ -54,6 +55,7 @@ pub struct Desktop {
     name: TextEdit,
     sort: Sort,
     menu: bool,
+    overflow: bool,
     base: Camera,
     drag: Camera,
     motion: Motion,
@@ -83,6 +85,7 @@ impl Desktop {
             name: TextEdit::new(""),
             sort: Sort::Newest,
             menu: false,
+            overflow: false,
             base: Camera::default(),
             drag: Camera::default(),
             motion: Motion::default(),
@@ -114,7 +117,14 @@ impl Desktop {
             Route::Canvas(id) => self.library.entry(id).map(|e| e.camera),
             Route::Home | Route::New | Route::Settings | Route::Welcome => None,
         };
+        let before = self.library.tabs.active();
+        let count = self.library.tabs.slots().len();
+        self.library.tabs.draft = self.has_draft();
         let result = apply(&mut self.library, self.host.as_mut());
+        self.library.tabs.draft = false;
+        if before != self.library.tabs.active() || count != self.library.tabs.slots().len() {
+            self.sync_tabs(before);
+        }
         self.gestures.reconcile(&self.library);
         if self.route == Route::Welcome && self.library.users.contains_key(&LOCAL_USER) {
             self.route = Route::Home;
@@ -143,12 +153,23 @@ impl Desktop {
             return Err("Unknown frame");
         }
         if self.route != Route::Canvas(project) {
-            let creating = self.route == Route::New
-                || (self.route == Route::Settings && self.return_to == Route::New);
-            if self.composing() || (creating && !self.name.text.is_empty()) {
+            if self.has_draft() {
                 return Err("Finish the current draft in Hoop before switching projects");
             }
-            self.act(Action::Open(project));
+            if let Some(tab) = self
+                .library
+                .tabs
+                .slots()
+                .iter()
+                .find(|t| t.project == Some(project))
+                .copied()
+            {
+                self.library.tabs.apply(TabCommand::Select(tab.id))?;
+                self.activate_tab();
+                self.trim_tabs();
+            } else {
+                self.act(Action::Open(project));
+            }
             if self.route != Route::Canvas(project) {
                 return Err("Hoop could not open this project");
             }
@@ -169,6 +190,39 @@ impl Desktop {
         let dark = self.library.appearance.dark(cx.system_dark());
         let chrome = Chrome::new(dark);
         chrome.tooltips(cx);
+        let page = self.page(chrome, size, dark);
+        if self.route == Route::Welcome {
+            return page;
+        }
+        let tabs = &self.library.tabs;
+        let mut insets = cx.chrome_insets();
+        // Headless Rune reports simulated traffic lights separately from
+        // native caption insets. Respect right-hand controls in RTL windows.
+        if insets.leading == 0. && insets.trailing == 0. {
+            insets.leading = cx.titlebar_inset();
+        }
+        let layout = hoop_design::tabs::Layout::new(size.0, tabs.slots().len(), insets);
+        tabs.capacity(layout.capacity());
+        chrome.tabs::<Self>(
+            page,
+            size,
+            layout,
+            self.overflow,
+            (0..tabs.slots().len()).map(|i| {
+                let t = tabs.displayed(i);
+                hoop_design::tabs::Item {
+                    id: t.id,
+                    active: t.id == tabs.active().id,
+                    name: t
+                        .project
+                        .and_then(|id| self.library.entry(id))
+                        .map_or("Projects", |e| e.details.name.as_str()),
+                }
+            }),
+        )
+    }
+
+    fn page(&self, chrome: Chrome, size: (f32, f32), dark: bool) -> Page {
         match self.route {
             Route::Welcome => chrome.welcome::<Self>(size, &self.name),
             Route::Settings => chrome.settings::<Self>(size, self.library.appearance),
@@ -294,7 +348,7 @@ impl Controls for Desktop {
             }
             return;
         }
-        if matches!(action, Action::Open(_) | Action::Back | Action::Settings) {
+        if matches!(action, Action::Back | Action::Settings) {
             self.cancel_draft();
             self.gestures = Default::default();
         }
@@ -302,11 +356,10 @@ impl Controls for Desktop {
         self.menu = false;
         match action {
             Action::Open(id) => {
-                if let Some(e) = self.library.entry(id) {
-                    self.route = Route::Canvas(id);
-                    self.base = e.camera;
-                    self.motion.reset();
+                if self.library.entry(id).is_some() {
+                    self.replace_active(Some(id));
                 }
+                return;
             }
             Action::Back => {
                 self.route = if self.route == Route::Settings {
@@ -318,7 +371,8 @@ impl Controls for Desktop {
                     }
                     self.return_to
                 } else {
-                    Route::Home
+                    self.replace_active(None);
+                    return;
                 };
             }
             Action::Settings => {
@@ -361,7 +415,7 @@ impl Controls for Desktop {
             }
             Action::Comments => self.toggle_panel(Panel::Comments),
         }
-        if matches!(action, Action::Open(_) | Action::Back | Action::Settings) {
+        if matches!(action, Action::Back | Action::Settings) {
             self.watch_thread();
         }
     }

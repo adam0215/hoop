@@ -50,6 +50,7 @@ Send JSON-RPC 2.0 POST requests with `Content-Type: application/json`. Hoop nego
 
 | Task | Tools |
 | --- | --- |
+| Manage window tabs | `list_tabs`, `open_tab`, `select_tab`, `close_tab`, `move_tab`, `reorder_tabs` |
 | Discover projects and register the local reviewer | `list_projects`, `create_project`, `open_project`, `register_user`, `set_appearance` |
 | Inspect or arrange designs | `list_frames`, `get_frame`, `move_frame`, `set_camera`, `focus_frame`, `set_favorite` |
 | Submit one batch and inspect history | `commit_frames`, `list_changes` |
@@ -60,6 +61,10 @@ The HTTP worker validates rendered content off the UI thread. The desktop applie
 Run `cargo test -p hoop-server` for transport and workflow tests. Run `scripts/check` for workspace checks.
 
 ## Review a design
+
+Use **+** to open Projects in a new tab. Drag a tab to reorder it, hover to close it or choose a hidden tab from **+N** to swap it into the last visible slot. Tabs belong to the current window session. Closing the last one returns to Projects. Tabs for the same project share its camera, selection and edits. The desktop builds one canvas and retains decoded previews for up to three recently used projects within a shared 128 MiB budget. Hovering over a sleeping tab requests up to four previews from its viewport.
+
+Both `open_project` and `create_project` accept `open_in_new_tab` (true for a new tab, false to replace the active tab) or `replace_tab` (a specific ID from `list_tabs`). With no options, creation leaves navigation unchanged and opening prefers an existing tab, then replaces the active tab.
 
 A connected agent can start with `create_project` and use the returned project ID in `commit_frames` to add variants. The new project appears immediately in Projects. The agent can call `open_project` with that ID before or after creating variants. Hoop confirms the project name and ID once it is open and keeps its camera and panel selection. Select the chain icon to link a conversation for future reviews. You can also ask the agent to add variants to an existing project. [Frame programs](crates/runtime/README.md) are JS or TS function bodies returning SVG. A commit can edit several designs. Each affected frame advances by one iteration. Moving or favoriting a frame leaves that count unchanged.
 

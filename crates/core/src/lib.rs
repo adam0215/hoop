@@ -1,6 +1,7 @@
 //! One mutation boundary for an open project. Creation order is paint order.
 #![no_std]
 extern crate alloc;
+pub mod tabs;
 use alloc::{format, string::String, vec::Vec};
 pub use hoop_canvas::{
     Bounds, Camera, CanvasPoint, InvalidGeometry, ScreenPoint, ScreenRect, Viewport,

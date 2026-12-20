@@ -260,6 +260,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("light", |s| s.library.appearance = Appearance::Light),
         ("settings", |s| s.act(Action::Settings)),
         ("canvas", |s| s.act(Action::Open(ProjectId(1)))),
+        ("tabs", |s| {
+            use hoop_design::tabs::{Action as TabAction, Controls as TabControls};
+            s.act(Action::Open(ProjectId(1)));
+            for i in 2..=5 {
+                s.tab_action(TabAction::Add);
+                s.act(Action::Open(ProjectId(i)));
+                s.tab_action(TabAction::Select(1));
+            }
+        }),
         ("comments", |s| {
             s.act(Action::Open(ProjectId(1)));
             s.act(Action::Comments);
@@ -267,6 +276,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("sort", |s| s.act(Action::ToggleSort)),
     ];
     spec.with_state(desktop)
+        .titlebar(rune::Titlebar::new(hoop_design::tabs::HEIGHT))
         .on_focus(|s, focused, _| {
             if !focused {
                 s.space(false);

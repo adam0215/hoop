@@ -386,3 +386,91 @@ fn agent_opens_empty_projects_without_losing_camera_panels_or_drafts() -> Result
     assert_eq!(rt.state.route(), Route::New);
     Ok(())
 }
+
+#[test]
+fn tab_bar_overflow_drag_close_and_agent_selection() -> Result<(), &'static str> {
+    use hoop_core::tabs::Command;
+    use hoop_ui::desktop::Route;
+    let host = Recorder::default();
+    let mut rt = canvas(&host)?;
+    for n in 2..=8 {
+        rt.click("add-tab");
+        rt.frame(n as f64 * 0.02);
+        assert_eq!(rt.state.library.tabs.active().id, n);
+    }
+    assert_eq!(rt.state.route(), Route::Home);
+    assert!(rt.find("tab-1").is_some());
+    assert!(rt.find("tab-8").is_some());
+    rt.click("tab-overflow");
+    rt.frame(0.2);
+    let hidden = rt.state.library.tabs.displayed(6).id;
+    let key = format!("hidden-tab-{hidden}");
+    assert!(rt.find(&key).is_some());
+    rt.click(&key);
+    rt.frame(0.22);
+    assert_eq!(rt.state.library.tabs.active().id, hidden);
+    assert_eq!(rt.state.library.tabs.slots()[4].id, hidden);
+    let (x, y) = rt.find("tab-1").ok_or("first tab")?;
+    let (end, _) = rt.find("tab-3").ok_or("third tab")?;
+    rt.pointer_down(x, y);
+    rt.pointer_move(end, y);
+    rt.frame(0.24);
+    rt.pointer_up(end, y);
+    rt.frame(0.26);
+    assert_eq!(rt.state.library.tabs.slots()[2].id, 1);
+    rt.update(|s, _| {
+        s.agent_update(|lib, _| assert!(hoop_mcp::tab(lib, Command::Select(1)).is_ok()))
+    });
+    rt.frame(0.28);
+    assert_eq!(rt.state.route(), Route::Canvas(ProjectId(1)));
+    rt.click("close-tab-1");
+    rt.frame(0.30);
+    assert_eq!(rt.state.route(), Route::Home);
+    assert_eq!(rt.state.library.tabs.slots().len(), 7);
+    assert!(rt.state.library.entry(ProjectId(1)).is_some());
+    Ok(())
+}
+
+#[test]
+fn hover_wakes_a_cold_project_without_navigating() -> Result<(), &'static str> {
+    use hoop_core::tabs::Command;
+    let host = Recorder::default();
+    let mut rt = canvas(&host)?;
+    rt.update(|s, _| {
+        for i in 2..=4 {
+            s.agent_update(|lib, h| {
+                lib.add(h.local_details(format!("Paper {i}")), ThreadId(0));
+                assert!(hoop_mcp::tab(lib, Command::New(Some(ProjectId(i)))).is_ok());
+            });
+        }
+    });
+    rt.frame(0.02);
+    assert!(!rt.state.library.tabs.warm(ProjectId(1)));
+    host.1.take();
+    let (x, y) = rt.find("tab-1").ok_or("first tab")?;
+    rt.pointer_move(x, y);
+    rt.frame(0.04);
+    assert_eq!(host.1.borrow().len(), 2);
+    assert!(rt.state.library.tabs.warm(ProjectId(1)));
+    assert_eq!(rt.state.library.tabs.active().project, Some(ProjectId(4)));
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.06);
+    assert_eq!(rt.state.library.tabs.active().id, 1);
+    Ok(())
+}
+
+#[test]
+fn titlebar_reserves_the_traffic_lights_and_shares_their_center() -> Result<(), &'static str> {
+    let mut rt = canvas(&Recorder::default())?;
+    rt.set_titlebar_inset(76.);
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+    let (x, y) = rt.find("slot-1").ok_or("tab slot")?;
+    assert!(x - 70. >= 76.);
+    assert_eq!(y, hoop_design::tabs::HEIGHT / 2.);
+    assert_eq!(rt.find("tab-1").map(|(_, y)| y), Some(y));
+    assert_eq!(rt.find("add-tab").map(|(_, y)| y), Some(y));
+    Ok(())
+}

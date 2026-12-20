@@ -454,8 +454,8 @@ impl Chrome {
         ] {
             if b.panel == Some(panel) {
                 root = root.child(
-                    self.panel::<S>(panel, rows, b.size, h - 32.)
-                        .absolute(right - rail(w), 16.),
+                    self.panel::<S>(panel, rows, b.size, h - 32. - crate::tabs::HEIGHT)
+                        .absolute(right - rail(w), 16. + crate::tabs::HEIGHT),
                 );
                 right = w - panel_inset(w, b.panel);
             } else {
@@ -467,12 +467,16 @@ impl Chrome {
         } else {
             BAR_HEIGHT
         };
-        root = root.child(buttons.absolute(right - button_width, 16.).w(button_width));
+        root = root.child(
+            buttons
+                .absolute(right - button_width, 16. + crate::tabs::HEIGHT)
+                .w(button_width),
+        );
         right -= button_width + 10.;
         let width = (right - 16.).min(432.);
         let bar = row()
             .key("project-title")
-            .absolute(16., 16.)
+            .absolute(16., 16. + crate::tabs::HEIGHT)
             .h(BAR_HEIGHT)
             .center_y()
             .gap(4.)

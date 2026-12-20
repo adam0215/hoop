@@ -112,6 +112,8 @@ impl Entry {
 
 #[derive(Default)]
 pub struct Library {
+    /// Window-local navigation, excluded from persistent changes.
+    pub tabs: crate::tabs::Tabs,
     /// Retain the high-water mark after deletion. Stale tool calls must never
     /// be able to delete a new comment by reusing an old ID.
     pub last_comment: u64,

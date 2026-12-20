@@ -212,3 +212,69 @@ fn opening_an_empty_project_requires_desktop_confirmation() -> Result<(), String
     assert_eq!(visits.get(), 2);
     Ok(())
 }
+
+#[test]
+fn tab_tools_validate_before_saving_and_preserve_ids() -> Result<(), String> {
+    let state = RefCell::new(Library::default());
+    let saved = RefCell::new(Vec::new());
+    let apply = |r: Request| {
+        r.apply(
+            &mut state.borrow_mut(),
+            |c| saved.borrow_mut().push(c),
+            details,
+        )
+        .finish(|_| Ok(()));
+    };
+    let renderer = Renderer::default();
+    let invoke = |name: &str, args: Value| {
+        call(json!({"name":name,"arguments":args}), &apply, &renderer)
+            .map(|v| v["structuredContent"].clone())
+    };
+    invoke("register_user", json!({"name":"Ari"}))?;
+    invoke(
+        "create_project",
+        json!({"name":"Paper","open_in_new_tab":false}),
+    )?;
+    assert_eq!(
+        invoke(
+            "create_project",
+            json!({"name":"Ink","open_in_new_tab":true})
+        )?["tab"],
+        2
+    );
+    assert_eq!(invoke("list_tabs", json!({}))?["tabs"][0]["name"], "Paper");
+    assert_eq!(invoke("open_tab", json!({}))?["active_tab"], 3);
+    assert_eq!(
+        invoke("open_project", json!({"project":2,"replace_tab":1}))?["tab"],
+        1
+    );
+    assert_eq!(
+        invoke("move_tab", json!({"tab":1,"position":2}))?["tabs"][2]["tab"],
+        1
+    );
+    assert!(invoke("reorder_tabs", json!({"tabs":[1,1,3]})).is_err());
+    assert_eq!(invoke("list_tabs", json!({}))?["tabs"][0]["tab"], 2);
+    invoke("reorder_tabs", json!({"tabs":[3,2,1]}))?;
+    invoke("select_tab", json!({"tab":2}))?;
+    assert_eq!(invoke("close_tab", json!({"tab":2}))?["active_tab"], 1);
+    for args in [
+        json!({"replace_tab":99}),
+        json!({"open_in_new_tab":true,"replace_tab":1}),
+        json!({"open_in_new_tab":"yes"}),
+    ] {
+        let mut args = args;
+        args["name"] = json!("Invalid");
+        assert!(invoke("create_project", args).is_err());
+    }
+    state.borrow_mut().tabs.draft = true;
+    assert!(
+        invoke(
+            "create_project",
+            json!({"name":"Blocked","open_in_new_tab":true})
+        )
+        .is_err()
+    );
+    assert_eq!(state.borrow().projects.len(), 2);
+    assert_eq!(saved.borrow().len(), 3);
+    Ok(())
+}

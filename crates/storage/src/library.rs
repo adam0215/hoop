@@ -254,6 +254,7 @@ impl Store {
             })?
             .collect::<Result<Vec<_>>>()?;
         Ok(Library {
+            tabs: Default::default(),
             last_comment,
             users,
             projects,
