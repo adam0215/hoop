@@ -2,6 +2,10 @@
 
 Hoop is a native canvas for reviewing agent-created designs. Run `cargo run -p hoop` for local work or `cargo run -p hoop -- --demo` for an isolated sample. Set `HOOP_DB` to choose a different database file.
 
+Install Node 22+ and run `npm ci --prefix web` once. Hoop uses local Chrome or Chromium. To install a dedicated browser, run `npm run browser --prefix web`. Override the executable with `HOOP_CHROMIUM`. The worker starts on demand. See the [runtime and project SDK](crates/runtime/README.md).
+
+Keep the adjacent `.blobs` directory with the database when moving or backing up Hoop. Close the app first. SQLite indexes the local content-addressed files and their version manifests. Legacy frame programs are archived for manual conversion to React.
+
 ## Connect Codex
 
 The regular desktop app runs a Streamable HTTP MCP worker on `http://127.0.0.1:39741/mcp` for as long as Hoop is open. The demo keeps the server disabled. Start Hoop before starting a Codex session.
@@ -84,9 +88,12 @@ The grid button opens Projects and keeps your tabs open. Use **+** to open a bla
 
 Projects has the reserved ID 0 in `active_tab` and `select_tab`. It stays outside the ordered list. Both `open_project` and `create_project` accept `open_in_new_tab` (true for a new tab, false to replace the active tab) or `replace_tab` (a specific ID from `list_tabs`). With no options, creation leaves navigation unchanged and opening prefers an existing tab, then replaces the active tab.
 
-A connected agent can start with `create_project` and use the returned project ID in `commit_frames` to add variants. The new project appears immediately in Projects. The agent can call `open_project` with that ID before or after creating variants. Hoop confirms the project name and ID once it is open and keeps its camera and panel selection. Select the chain icon to link a conversation for future reviews. You can also ask the agent to add variants to an existing project. [Frame programs](crates/runtime/README.md) are JS or TS function bodies returning SVG. A commit can edit several designs. Each affected frame advances by one iteration. Moving or favoriting a frame leaves that count unchanged.
+A connected agent can start with `create_project` and use the returned project ID in `commit_frames` to add variants. The new project appears immediately in Projects. The agent can call `open_project` with that ID before or after creating variants. Hoop confirms the project name and ID once it is open and keeps its camera and panel selection. Select the chain icon to link a conversation for future reviews. You can also ask the agent to add variants to an existing project. [Frame programs](crates/runtime/README.md) are React TSX modules with a default export. Use `get_project_context` and `get_dependencies` to discover project conventions, then `preview_changes` and `commit_changes` for batches of shared files and frames. A commit can edit several designs. Each affected frame advances by one iteration. Moving or favoriting a frame leaves that count unchanged.
 
 - Scroll a mouse wheel to zoom around the pointer. Pan with two fingers or by holding Space and dragging. Pinch to zoom.
+- Use the frame menu to play a design, review versions or delete it. While playing, click, type or scroll in the live page. Escape ends playback. Tab toggles canvas controls. Width presets switch the CSS viewport and shift adjacent frames.
+- In version history, hover a row to preview its saved design. Restore makes a new revision. Duplicate places a separate frame in the next free space to the right. Each comment records the version it was made on.
+- Follow agent tracks the current working frame. Jump to latest focuses the last edit on demand. Working indicators expire after two minutes without renewal.
 - Drag a title to move its frame. Click empty canvas to clear the selection. Orange guides show matching edges and equal gaps between frames. Use the arrow keys to move a selected frame by one canvas pixel, or hold Shift to move by eight. Exact matches show the same guides briefly. Click the heart to favorite and the info button to inspect the frame.
 - Click the artwork for point feedback or drag a region. Enter sends, Shift+Enter inserts a line break and Escape dismisses the draft.
 - Press C to toggle canvas comments and B to toggle Comments. Opening Activity replaces Comments and vice versa. Close the active panel to use the full canvas. Click a frame name in Comments or Activity to center it. Hover a pin or comment to resolve or delete. Solved comments only appear in the panel, where you can reopen them. Deletion is immediate.

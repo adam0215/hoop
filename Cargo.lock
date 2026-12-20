@@ -261,6 +261,7 @@ dependencies = [
  "hoop-ui",
  "rune",
  "rune-host",
+ "serde_json",
 ]
 
 [[package]]

@@ -17,3 +17,4 @@ hoop-storage = { path = "../storage" }
 hoop-runtime = { path = "../runtime" }
 hoop-server = { path = "../server" }
 hoop-integrations = { path = "../integrations" }
+serde_json = "1"

@@ -439,7 +439,11 @@ fn query(tool: &str, v: &Value, lib: &Library, p: ProjectId) -> Result<Output, S
                 out.data["content"] = json!(source);
             } else {
                 out.data["comments"] = Value::Array(comments(lib, e, Some(id.number), None));
-                out.image = Some(FrameImage::new(f, source, &e.comments));
+                out.image = Some(FrameImage::new(
+                    f,
+                    e.meta(id).ok_or("Missing source")?,
+                    &e.comments,
+                ));
             }
             Ok(out)
         }

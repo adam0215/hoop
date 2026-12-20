@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 scripts/check-paths
 scripts/check-boundaries
 scripts/check-canvas
+npm test --prefix web
 cargo fmt --all --check
 rustfmt --edition 2024 --check scripts/no-heap.rs
 cargo clippy --locked --workspace --all-targets -- -D warnings

@@ -67,6 +67,7 @@ impl Motion {
 }
 
 pub struct Board<'a> {
+    pub hidden: bool,
     pub name: &'a str,
     pub size: (f32, f32),
     pub thread: Option<ThreadView<'a>>,
@@ -447,6 +448,9 @@ impl Chrome {
         let mut root = el().w_full().h_full().fill(self.bg).clip_soft(0.);
         let field = crate::gestures::field::<S>(b.size, self.dark, b.space, stage);
         root = root.child(field);
+        if b.hidden {
+            return Page(root);
+        }
         let mut right = w - 16.;
         let mut buttons = row()
             .key("panel-buttons")

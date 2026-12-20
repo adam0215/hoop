@@ -24,6 +24,18 @@ async function start() {
   browser.on('disconnected',()=>{views.clear();browser=null})
 }
 const es = {jsx:'automatic', target:'chrome120', logLevel:'silent'}
+// Bundle React once per worker. Only these trusted imports touch node_modules.
+let vendor
+const libraries = ['react','react/jsx-runtime','react-dom','react-dom/client']
+async function reactRuntime() {
+  if (!vendor) {
+    const contents = libraries.map(name =>
+      'globalThis['+JSON.stringify(name)+']=require('+JSON.stringify(name)+');').join('')
+    vendor = (await build({...es,stdin:{contents,resolveDir:import.meta.dirname},
+      platform:'browser',bundle:true,write:false,minify:true})).outputFiles[0].text
+  }
+  return vendor
+}
 async function bundle(files,entry) {
   const imports = new Set()
   const key = hash(JSON.stringify([entry,files]))
@@ -34,12 +46,14 @@ async function bundle(files,entry) {
     loader:'tsx',resolveDir:import.meta.dirname},bundle:true,write:false, minify:true,platform:'browser',format:'iife',
     plugins:[{name:'project',setup(plugin){
       plugin.onResolve({filter:/.*/}, args=>{
-        if(args.namespace==='file' && args.importer) return
-        if(['react','react/jsx-runtime'].includes(args.path) || (args.path.startsWith('react-dom') && args.importer==='<stdin>'))
-          return {path:require.resolve(args.path)}
+        if(['react','react/jsx-runtime'].includes(args.path) || (libraries.includes(args.path) && args.importer==='<stdin>'))
+          return {path:args.path,namespace:'vendor'}
         if(args.path==='@hoop/sdk')return {path:args.path,namespace:'sdk'}
         return {path:resolve(files,args.importer,args.path),namespace:'blob'}
       })
+      plugin.onLoad({filter:/.*/,namespace:'vendor'},({path})=>({
+        contents:'module.exports=globalThis['+JSON.stringify(path)+']'
+      }))
       plugin.onLoad({filter:/.*/,namespace:'sdk'},()=>({contents:sdk,loader:'tsx'}))
       plugin.onLoad({filter:/.*/,namespace:'blob'},({path})=>{
         imports.add(path)
@@ -52,7 +66,7 @@ async function bundle(files,entry) {
     for(const word of files[p].split(/[\s"'`<>={}]+/)) if(word.length<256) candidates.add(word)
   }
   const css = tailwind.build([...candidates]).replaceAll('</style','<\\/style')
-  const js = result.outputFiles[0].text.replace(/<\/script/gi,'<\\/script')
+  const js = (await reactRuntime()+result.outputFiles[0].text).replace(/<\/script/gi,'<\\/script')
   const html = '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>'+css+'\nhtml,body,#hoop{min-height:100%}html{background:white}</style><div id="hoop"></div><script>'+js+'</script>'
   if(cache.size>=20)cache.delete(cache.keys().next().value)
   cache.set(key,{key,html})
@@ -86,11 +100,12 @@ async function newView(html,width,height) {
   } catch(e) { await context.close();throw e }
 }
 
-async function render({files,entry,width,height,target,session,event}) {
-  const {key,html} = await bundle(files,entry)
+async function render({files,entry,width,height,target,session,event,changesOnly}) {
   const id = session || 'static'
   let view = views.get(id)
-  const signature = key+'-'+width+'-'+height
+  const compiled = files && await bundle(files,entry)
+  if (!compiled && !view) throw Error('Preview session ended')
+  const signature = compiled ? compiled.key+'-'+width+'-'+height : view.signature
   if(view && (view.signature!==signature || !session)) {
     await view.context.close()
     views.delete(id);view=null
@@ -100,22 +115,30 @@ async function render({files,entry,width,height,target,session,event}) {
       const oldest = views.keys().next().value
       await views.get(oldest).context.close();views.delete(oldest)
     }
-    view = {...await newView(html,width,height),signature}
+    view = {...await newView(compiled.html,width,height),signature}
     views.set(id,view)
   }
   const {page,client} = view
-  if(event){
-    const {type,x,y,dx,dy,key,text}=event
+  for(const input of (Array.isArray(event)?event:event?[event]:[])){
+    const {type,x,y,dx,dy,key,text}=input
+    if(type==='down'||type==='up'){
+      await page.mouse.move(x,y)
+      await page.mouse[type]()
+    }
     if(type==='click')await page.mouse.click(x,y)
     if(type==='hover')await page.mouse.move(x,y)
     if(type==='scroll'){await page.mouse.move(x,y);await page.mouse.wheel(dx,dy)}
     if(type==='key')await page.keyboard.press(key)
     if(type==='text')await page.keyboard.insertText(text)
-    if(type!=='tick')await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r()))))
   }
+  if(event?.type==='scroll') await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r()))))
   const result=await client.send('Page.captureScreenshot',{format:'png',optimizeForSpeed:true,fromSurface:true,
     clip:{x:0,y:0,width,height,scale:target[0]/width}})
   if(!session){views.delete(id);await view.context.close()}
+  if (changesOnly) {
+    if (view.previous === result.data) return null
+    view.previous = result.data
+  }
   return result.data
 }
 

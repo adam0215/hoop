@@ -99,6 +99,12 @@ impl Default for Renderer {
     }
 }
 impl Renderer {
+    /// An independent queue keeps pointer input responsive during bulk validation.
+    pub fn live() -> Self {
+        static LIVE: OnceLock<Mutex<Pool>> = OnceLock::new();
+        Self(LIVE.get_or_init(Default::default))
+    }
+
     pub fn request(&self, request: &Value) -> Result<Value, String> {
         self.0.lock().map_err(|_| "Renderer stopped")?.call(request)
     }
@@ -121,7 +127,26 @@ impl Renderer {
             target,
         )
     }
-    pub fn web(&self, mut document: Value, width: u32, height: u32, target: (u32, u32)) -> Output {
+    pub fn web(&self, document: Value, width: u32, height: u32, target: (u32, u32)) -> Output {
+        self.capture(document, width, height, target)?
+            .ok_or_else(|| "Missing preview".into())
+    }
+    pub fn live_pixels(
+        &self,
+        mut document: Value,
+        w: u32,
+        h: u32,
+    ) -> Result<Option<Arc<Preview>>, String> {
+        document["changesOnly"] = true.into();
+        self.capture(document, w, h, (w, h))
+    }
+    fn capture(
+        &self,
+        mut document: Value,
+        width: u32,
+        height: u32,
+        target: (u32, u32),
+    ) -> Result<Option<Arc<Preview>>, String> {
         if !(1..=8192).contains(&width)
             || !(1..=8192).contains(&height)
             || width * height > 1 << 24
@@ -141,9 +166,12 @@ impl Renderer {
         {
             let image = hit.image.clone();
             pool.recent.push_back(hit);
-            return Ok(image);
+            return Ok(Some(image));
         }
         let data = pool.call(&document)?;
+        if data.is_null() {
+            return Ok(None);
+        }
         let png = STANDARD
             .decode(data.as_str().ok_or("Missing preview")?)
             .map_err(|e| e.to_string())?;
@@ -165,7 +193,7 @@ impl Renderer {
                 pool.bytes -= item.bytes
             }
         }
-        Ok(image)
+        Ok(Some(image))
     }
 }
 fn decode(bytes: &[u8], target: (u32, u32)) -> Result<Vec<u8>, String> {

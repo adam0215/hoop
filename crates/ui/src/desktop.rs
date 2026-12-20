@@ -3,6 +3,8 @@ use core::cell::{Cell, OnceCell};
 use hoop_core::{FrameId, library::Entry};
 use hoop_design::Waker;
 mod feedback;
+mod live;
+pub use live::WebRequest;
 mod gestures;
 pub use gestures::Arrow;
 mod previews;
@@ -25,6 +27,9 @@ use hoop_design::{
 };
 
 pub trait Host {
+    fn web(&self, _: WebRequest) -> bool {
+        false
+    }
     fn integrated(&self) -> bool {
         false
     }
@@ -72,6 +77,7 @@ pub struct Desktop {
     base: Camera,
     motion: Motion,
     sidebar: sidebar::Sidebar,
+    playback: live::Playback,
     gestures: gestures::Gestures,
     feedback: feedback::Feedback,
     size: Cell<(f32, f32)>,
@@ -105,6 +111,7 @@ impl Desktop {
             base,
             motion: Motion::default(),
             sidebar: Default::default(),
+            playback: Default::default(),
             gestures: Default::default(),
             feedback: Default::default(),
             size: Cell::new((1080., 800.)),
@@ -265,7 +272,7 @@ impl Desktop {
     }
 
     fn with_tabs(&self, cx: &Cx<Self>, chrome: Chrome, size: (f32, f32), page: Page) -> Page {
-        if self.route == Route::Welcome {
+        if self.route == Route::Welcome || self.hidden() {
             return page;
         }
         let tabs = &self.library.tabs;
@@ -320,14 +327,15 @@ impl Desktop {
                             self.available(size),
                         );
                         for (frame, rect) in visible {
+                            let playing = self.playing() == Some(frame);
                             let tile = Tile {
                                 key: format!("frame-{}-{}", id.0, frame.number),
                                 label: entry.project.frame_name(frame).unwrap_or_default().into(),
                                 rect,
                                 selected: entry.project.selected() == Some(frame),
-                                preview: if candidates
-                                    .as_ref()
-                                    .is_none_or(|ids| ids.contains(&frame))
+                                preview: if playing && self.playback.image.is_some() {
+                                    self.playback.image.as_ref()
+                                } else if candidates.as_ref().is_none_or(|ids| ids.contains(&frame))
                                 {
                                     self.preview(entry, frame, count)
                                 } else {
@@ -342,13 +350,19 @@ impl Desktop {
                                 self.gestures.space,
                                 size,
                             );
+                            if playing {
+                                surface = surface.browser::<Self>(frame, rect, self.playback.size);
+                            }
                         }
                     }
                     let available = self.available(size);
-                    surface = self.pins(surface, chrome, entry, available);
-                    surface = self.decorate(surface, entry, chrome, padded, available);
+                    if !entry.activity.hidden {
+                        surface = self.pins(surface, chrome, entry, available);
+                        surface = self.decorate(surface, entry, chrome, padded, available);
+                    }
                     let page = chrome.board::<Self>(
                         Board {
+                            hidden: entry.activity.hidden,
                             name: &entry.details.name,
                             size,
                             thread: self.thread_view(entry),
@@ -359,6 +373,22 @@ impl Desktop {
                         surface,
                         self.reviews(entry),
                     );
+                    if entry.activity.hidden {
+                        return page;
+                    }
+                    let activity = &entry.activity;
+                    let page = if self.drafting() || self.connections.menu.is_some() {
+                        page
+                    } else {
+                        chrome.activity::<Self>(
+                            page,
+                            available,
+                            activity.follow,
+                            activity.working.is_some(),
+                            self.playing().is_some(),
+                            entry.latest().is_some(),
+                        )
+                    };
                     return self.composer(page, chrome, entry, available);
                 }
                 self.home(chrome, size)
@@ -368,7 +398,11 @@ impl Desktop {
     }
 
     fn available(&self, size: (f32, f32)) -> (f32, f32) {
-        let inset = hoop_design::board::panel_inset(size.0, self.panel());
+        let inset = if self.hidden() {
+            0.
+        } else {
+            hoop_design::board::panel_inset(size.0, self.panel())
+        };
         ((size.0 - inset).max(1.), size.1)
     }
 
@@ -458,6 +492,7 @@ impl Controls for Desktop {
                 };
             }
             Action::Settings => {
+                self.stop_playback();
                 if self.route != Route::Settings {
                     self.return_to = self.route;
                     self.route = Route::Settings;

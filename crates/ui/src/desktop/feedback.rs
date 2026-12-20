@@ -122,7 +122,11 @@ impl Desktop {
         let padded = self.base.pan(PAD.into(), PAD.into());
         let camera = self.library.camera(entry);
         let mut active = None;
-        for c in entry.comments.iter().filter(|c| !c.solved) {
+        for c in entry
+            .comments
+            .iter()
+            .filter(|c| !c.solved && Some(c.frame) != self.playing())
+        {
             let anchor = Anchor {
                 frame: c.frame,
                 point: c.point,
