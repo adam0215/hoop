@@ -164,6 +164,13 @@ fn agent_selection_panels_and_search_use_desktop_state() -> Result<(), String> {
     assert_eq!(frames["selected_frame"], 1);
     assert_eq!(desktop.library.tabs.active(), before);
 
+    call(
+        &mut desktop,
+        "set_review_panel",
+        json!({"project":2,"panel":null}),
+    )?;
+    assert_eq!(desktop.library.tabs.active(), before);
+
     let panel = json!({"project":1,"panel":"history"});
     call(&mut desktop, "set_review_panel", panel.clone())?;
     call(&mut desktop, "set_review_panel", panel.clone())?;
@@ -217,7 +224,7 @@ fn desktop_and_agent_changes_survive_the_same_writer() -> Result<(), Box<dyn std
     call(
         &mut desktop,
         "commit_frames",
-        json!({"project":1,"message":"Updated","edits":[{"frame":0,"name":"Cover"}]}),
+        json!({"project":1,"message":"Updated","edits":[{"frame":0,"name":"Cover","x":10,"y":20,"width":100,"height":240}]}),
     )?;
     let id = FrameId {
         project: ProjectId(1),
@@ -228,9 +235,12 @@ fn desktop_and_agent_changes_survive_the_same_writer() -> Result<(), Box<dyn std
         call(&mut desktop, "get_frame", json!({"project":1,"frame":0}))?["favorite"],
         true
     );
-    let mut note = json!({"project":1,"frame":0,"iteration":7,"x":12,"y":13,"text":"Align"});
+    let mut note = json!({"project":1,"frame":0,"iteration":7,"x":160,"y":30,"width":40,"height":24,"text":"Align"});
     assert!(call(&mut desktop, "add_comment", note.clone()).is_err());
     note["iteration"] = json!(1);
+    let mut outside = note.clone();
+    outside["y"] = json!(130);
+    assert!(call(&mut desktop, "add_comment", outside).is_err());
     call(&mut desktop, "add_comment", note)?;
     desktop.act(Action::Appearance(hoop_core::library::Appearance::Light));
     drop(desktop);
@@ -241,7 +251,12 @@ fn desktop_and_agent_changes_survive_the_same_writer() -> Result<(), Box<dyn std
     assert_eq!(frame["favorite"], true);
     let notes = call(&mut reopened, "list_comments", json!({"project":1}))?;
     assert_eq!(notes["comments"].as_array().map(Vec::len), Some(1));
-    assert_eq!(notes["comments"][0]["iteration"], 1);
+    let saved = &notes["comments"][0];
+    assert_eq!(saved["iteration"], 1);
+    assert_eq!(saved["x"], 80.0);
+    assert_eq!(saved["y"], 60.0);
+    assert_eq!(saved["width"], 20.0);
+    assert_eq!(saved["height"], 48.0);
     assert_eq!(
         call(&mut reopened, "list_projects", json!({}))?["appearance"],
         "light"

@@ -59,7 +59,7 @@ impl Store {
         // manifest and revisions. File-only saves leave it untouched.
         if tx.execute(
             "UPDATE projects SET files=COALESCE(?1,files), last_commit=COALESCE(?2,last_commit)
-             WHERE id=?3 AND (?2 IS NULL OR ?2>last_commit)",
+             WHERE id=?3 AND (?2 IS NULL OR ?2=last_commit+1)",
             params![
                 root,
                 batch.map(|id| sql_id(id.0)).transpose()?,
@@ -266,10 +266,19 @@ fn write_revision(
     rev: Revision,
     blobs: &crate::blobs::Blobs,
 ) -> Result<()> {
-    let snapshot = blobs.save_snapshot(rev.log.snapshot.as_deref().ok_or(Error::InvalidQuery)?)?;
-    let (point, width, height) = rev.frame.bounds.geometry();
     let project = sql_id(rev.frame.id.project.0)?;
     let number = sql_id(rev.frame.id.number)?;
+    let iteration = sql_id(rev.meta.iteration.0)?;
+    let previous: i64 = tx.query_row(
+        "SELECT COALESCE((SELECT iteration FROM frame_metadata WHERE project=? AND frame=?), 0)",
+        params![project, number],
+        |row| row.get(0),
+    )?;
+    if previous.checked_add(1) != Some(iteration) {
+        return Err(Error::InvalidQuery);
+    }
+    let snapshot = blobs.save_snapshot(rev.log.snapshot.as_deref().ok_or(Error::InvalidQuery)?)?;
+    let (point, width, height) = rev.frame.bounds.geometry();
     tx.execute(
         "INSERT INTO frames(project,number,x,y,width,height,name) VALUES(?1,?2,?3,?4,?5,?6,?7)
          ON CONFLICT(project,number) DO UPDATE SET x=?3,y=?4,width=?5,height=?6,name=?7",
@@ -281,13 +290,7 @@ fn write_revision(
          VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(project,frame)
          DO UPDATE SET favorite=?3,created=?4,updated=?5,iteration=?6,snapshot=?7,points=NULL",
         params![
-            project,
-            number,
-            m.favorite,
-            m.created,
-            m.updated,
-            sql_id(m.iteration.0)?,
-            snapshot
+            project, number, m.favorite, m.created, m.updated, iteration, snapshot
         ],
     )?;
     tx.execute(
@@ -297,7 +300,7 @@ fn write_revision(
             sql_id(rev.log.commit.0)?,
             number,
             rev.log.created,
-            sql_id(rev.log.iteration.0)?,
+            iteration,
             rev.log.message,snapshot
         ],
     )?;

@@ -245,6 +245,10 @@ impl Desktop {
             if self.has_draft() {
                 return Err("Finish the draft before changing panels");
             }
+            if panel.is_none() && self.route != Route::Canvas(project) {
+                self.sidebar.close_panel(project);
+                return Ok(());
+            }
             if panel.is_some() && !entry.canvas_ui() {
                 return Err("Show the canvas UI before opening a panel");
             }
@@ -379,6 +383,11 @@ impl Controls for Desktop {
             Action::Create => {
                 let name = self.name.text.trim();
                 if name.is_empty() {
+                    return;
+                }
+                let tabs = &self.library.tabs;
+                if tabs.check_open(tabs.active_slot()).is_err() {
+                    self.name_rejections += 1;
                     return;
                 }
                 let details = self.host.local_details(name.into());

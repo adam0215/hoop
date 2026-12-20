@@ -74,6 +74,39 @@ impl Bounds {
         }
     }
 
+    pub fn contains_annotation(self, point: FramePoint, area: Option<(f64, f64)>) -> bool {
+        point.x >= 0.
+            && point.y >= 0.
+            && point.x <= self.width
+            && point.y <= self.height
+            && area.is_none_or(|(w, h)| {
+                w > 0. && h > 0. && point.x + w <= self.width && point.y + h <= self.height
+            })
+    }
+
+    /// Keep a frame-local annotation at the same relative position after a resize.
+    /// Clamp rounding at the far edges so an area can still end flush with them.
+    #[must_use]
+    pub fn project_annotation(
+        self,
+        point: FramePoint,
+        area: Option<(f64, f64)>,
+        target: Self,
+    ) -> (FramePoint, Option<(f64, f64)>) {
+        let (sx, sy) = (target.width / self.width, target.height / self.height);
+        let point = FramePoint {
+            x: (point.x * sx).min(target.width),
+            y: (point.y * sy).min(target.height),
+        };
+        let area = area.map(|(w, h)| {
+            (
+                (w * sx).min(target.width - point.x),
+                (h * sy).min(target.height - point.y),
+            )
+        });
+        (point, area)
+    }
+
     pub fn moved(self, origin: CanvasPoint) -> Result<Self, InvalidGeometry> {
         Self::new(origin, self.width, self.height)
     }

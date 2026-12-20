@@ -353,8 +353,29 @@ fn tab_tools_validate_before_saving_and_preserve_ids() -> Result<(), String> {
         )
         .is_err()
     );
+    use hoop_core::{
+        TabId,
+        tabs::{HOME_ID, Session, Tabs},
+    };
+    let slots = state.borrow().tabs.slots().to_vec();
+    state.borrow_mut().tabs = Tabs::restore(Session {
+        slots,
+        active: HOME_ID,
+        last: TabId(i64::MAX as u64),
+    });
+    assert!(
+        invoke(
+            "create_project",
+            json!({"name":"Full","open_in_new_tab":true})
+        )
+        .is_err()
+    );
     assert_eq!(state.borrow().projects.len(), 2);
     assert_eq!(saved.borrow().len(), 4);
+    invoke("select_tab", json!({"tab":1}))?;
+    invoke("select_tab", json!({"tab":0}))?;
+    invoke("open_project", json!({"project":1,"replace_tab":1}))?;
+    invoke("close_tab", json!({"tab":1}))?;
     Ok(())
 }
 

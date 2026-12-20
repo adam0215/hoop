@@ -194,7 +194,7 @@ pub(super) fn run(
             let point = FramePoint { x, y };
             let text = string(v, "text")?;
             if v.get("iteration").is_some() {
-                lib.comment_at(id, Iteration(int(v, "iteration")?), point, area, text, now)
+                lib.comment_on_version(id, Iteration(int(v, "iteration")?), point, area, text, now)
             } else {
                 lib.comment(id, point, area, text, now)
             }

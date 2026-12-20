@@ -180,10 +180,21 @@ impl Tabs {
             .ok_or("Unknown tab")
     }
 
-    pub fn check_open(&self, replace: Option<TabId>) -> Result<(), &'static str> {
+    /// Resolve the destination before allocating a project. Durable tab IDs
+    /// must fit the signed integer used by the session store.
+    pub fn check_open(&self, replace: Option<TabId>) -> Result<TabId, &'static str> {
+        self.check_navigation()?;
         if let Some(id) = replace {
             self.index(id)?;
+            return Ok(id);
         }
+        self.last
+            .checked_next()
+            .filter(|id| i64::try_from(id.0).is_ok())
+            .ok_or("Tab ID exhausted")
+    }
+
+    fn check_navigation(&self) -> Result<(), &'static str> {
         if self.draft {
             return Err("Finish the current draft in Hoop before switching projects");
         }
@@ -239,8 +250,7 @@ impl Tabs {
                 return Ok(current);
             }
             Command::New(project) => {
-                self.check_open(None)?;
-                self.last = self.last.checked_next().ok_or("Tab ID exhausted")?;
+                self.last = self.check_open(None)?;
                 self.active = Some(self.slots.len());
                 self.slots.push(Tab {
                     id: self.last,
@@ -249,7 +259,7 @@ impl Tabs {
                 });
             }
             Command::Replace(id, project) => {
-                self.check_open(Some(id))?;
+                self.check_navigation()?;
                 let index = self.index(id)?;
                 self.active = Some(index);
                 if self.slots[index].project != project {
@@ -261,7 +271,7 @@ impl Tabs {
                 }
             }
             Command::Select(HOME_ID) => {
-                self.check_open(None)?;
+                self.check_navigation()?;
                 self.active = None;
             }
             Command::Select(id) => {
@@ -274,7 +284,7 @@ impl Tabs {
             Command::Close(id) => {
                 let index = self.index(id)?;
                 if id == current.id {
-                    self.check_open(None)?;
+                    self.check_navigation()?;
                 }
                 self.slots.remove(index);
                 self.active = if current.id == id {

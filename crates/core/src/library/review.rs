@@ -35,6 +35,28 @@ impl Library {
         self.comment_at(id, iteration, point, area, text, created)
     }
 
+    /// Coordinates refer to the saved preview, even if a breakpoint has since
+    /// changed the live width without publishing a new iteration.
+    pub fn comment_on_version(
+        &mut self,
+        id: FrameId,
+        iteration: Iteration,
+        point: FramePoint,
+        area: Option<(f64, f64)>,
+        text: &str,
+        created: i64,
+    ) -> Option<Change> {
+        let entry = self.entry(id.project)?;
+        let source = entry.version(id, iteration)?.bounds;
+        if !source.contains_annotation(point, area) {
+            return None;
+        }
+        let target = entry.project.frame(id)?.bounds;
+        let (point, area) = source.project_annotation(point, area, target);
+        self.comment_at(id, iteration, point, area, text, created)
+    }
+
+    /// The anchor is already in live frame pixels, as for a reprojected UI draft.
     pub fn comment_at(
         &mut self,
         id: FrameId,
@@ -57,14 +79,12 @@ impl Library {
         let text = text.trim();
         let number = self.last_comment.checked_next()?;
         let entry = self.entry_mut(id.project)?;
-        let (_, width, height) = entry.project.frame(id)?.bounds.geometry();
         if text.is_empty()
-            || !(point.x >= 0. && point.y >= 0. && point.x <= width && point.y <= height)
-        {
-            return None;
-        }
-        if let Some((w, h)) = area
-            && !(w > 0. && h > 0. && point.x + w <= width && point.y + h <= height)
+            || !entry
+                .project
+                .frame(id)?
+                .bounds
+                .contains_annotation(point, area)
         {
             return None;
         }

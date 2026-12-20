@@ -214,7 +214,7 @@ fn build() -> Vec<(Route, Value)> {
     add(
         "add_comment",
         Direct(Action::AddComment),
-        "Add a comment as the local user at a frame-local point. Pass both width and height for an area with top-left at x,y. Supply iteration to anchor feedback to a reviewed version.",
+        "Add a comment as the local user at a frame-local point. Pass both width and height for an area with top-left at x,y. With iteration, use pixels from preview_version. Otherwise use current frame pixels. list_comments returns current pixels.",
         json!({"project":id,"frame":id,"iteration":id,"x":num,"y":num,"width":num,"height":num,"text":text}),
         &["project", "frame", "x", "y", "text"],
     );

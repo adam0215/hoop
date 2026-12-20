@@ -67,14 +67,8 @@ struct Draft {
 impl Draft {
     fn current(&self, entry: &Entry) -> Option<Anchor> {
         let mut a = self.anchor;
-        let (_, w, h) = entry.project.frame(a.frame)?.bounds.geometry();
-        let (_, old_w, old_h) = self.bounds.geometry();
-        let (sx, sy) = (w / old_w, h / old_h);
-        a.point.x = (a.point.x * sx).min(w);
-        a.point.y = (a.point.y * sy).min(h);
-        a.area = a
-            .area
-            .map(|(dx, dy)| ((dx * sx).min(w - a.point.x), (dy * sy).min(h - a.point.y)));
+        let target = entry.project.frame(a.frame)?.bounds;
+        (a.point, a.area) = self.bounds.project_annotation(a.point, a.area, target);
         Some(a)
     }
 }

@@ -13,6 +13,12 @@ pub(super) struct Sidebar {
     pub(super) history: History,
 }
 
+impl Sidebar {
+    pub(super) fn close_panel(&mut self, project: ProjectId) {
+        self.panels.remove(&project);
+    }
+}
+
 impl Desktop {
     pub(super) fn panel(&self) -> Option<Panel> {
         let Route::Canvas(id) = self.route else {
@@ -41,7 +47,7 @@ impl Desktop {
             }
             self.sidebar.panels.insert(id, panel);
         } else {
-            self.sidebar.panels.remove(&id);
+            self.sidebar.close_panel(id);
         }
     }
 
