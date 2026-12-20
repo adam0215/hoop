@@ -5,6 +5,7 @@ pub struct ThreadView<'a> {
     pub project: ProjectId,
     pub generation: u64,
     pub linked: bool,
+    pub unconfirmed: bool,
     pub title: &'a str,
     pub status: &'a str,
     pub action: Option<&'a str>,
@@ -68,6 +69,27 @@ impl Chrome {
                         .a11y_hidden(),
                 )
                 .child(button);
+        } else if view.unconfirmed {
+            let color = crate::accents::alignment(self.dark);
+            let mut warning = row()
+                .key("delivery-warning")
+                .label(view.status.to_owned())
+                .help(view.status.to_owned())
+                .role("button")
+                .focusable(true)
+                .cursor(Cursor::Pointer)
+                .h(BUTTON_SIZE)
+                .px(6.)
+                .gap(6.)
+                .center_y()
+                .radius(corners::CONTROL)
+                .hover_fill(self.hover)
+                .on_press(|s: &mut S| s.act(Action::Threads))
+                .child(Symbol::Info.draw(16., color));
+            if !compact {
+                warning = warning.child(label("Delivery unknown", typeface::TOOLBAR, color));
+            }
+            group = group.child(warning);
         } else if view.linked && !compact && !view.status.is_empty() {
             group = group
                 .child(label(view.status, typeface::TOOLBAR, self.muted).max_w(116.))
@@ -124,6 +146,14 @@ impl Chrome {
                     .px(12.)
                     .mt(4.),
             );
+        }
+        if view.unconfirmed {
+            menu = menu.child(self.option::<S>(
+                "dismiss-delivery",
+                "I checked the thread",
+                false,
+                Action::DismissDelivery(view.project, view.generation),
+            ));
         }
         if view.linked {
             menu =

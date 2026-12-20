@@ -26,6 +26,7 @@ pub enum Action {
     Choose(usize),
     Unlink,
     Ask(ProjectId, u64),
+    DismissDelivery(ProjectId, u64),
 }
 
 pub trait Controls: 'static {
@@ -161,7 +162,7 @@ impl Chrome {
     ) -> El {
         let (style, radius) = if matches!(
             action,
-            Action::Sort(_) | Action::MoreThreads | Action::Unlink
+            Action::Sort(_) | Action::MoreThreads | Action::Unlink | Action::DismissDelivery(..)
         ) {
             (typeface::MENU, corners::MENU_ITEM)
         } else {

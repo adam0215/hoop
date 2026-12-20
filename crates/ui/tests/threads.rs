@@ -53,6 +53,10 @@ fn thread(id: &str, unavailable: Option<&'static str>) -> Thread {
     }
 }
 fn canvas(host: &Harness) -> Runtime<Desktop> {
+    canvas_with_width(host, 1080.)
+}
+
+fn canvas_with_width(host: &Harness, width: f32) -> Runtime<Desktop> {
     let mut lib = Library::default();
     lib.register("Alma");
     for name in ["Forma", "Other"] {
@@ -64,7 +68,7 @@ fn canvas(host: &Harness) -> Runtime<Desktop> {
     let mut rt = Runtime::new(
         desktop,
         |s, cx| s.view(cx).into(),
-        (1080., 800.),
+        (width, 800.),
         Env::new(false, 1.),
     );
     rt.frame(0.);
@@ -178,4 +182,47 @@ fn feedback_requires_a_live_exact_link_and_one_explicit_click() {
             .any(|r| matches!(r,Request::Ask(p,k) if *p==id && k=="a"))
     );
     assert!(!requests.iter().any(|r| matches!(r, Request::Lookup(_))));
+}
+
+#[test]
+fn unknown_delivery_blocks_retries_across_navigation_until_acknowledged() {
+    use hoop_ui::desktop::threads::SendError;
+    for width in [410., 1080.] {
+        let host = Harness::default();
+        let mut rt = canvas_with_width(&host, width);
+        let id = ProjectId(1);
+        rt.update(|s, _| {
+            s.library.link(id, Provider::Codex, "a");
+            s.act(Action::Open(id));
+            s.thread_response(Response::Read("a".into(), Ok(thread("a", None))));
+            s.act(Action::Ask(id, 2));
+            s.act(Action::Open(ProjectId(2)));
+            s.thread_response(Response::Sent(id, "a".into(), Err(SendError::Unconfirmed)));
+        });
+        rt.frame(0.016);
+        assert!(rt.find("delivery-warning").is_none());
+        rt.update(|s, _| {
+            s.act(Action::Open(id));
+            s.thread_response(Response::Read("a".into(), Ok(thread("a", None))));
+            s.act(Action::Ask(id, 4));
+        });
+        rt.frame(0.016);
+        assert!(rt.find("ask-agent-1-4").is_none());
+        assert!(rt.find("delivery-warning").is_some());
+        rt.click("delivery-warning");
+        rt.frame(0.016);
+        assert!(rt.find("dismiss-delivery").is_some());
+        rt.click("dismiss-delivery");
+        rt.frame(0.016);
+        assert!(rt.find("delivery-warning").is_none());
+        assert!(rt.find("ask-agent-1-5").is_some());
+        assert_eq!(
+            host.0
+                .borrow()
+                .iter()
+                .filter(|r| matches!(r, Request::Ask(..)))
+                .count(),
+            1
+        );
+    }
 }

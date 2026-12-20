@@ -341,6 +341,7 @@ impl Controls for Desktop {
             | Action::MoreThreads
             | Action::Choose(_)
             | Action::Unlink
+            | Action::DismissDelivery(..)
             | Action::Ask(..) => self.thread_action(action),
             Action::Lookup(id) => self.lookup(id),
             Action::ClearSearch => self.search = TextEdit::new(""),
