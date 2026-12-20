@@ -1,23 +1,112 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {project, editInstance} from './project.mjs'
-const entry='frames/0.tsx'
-const files={
-  [entry]:'import {Button} from "@/components/Button"; export default () => <Button instanceId="order">Order</Button>',
-  'components/Button.tsx':'import {component} from "@hoop/sdk";import {theme} from "../tokens/color"; export const Button=component({radius:8,ink:theme.ink},({children,radius,ink})=><button style={{borderRadius:radius,color:ink}}>{children}</button>)',
-  'tokens/color.tsx':'import {tokens} from "@hoop/sdk"; export const theme=tokens({ink:"navy"})'
+import { project, editInstance } from './project.mjs'
+import { check } from './typecheck.mjs'
+
+const entry = 'frames/0.tsx'
+const button = 'components/Button.tsx'
+const token = 'tokens/color.tsx'
+const files = {
+  [entry]: 'import {Button} from "@/components/Button"; export default () => <Button instanceId="order">Order</Button>',
+  [button]: `import {component} from "@hoop/sdk"
+    import {theme} from "../tokens/color"
+    export const Button = component({radius:8, ink:theme.ink}, ({children, radius, ink}) =>
+      <button style={{borderRadius:radius, color:ink}}>{children}</button>)`,
+  [token]: 'import {tokens} from "@hoop/sdk"; export const theme=tokens({ink:"navy"})',
 }
-test('transitive usages and instance overrides',()=>{
-  const graph=project(files)
-  assert.deepEqual(graph['tokens/color.tsx'].usages,['components/Button.tsx',entry])
-  const local={...files,...editInstance(files,entry,'order','override',{radius:3})}
-  assert.equal(project(local)[entry].instances[0].overrides,'{{"radius":3}}')
-  const reset=editInstance(local,entry,'order','reset')
-  assert.equal(project({...files,...reset})[entry].instances[0].overrides,undefined)
-  const copy=editInstance(local,entry,'order','detach')
-  assert.match(copy[entry],/<Detached_\w+ instanceId="order" overrides=/)
-  assert.ok(Object.keys(copy).some(p=>p.endsWith('/tokens/color.tsx')))
+
+function edit(input, action, values) {
+  const result = { ...input, ...editInstance(input, entry, 'order', action, values) }
+  check(result)
+  return result
+}
+
+test('overrides replace local values, reset restores defaults, detach pins a typed closure', () => {
+  const graph = check(files)
+  assert.deepEqual(graph[token].usages, [button, entry])
+  const local = edit(files, 'override', { radius: 3 })
+  assert.equal(project(local)[entry].instances[0].overrides, '{{"radius":3}}')
+  const changed = edit(local, 'override', { ink: 'red' })
+  assert.equal(project(changed)[entry].instances[0].overrides, '{{"ink":"red"}}')
+  assert.throws(() => edit(changed, 'override', { radius: 'bad' }), /TS2322/)
+  const reset = edit(changed, 'reset')
+  assert.equal(reset[entry], files[entry])
+  assert.equal(project(reset)[entry].instances[0].overrides, undefined)
+
+  const copy = edit(local, 'detach')
+  assert.match(copy[entry], /<Detached_\w+ instanceId="order" overrides=/)
+  const detached = project(copy)
+  assert.deepEqual(detached[button].usages, [])
+  assert.deepEqual(detached[token].usages, [button])
+  assert.equal(detached[entry].dependencies.length, 2)
+  assert.ok(detached[entry].dependencies.every(p => p.startsWith('modules/frozen/')))
+  delete copy[button]
+  delete copy[token]
+  edit(copy, 'reset')
 })
-test('unresolved imports, traversal, cycles and invalid TSX are rejected',()=>{
-  for(const code of ['import "./0"','import "node:fs"','import "../../../private"','export const t=<Header>'])assert.throws(()=>project({[entry]:code}))
+
+test('detach preserves used bindings and drops unused originals after the last instance', () => {
+  const input = {
+    ...files,
+    [button]: files[button] + '\nexport default Button; export const unused = 0',
+    [entry]: `import Main, {Button as Other, unused} from '@/components/Button'
+      export default () => <><Main instanceId={'order'}/><Other instanceId="next" /></>`,
+  }
+  const first = edit(input, 'detach')
+  assert.deepEqual(project(first)[button].usages, [entry])
+  assert.match(first[entry], /Button as Other/)
+  assert.doesNotMatch(first[entry], /unused|Main/)
+  const last = { ...first, ...editInstance(first, entry, 'next', 'detach') }
+  assert.deepEqual(check(last)[button].usages, [])
+  assert.doesNotMatch(last[entry], /Other/)
+})
+
+test('detach respects references to the same binding and refuses shadowed tags', () => {
+  const both = { ...files, [entry]: files[entry].replace('Order', '<Button/>') }
+  assert.deepEqual(project(edit(both, 'detach'))[button].usages, [entry])
+  const shadow = files[entry].replace('() =>', '(Button: React.ElementType) =>')
+  assert.throws(() => editInstance({ ...files, [entry]: shadow }, entry, 'order', 'detach'), /directly imported/)
+})
+
+test('detach rewrites asset and inline type dependencies in the frozen copy', () => {
+  const input = {
+    [entry]: files[entry],
+    'assets/logo.png': 'data:image/png;base64,AAAA',
+    'modules/props.tsx': 'export type Props = {alt: string}',
+    [button]: `import {component} from '@hoop/sdk'
+      import url from '@/assets/logo.png'
+      type Props = import('../modules/props').Props
+      export const Button = component<Props>({alt: 'Logo'}, ({alt}) => <img src={url} alt={alt}/>)`,
+  }
+  const graph = project(edit(input, 'detach'))
+  assert.equal(graph[entry].dependencies.length, 3)
+  for (const dep of graph[entry].dependencies) assert.match(dep, /^(assets|modules)\/frozen\//)
+})
+
+test('ordinary and SDK exports share the existing declarations list', () => {
+  const path = 'modules/library.tsx'
+  const source = `import {modes as defineModes} from '@hoop/sdk'
+    import * as hoop from '@hoop/sdk'
+    const hidden = 1
+    export const count = 2, {label} = {label:'Hello'}
+    export function title() { return label }
+    export type Title = string
+    export {hidden as visible}
+    export {Button as Buy} from '@/components/Button'
+    export * as colors from '../tokens/color'
+    export default function App() { return <b/> }
+    export const mode = defineModes({day:{ink:'black'}})
+    export const Logo = hoop.component({size:1}, ({size}) => <i>{size}</i>)`
+  const graph = check({ ...files, [path]: source })
+  assert.deepEqual(graph[path].declarations, [
+    ...['count', 'label', 'title', 'Title', 'visible', 'Buy', 'colors', 'default']
+      .map(name => ({ kind: 'export', name })),
+    { kind: 'modes', name: 'mode', definition: "{day:{ink:'black'}}" },
+    { kind: 'component', name: 'Logo', definition: '{size:1}' },
+  ])
+})
+
+test('unresolved imports, traversal, cycles and invalid TSX are rejected', () => {
+  for (const code of ['import "./0"', 'import "node:fs"', 'import "../../../private"', 'export const t=<Header>'])
+    assert.throws(() => project({ [entry]: code }))
 })

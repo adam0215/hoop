@@ -16,43 +16,102 @@ export function resolve(files, owner, spec) {
   fail(owner + ': unresolved project import ' + spec)
 }
 
+const sdkKinds = new Set(['component', 'tokens', 'modes', 'asset', 'frame'])
+
+// Keep the richer SDK records for discovery. Ordinary exports only need their
+// public name, including aliases, destructured bindings and default exports.
+function declarationsOf(root) {
+  const aliases = new Map()
+  for (const node of root.statements) {
+    if (!ts.isImportDeclaration(node) || node.moduleSpecifier.text !== '@hoop/sdk') continue
+    const names = node.importClause?.namedBindings
+    if (names && ts.isNamedImports(names)) {
+      for (const name of names.elements) aliases.set(name.name.text, (name.propertyName ?? name.name).text)
+    } else if (names) {
+      for (const kind of sdkKinds) aliases.set(names.name.text + '.' + kind, kind)
+    }
+  }
+
+  const declarations = new Map()
+  function record(name, value, exported) {
+    if (value && ts.isCallExpression(value)) {
+      const callee = value.expression.getText(root)
+      const kind = aliases.get(callee) ?? callee
+      if (sdkKinds.has(kind)) {
+        const definition = kind === 'frame' ? undefined : value.arguments[0]?.getText(root)
+        declarations.set(name, { kind, name, definition })
+        return
+      }
+    }
+    if (exported && !declarations.has(name)) declarations.set(name, { kind: 'export', name })
+  }
+
+  function variable({ name, initializer }, exported) {
+    if (ts.isIdentifier(name)) record(name.text, initializer, exported)
+    else for (const item of name.elements) if (ts.isBindingElement(item)) variable(item, exported)
+  }
+
+  for (const node of root.statements) {
+    const exported = node.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)
+    if (ts.isVariableStatement(node)) {
+      for (const item of node.declarationList.declarations) variable(item, exported)
+    } else if (ts.isExportAssignment(node)) {
+      record('default', node.expression, true)
+    } else if (ts.isExportDeclaration(node)) {
+      const clause = node.exportClause
+      if (clause && ts.isNamedExports(clause)) {
+        for (const item of clause.elements) record(item.name.text, undefined, true)
+      } else {
+        record(clause?.name.text ?? '*', undefined, true)
+      }
+    } else if (exported) {
+      const isDefault = node.modifiers.some(m => m.kind === ts.SyntaxKind.DefaultKeyword)
+      if (isDefault || node.name) record(isDefault ? 'default' : node.name.text, undefined, true)
+    }
+  }
+  return [...declarations.values()]
+}
+
 function analyze(file, source) {
   const cached = asts.get(file)
   if (cached?.source === source) return cached
   const root = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
   if (root.parseDiagnostics.length) fail(file + ': ' + ts.flattenDiagnosticMessageText(root.parseDiagnostics[0].messageText, ' '))
-  const imports = [], declarations = [], instances = []
+  const imports = [], instances = []
   const text = node => node?.getText(root)
   function visit(node) {
-    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
-      const spec = node.moduleSpecifier
-      if (spec) imports.push({spec: spec.text, start:spec.getStart(root), end:spec.end})
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node) || ts.isImportTypeNode(node)) {
+      const spec = ts.isImportTypeNode(node) ? node.argument.literal : node.moduleSpecifier
+      if (spec) imports.push({ spec: spec.text, start: spec.getStart(root), end: spec.end })
     }
-    if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword || text(node.expression) === 'require'))
+    if (ts.isImportEqualsDeclaration(node) || (ts.isCallExpression(node) &&
+        (node.expression.kind === ts.SyntaxKind.ImportKeyword || text(node.expression) === 'require'))) {
       fail(file + ': use static imports')
-    if (ts.isVariableDeclaration(node) && node.initializer && ts.isCallExpression(node.initializer)) {
-      const call = node.initializer
-      const kind = text(call.expression)
-      if (['component','tokens','modes','asset','frame'].includes(kind)) {
-        declarations.push({kind, name:text(node.name), definition:kind === 'frame' ? undefined : text(call.arguments[0])})
-      }
     }
     if (ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) {
       const attr = name => node.attributes.properties.find(p => ts.isJsxAttribute(p) && text(p.name) === name)
-      const id = attr('instanceId')?.initializer
-      if (id) {
-        if (!ts.isStringLiteral(id) || !id.text || instances.some(i => i.id === id.text))
+      const instance = attr('instanceId')
+      if (instance) {
+        const value = instance.initializer
+        const id = value && ts.isJsxExpression(value) ? value.expression : value
+        if (!id || !ts.isStringLiteral(id) || !id.text || instances.some(i => i.id === id.text))
           fail(file + ': instanceId must be a unique string literal')
         const override = attr('overrides')
         const tag = node.tagName
-        instances.push({id:id.text, component:text(tag), overrides:text(override?.initializer), start:override?.getStart(root) ?? node.attributes.end, end:override?.end ?? node.attributes.end,
-          tags:[tag, ...(ts.isJsxOpeningElement(node) ? [node.parent.closingElement.tagName] : [])].map(t=>[t.getStart(root),t.end])})
+        const tags = [tag]
+        if (ts.isJsxOpeningElement(node)) tags.push(node.parent.closingElement.tagName)
+        instances.push({
+          id: id.text, component: text(tag), overrides: text(override?.initializer),
+          start: override?.getStart(root) ?? node.attributes.end,
+          end: override?.end ?? node.attributes.end,
+          tags: tags.map(t => [t.getStart(root), t.end]),
+        })
       }
     }
     ts.forEachChild(node, visit)
   }
   visit(root)
-  const record = {file,source,root,imports,declarations,instances}
+  const record = { file, source, root, imports, declarations: declarationsOf(root), instances }
   if (asts.size >= 128) asts.delete(asts.keys().next().value)
   asts.set(file, record)
   return record
@@ -113,26 +172,86 @@ export function freeze(files, entry) {
   return {copies, root:target(entry)}
 }
 
+// Bind only this frame. Checking references by symbol keeps other instances,
+// shorthand expressions and type uses, without counting shadowed names.
+function pruneImports(files, root, dep, item) {
+  const file = root.fileName
+  const service = ts.createLanguageService({
+    getCompilationSettings: () => ({ noLib: true, noResolve: true, types: [], jsx: ts.JsxEmit.ReactJSX }),
+    getCurrentDirectory: () => '/',
+    getDefaultLibFileName: () => '',
+    getScriptFileNames: () => [file],
+    getScriptVersion: () => '1',
+    getScriptSnapshot: name => name === file ? ts.ScriptSnapshot.fromString(root.text) : undefined,
+    fileExists: name => name === file,
+    readFile: name => name === file ? root.text : undefined,
+    resolveModuleNames: names => names.map(() => undefined),
+    resolveTypeReferenceDirectives: names => names.map(() => undefined),
+  })
+  const tags = new Set(item.tags.map(([start]) => start))
+  function used(name) {
+    const pos = name.getStart(root)
+    const refs = service.getReferencesAtPosition(file, pos)
+    if (name.text === item.component && !refs?.some(r => tags.has(r.textSpan.start)))
+      fail('Detach requires a directly imported component')
+    return refs?.some(r => r.textSpan.start !== pos && !tags.has(r.textSpan.start))
+  }
+
+  const edits = []
+  try {
+    for (const node of root.statements) {
+      if (!ts.isImportDeclaration(node) || resolve(files, file, node.moduleSpecifier.text) !== dep) continue
+      const clause = node.importClause
+      if (!clause) continue
+      const kept = []
+      if (clause.name && used(clause.name)) kept.push(clause.name.getText(root))
+      const names = clause.namedBindings
+      if (names && ts.isNamedImports(names)) {
+        const live = names.elements.filter(e => used(e.name))
+        if (live.length) kept.push('{ ' + live.map(e => e.getText(root)).join(', ') + ' }')
+      } else if (names && used(names.name)) {
+        kept.push(names.getText(root))
+      }
+      if (!kept.length) edits.push([node.getStart(root), node.end, ''])
+      else edits.push([clause.getStart(root), clause.end, (clause.isTypeOnly ? 'type ' : '') + kept.join(', ')])
+    }
+    return edits
+  } finally {
+    service.dispose()
+  }
+}
+
 export function editInstance(files, file, id, action, values) {
-  const {root,instances} = analyze(file,files[file])
-  const item = instances.find(i=>i.id===id)
+  const source = files[file]
+  const { root, instances } = analyze(file, source)
+  const item = instances.find(i => i.id === id)
   if (!item) fail('No such instance')
   if (action === 'override' || action === 'reset') {
-    if (action === 'override' && (!values || typeof values !== 'object' || Array.isArray(values))) fail('Expected overrides object')
-    const attr = action === 'reset' ? '' : ' overrides={' + JSON.stringify(values) + '}'
-    return {[file]:replace(files[file],[[item.start,item.end,attr]])}
+    if (action === 'override' && (!values || typeof values !== 'object' || Array.isArray(values)))
+      fail('Expected overrides object')
+    const { start, end } = item
+    if (action === 'reset') {
+      const from = start !== end && source[start - 1] === ' ' ? start - 1 : start
+      return { [file]: replace(source, [[from, end, '']]) }
+    }
+    const attr = (start === end ? ' ' : '') + 'overrides={' + JSON.stringify(values) + '}'
+    return { [file]: replace(source, [[start, end, attr]]) }
   }
   if (action !== 'detach') fail('Unknown instance action')
   for (const node of root.statements.filter(ts.isImportDeclaration)) {
     const clause = node.importClause
     const named = clause?.namedBindings
-    const binding = named && ts.isNamedImports(named) && named.elements.find(e=>e.name.text===item.component)
+    const binding = named && ts.isNamedImports(named) && named.elements.find(e => e.name.text === item.component)
     if (!binding && clause?.name?.text !== item.component) continue
-    const {copies,root:dep} = freeze(files,resolve(files,file,node.moduleSpecifier.text))
-    const local = 'Detached_' + createHash('sha256').update(files[file]+id).digest('hex').slice(0,12)
-    const symbol = binding ? '{'+(binding.propertyName ?? binding.name).text+' as '+local+'}' : local
-    const header = 'import '+symbol+' from "@/'+dep+'"\n'
-    return {...copies,[file]:header+replace(files[file],item.tags.map(([a,b])=>[a,b,local]))}
+    const dep = resolve(files, file, node.moduleSpecifier.text)
+    if (external.has(dep) || dep.startsWith('assets/')) fail('Detach requires a project component')
+    const { copies, root: frozen } = freeze(files, dep)
+    const local = 'Detached_' + createHash('sha256').update(source + id).digest('hex').slice(0, 12)
+    const symbol = binding ? '{' + (binding.propertyName ?? binding.name).getText(root) + ' as ' + local + '}' : local
+    const header = 'import ' + symbol + ' from "@/' + frozen + '"\n'
+    const edits = pruneImports(files, root, dep, item)
+    for (const [start, end] of item.tags) edits.push([start, end, local])
+    return { ...copies, [file]: header + replace(source, edits) }
   }
   fail('Detach requires a directly imported component')
 }
