@@ -7,7 +7,8 @@ const entry = 'frames/0.tsx'
 const button = 'components/Button.tsx'
 const token = 'tokens/color.tsx'
 const files = {
-  [entry]: 'import {Button} from "@/components/Button"; export default () => <Button instanceId="order">Order</Button>',
+  [entry]:
+    'import {Button} from "@/components/Button"; export default () => <Button instanceId="order">Order</Button>',
   [button]: `import {component} from "@hoop/sdk"
     import {theme} from "../tokens/color"
     export const Button = component({radius:8, ink:theme.ink}, ({children, radius, ink}) =>
@@ -39,7 +40,7 @@ test('overrides replace local values, reset restores defaults, detach pins a typ
   assert.deepEqual(detached[button].usages, [])
   assert.deepEqual(detached[token].usages, [button])
   assert.equal(detached[entry].dependencies.length, 2)
-  assert.ok(detached[entry].dependencies.every(p => p.startsWith('modules/frozen/')))
+  assert.ok(detached[entry].dependencies.every((p) => p.startsWith('modules/frozen/')))
   delete copy[button]
   delete copy[token]
   edit(copy, 'reset')
@@ -65,7 +66,10 @@ test('detach respects references to the same binding and refuses shadowed tags',
   const both = { ...files, [entry]: files[entry].replace('Order', '<Button/>') }
   assert.deepEqual(project(edit(both, 'detach'))[button].usages, [entry])
   const shadow = files[entry].replace('() =>', '(Button: React.ElementType) =>')
-  assert.throws(() => editInstance({ ...files, [entry]: shadow }, entry, 'order', 'detach'), /directly imported/)
+  assert.throws(
+    () => editInstance({ ...files, [entry]: shadow }, entry, 'order', 'detach'),
+    /directly imported/,
+  )
 })
 
 test('detach rewrites asset and inline type dependencies in the frozen copy', () => {
@@ -99,24 +103,41 @@ test('ordinary and SDK exports share the existing declarations list', () => {
     export const Logo = hoop.component({size:1}, ({size}) => <i>{size}</i>)`
   const graph = check({ ...files, [path]: source })
   assert.deepEqual(graph[path].declarations, [
-    ...['count', 'label', 'title', 'Title', 'visible', 'Buy', 'colors', 'default']
-      .map(name => ({ kind: 'export', name })),
+    ...['count', 'label', 'title', 'Title', 'visible', 'Buy', 'colors', 'default'].map((name) => ({
+      kind: 'export',
+      name,
+    })),
     { kind: 'modes', name: 'mode', definition: "{day:{ink:'black'}}" },
     { kind: 'component', name: 'Logo', definition: '{size:1}' },
   ])
 })
 
 test('unresolved imports, traversal, cycles and invalid TSX are rejected', () => {
-  for (const code of ['import "./0"', 'import "node:fs"', 'import "../../../private"', 'export const t=<Header>'])
+  for (const code of [
+    'import "./0"',
+    'import "node:fs"',
+    'import "../../../private"',
+    'export const t=<Header>',
+  ])
     assert.throws(() => project({ [entry]: code }))
 })
 
 test('manifest paths reject empty and dot segments before publication', () => {
   const asset = 'data:image/png;base64,AAAA'
   for (const name of [
-    'assets/logo/', 'assets//icon.png', 'assets/.', 'assets/../icon.png', 'assets/./icon.png',
-    'assets/dir/..', 'assets/dir\\logo', 'assets/a:b', 'assets/a\0b', 'legacy/logo.png',
-    'modules/./item.tsx', 'tokens//color.tsx', '/assets/icon.png',
+    'assets/logo/',
+    'assets//icon.png',
+    'assets/.',
+    'assets/../icon.png',
+    'assets/./icon.png',
+    'assets/dir/..',
+    'assets/dir\\logo',
+    'assets/a:b',
+    'assets/a\0b',
+    'legacy/logo.png',
+    'modules/./item.tsx',
+    'tokens//color.tsx',
+    '/assets/icon.png',
   ]) {
     assert.throws(() => project({ [name]: asset }), /Invalid file/, name)
   }
@@ -128,7 +149,7 @@ test('detaching identical modules isolates each instance, frame and restored sna
   const source = files[entry].replace('Order', '<Button instanceId="next"/>')
   const original = { ...files, [entry]: source }
   const first = editInstance(original, entry, 'order', 'detach')
-  const fork = project({ ...original, ...first })[entry].imports.find(p => p !== button)
+  const fork = project({ ...original, ...first })[entry].imports.find((p) => p !== button)
   const customized = { ...original, ...first, [fork]: first[fork].replace('radius:8', 'radius:20') }
   const next = editInstance(customized, entry, 'next', 'detach')
   const merged = { ...customized, ...next }
@@ -140,7 +161,8 @@ test('detaching identical modules isolates each instance, frame and restored sna
   // The worker can see only the saved dependencies of the frame being edited.
   const separate = editInstance({ ...files, [other]: source }, other, 'order', 'detach')
   const restored = editInstance(original, entry, 'order', 'detach')
-  const paths = [first, next, separate, restored].flatMap(changes =>
-    Object.keys(changes).filter(name => !name.startsWith('frames/')))
+  const paths = [first, next, separate, restored].flatMap((changes) =>
+    Object.keys(changes).filter((name) => !name.startsWith('frames/')),
+  )
   assert.equal(new Set(paths).size, 8)
 })

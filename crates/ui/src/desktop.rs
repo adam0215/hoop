@@ -175,10 +175,17 @@ impl Desktop {
 
     pub fn agent_update<T>(&mut self, apply: impl FnOnce(&mut Library, &mut dyn Host) -> T) -> T {
         let previous = self.library.tabs.active().camera;
-        self.library.tabs.draft = self.has_draft() || self.drafting();
+        let hidden = self.hidden();
+        self.library.tabs.draft = self.has_draft();
         let result = apply(&mut self.library, self.host.as_mut());
         self.library.tabs.draft = false;
         self.sync_tabs();
+        if !hidden && self.hidden() {
+            self.interrupt_gesture();
+            self.tips.clear();
+            self.clear_history_hover();
+            self.close_threads();
+        }
         self.gestures.reconcile(&self.library);
         if self.route == Route::Welcome && self.library.users.contains_key(&LOCAL_USER) {
             self.route = Route::Home;

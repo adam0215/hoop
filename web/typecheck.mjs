@@ -54,16 +54,16 @@ let builder
 let version = 0
 
 function compilerHost(files, sources, pathsChanged) {
-  const readFile = name => trusted.get(name) ?? sources.get(name)
+  const readFile = (name) => trusted.get(name) ?? sources.get(name)
   return {
     getDefaultLibFileName: () => '/lib/lib.es2023.d.ts',
     getCurrentDirectory: () => '/',
-    getCanonicalFileName: name => name,
+    getCanonicalFileName: (name) => name,
     useCaseSensitiveFileNames: () => true,
     getNewLine: () => '\n',
     writeFile: () => {},
     readFile,
-    fileExists: name => readFile(name) !== undefined,
+    fileExists: (name) => readFile(name) !== undefined,
     getSourceFile(name, target) {
       const source = readFile(name)
       if (source === undefined) return
@@ -74,9 +74,9 @@ function compilerHost(files, sources, pathsChanged) {
       return file
     },
     hasInvalidatedResolutions: () => pathsChanged,
-    resolveTypeReferenceDirectives: names => names.map(() => undefined),
+    resolveTypeReferenceDirectives: (names) => names.map(() => undefined),
     resolveModuleNames(names, owner) {
-      return names.map(spec => {
+      return names.map((spec) => {
         const resolvedFileName = modulePath(files, owner, spec)
         const extension = resolvedFileName.endsWith('.tsx') ? ts.Extension.Tsx : ts.Extension.Dts
         return { resolvedFileName, extension }
@@ -104,8 +104,15 @@ export function check(files) {
   const roots = ['/sdk.tsx', ...sources.keys()]
   const previous = builder?.getProgram().getRootFileNames()
   const changed = roots.length !== previous?.length || roots.some((name, i) => name !== previous[i])
-  builder = ts.createSemanticDiagnosticsBuilderProgram(roots, options, compilerHost(files, sources, changed), builder)
-  const error = builder.getSyntacticDiagnostics()[0] ?? builder.getGlobalDiagnostics()[0] ??
+  builder = ts.createSemanticDiagnosticsBuilderProgram(
+    roots,
+    options,
+    compilerHost(files, sources, changed),
+    builder,
+  )
+  const error =
+    builder.getSyntacticDiagnostics()[0] ??
+    builder.getGlobalDiagnostics()[0] ??
     builder.getSemanticDiagnostics()[0]
   if (error) report(error)
   return graph

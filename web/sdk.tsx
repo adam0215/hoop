@@ -10,7 +10,7 @@ export function modes<T extends object>(values: T): Readonly<T> {
   return Object.freeze(values)
 }
 
-export const frame = <P extends object,>(view: ComponentType<P>) => view
+export const frame = <P extends object>(view: ComponentType<P>) => view
 export const asset = (url: string): string => url
 
 export type Instance<P extends object> = PropsWithChildren<Partial<P>> & {
