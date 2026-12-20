@@ -1,6 +1,6 @@
 use super::{Chrome, Panel, ReviewKind, ReviewRow, SidebarControls, panel_inset};
 use crate::chrome::{Action, Controls, TextEdit};
-use hoop_domain::{CommentId, FrameId, ProjectId, UserId};
+use hoop_domain::{CommentId, FrameId, Iteration, ProjectId, UserId};
 use rune::{Env, Runtime};
 
 #[test]
@@ -89,7 +89,7 @@ fn bubble_disclosure_and_header_actions_are_independent() -> Result<(), &'static
                     time: "15:27".into(),
                     kind: ReviewKind::Comment {
                         id: CommentId(12),
-                        iteration: 3,
+                        iteration: Iteration(3),
                         solved: state.solved,
                         expanded: state.expanded,
                         author: Some((UserId(1), "Lou Reed", "LR")),

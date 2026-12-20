@@ -1,5 +1,5 @@
 use hoop_core::{
-    Bounds, CanvasPoint, CommentId, FrameId, FramePoint, ProjectId,
+    Bounds, CanvasPoint, CommentId, CommitId, FrameId, FramePoint, Iteration, ProjectId,
     library::{Change, Details, Edit, Library},
 };
 
@@ -47,7 +47,7 @@ fn invalid_batches_and_out_of_bounds_anchors_leave_no_partial_state() -> Result<
         return Err("commit failed");
     };
     assert_eq!(initial.len(), 1);
-    assert_eq!(initial[0].log.iteration, 1);
+    assert_eq!(initial[0].log.iteration, Iteration(1));
     assert_eq!(initial[0].name, "Page one");
     assert!(library.comment(id, point, None, "  ", 5).is_none());
     assert!(
@@ -94,8 +94,8 @@ fn commit_numbers_survive_deletion_and_ignore_unpublished_batches() -> Result<()
         .ok_or("stage")?;
     let first = rows[0].frame.id;
     let second = rows[1].frame.id;
-    assert!(rows.iter().all(|rev| rev.log.commit == 1));
-    assert_eq!(library.projects[0].last_commit, 0);
+    assert!(rows.iter().all(|rev| rev.log.commit == CommitId(1)));
+    assert_eq!(library.projects[0].last_commit, CommitId(0));
     library
         .publish(project, rows, Some(Default::default()))
         .ok_or("publish")?;
@@ -115,18 +115,18 @@ fn commit_numbers_survive_deletion_and_ignore_unpublished_batches() -> Result<()
     assert!(library.publish(project, stale, None).is_none());
     assert_eq!(library.projects[0].log.len(), 3);
     library.delete_frame(first).ok_or("delete newest")?;
-    assert_eq!(library.projects[0].log[0].commit, 1);
-    assert_eq!(library.projects[0].last_commit, 2);
+    assert_eq!(library.projects[0].log[0].commit, CommitId(1));
+    assert_eq!(library.projects[0].last_commit, CommitId(2));
     library.delete_frame(second).ok_or("delete remaining")?;
     library
         .publish(project, Vec::new(), Some(Default::default()))
         .ok_or("files")?;
     assert!(library.projects[0].log.is_empty());
-    assert_eq!(library.projects[0].last_commit, 2);
+    assert_eq!(library.projects[0].last_commit, CommitId(2));
     library
         .commit(project, vec![make], "again", 4)
         .ok_or("new")?;
-    assert_eq!(library.projects[0].log[0].commit, 3);
+    assert_eq!(library.projects[0].log[0].commit, CommitId(3));
     Ok(())
 }
 
@@ -169,7 +169,7 @@ fn restored_index_dependency_stays_pinned_if_a_new_sibling_shadows_it() -> Resul
         .publish(id.project, vec![], Some(files))
         .ok_or("add file")?;
     library
-        .use_version(id, 1, false, 2)
+        .use_version(id, Iteration(1), false, 2)
         .map_err(|_| "restore")?;
     assert!(library.projects[0].meta(id).ok_or("frame")?.pinned);
     Ok(())

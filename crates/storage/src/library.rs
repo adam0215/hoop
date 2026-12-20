@@ -7,7 +7,8 @@ use hoop_core::library::{
 use hoop_core::tabs::{Session, Tab, Tabs};
 use hoop_core::workspace::Files;
 use hoop_core::{
-    Bounds, Camera, CanvasPoint, Command, CommentId, FrameId, FramePoint, Project, ProjectId, TabId,
+    Bounds, Camera, CanvasPoint, Command, CommentId, CommitId, FrameId, FramePoint, Iteration,
+    Project, ProjectId, TabId,
 };
 use rusqlite::{Error, OptionalExtension, Result, params};
 use std::collections::BTreeMap;
@@ -371,7 +372,7 @@ impl Store {
                     files: Files::new(),
                     generation: 0,
                     activity: Default::default(),
-                    last_commit: read_id(r, 8)?,
+                    last_commit: CommitId(read_id(r, 8)?),
                     log: Vec::new(),
                     metadata: BTreeMap::new(),
                     comments: Vec::new(),
@@ -437,7 +438,7 @@ impl Store {
                     name: row.get::<_, Option<String>>(5)?.as_deref(),
                 })
                 .map_err(|_| Error::InvalidQuery)?;
-            let iteration = read_id(row, 9)?;
+            let iteration = Iteration(read_id(row, 9)?);
             let mut current = if let Some(key) = row.get::<_, Option<String>>(10)? {
                 reader.snapshot(&key, iteration)?.meta.clone()
             } else {
@@ -453,7 +454,7 @@ impl Store {
                     favorite: row.get::<_, Option<bool>>(6)?.unwrap_or_default(),
                     created: row.get::<_, Option<i64>>(7)?.unwrap_or(created),
                     updated: row.get::<_, Option<i64>>(8)?.unwrap_or(created),
-                    iteration: read_id(row, 9)?,
+                    iteration,
                     ..current
                 },
             );
@@ -496,18 +497,19 @@ impl Store {
         )?;
         let log = revisions
             .query_map([sql_id(id.0)?], |row| {
+                let iteration = Iteration(read_id(row, 3)?);
                 Ok(Log {
                     snapshot: row
                         .get::<_, Option<String>>(5)?
-                        .map(|key| reader.snapshot(&key, read_id(row, 3)?))
+                        .map(|key| reader.snapshot(&key, iteration))
                         .transpose()?,
-                    commit: read_id(row, 0)?,
+                    commit: CommitId(read_id(row, 0)?),
                     frame: FrameId {
                         project: id,
                         number: read_id(row, 1)?,
                     },
                     created: row.get(2)?,
-                    iteration: read_id(row, 3)?,
+                    iteration,
                     message: row.get(4)?,
                 })
             })?
@@ -520,7 +522,7 @@ impl Store {
         let comments = notes
             .query_map(params![created, sql_id(id.0)?], |row| {
                 Ok(Comment {
-                    iteration: read_id(row, 10)?,
+                    iteration: Iteration(read_id(row, 10)?),
                     id: CommentId(read_id(row, 5)?),
                     area: row.get::<_, Option<f64>>(6)?.zip(row.get(7)?),
                     created: row.get(8)?,
@@ -639,7 +641,11 @@ impl Store {
         if tx.execute(
             "UPDATE projects SET files=COALESCE(?1,files), last_commit=COALESCE(?2,last_commit)
              WHERE id=?3 AND (?2 IS NULL OR ?2>last_commit)",
-            params![root, batch.map(sql_id).transpose()?, sql_id(project.0)?],
+            params![
+                root,
+                batch.map(|id| sql_id(id.0)).transpose()?,
+                sql_id(project.0)?
+            ],
         )? != 1
         {
             return Err(Error::QueryReturnedNoRows);
@@ -662,7 +668,7 @@ impl Store {
                 let id = sql_id(c.id.0)?;
                 tx.execute(
                     "INSERT INTO comments(id,project,frame,x,y,body,author_id,iteration) VALUES(?,?,?,?,?,?,?,?)",
-                    params![id,sql_id(c.frame.project.0)?,sql_id(c.frame.number)?,c.point.x,c.point.y,c.text,c.author.map(|u|sql_id(u.0)).transpose()?,sql_id(c.iteration)?],
+                    params![id,sql_id(c.frame.project.0)?,sql_id(c.frame.number)?,c.point.x,c.point.y,c.text,c.author.map(|u|sql_id(u.0)).transpose()?,sql_id(c.iteration.0)?],
                 )?;
                 tx.execute(
                     "INSERT INTO comment_info(id,width,height,created,solved) VALUES(?,?,?,?,?)",
@@ -817,7 +823,7 @@ fn write_revision(
             m.favorite,
             m.created,
             m.updated,
-            sql_id(m.iteration)?,
+            sql_id(m.iteration.0)?,
             snapshot
         ],
     )?;
@@ -825,10 +831,10 @@ fn write_revision(
         "INSERT INTO revisions(project,batch,frame,created,iteration,message,snapshot) VALUES(?,?,?,?,?,?,?)",
         params![
             project,
-            sql_id(rev.log.commit)?,
+            sql_id(rev.log.commit.0)?,
             number,
             rev.log.created,
-            sql_id(rev.log.iteration)?,
+            sql_id(rev.log.iteration.0)?,
             rev.log.message,snapshot
         ],
     )?;

@@ -318,7 +318,7 @@ fn describe(e: &Entry, f: &Frame) -> Value {
         "pinned_dependencies":m.is_some_and(|m|m.pinned),
         "favorite": m.is_some_and(|m| m.favorite),
         "created": m.map(|m| m.created), "updated": m.map(|m| m.updated),
-        "iteration": m.map_or(0, |m| m.iteration)
+        "iteration": m.map_or(0, |m| m.iteration.0)
     })
 }
 
@@ -327,7 +327,7 @@ fn comments(lib: &Library, e: &Entry, frame: Option<u64>, solved: Option<bool>) 
         .filter(|c| frame.is_none_or(|f| f==c.frame.number) && solved.is_none_or(|s|s==c.solved))
         .enumerate()
         .map(|(i,c)| json!({
-            "iteration":c.iteration,"number": i+1, "comment": c.id.0, "project": c.frame.project.0,
+            "iteration":c.iteration.0,"number": i+1, "comment": c.id.0, "project": c.frame.project.0,
             "frame": c.frame.number, "name": e.project.frame_name(c.frame),
             "created": c.created, "author": c.author.and_then(|id|lib.users.get(&id)).map(|u|&u.name),
             "author_id": c.author.map(|id|id.0), "solved": c.solved, "text": c.text,
@@ -431,7 +431,7 @@ fn query(tool: &str, v: &Value, lib: &Library, p: ProjectId) -> Result<Output, S
         }
         "list_changes" => {
             let rows=e.log.iter().map(|r|json!({
-                "commit": r.commit, "iteration": r.iteration, "frame": r.frame.number,
+                "commit": r.commit.0, "iteration": r.iteration.0, "frame": r.frame.number,
                 "name": e.project.frame_name(r.frame), "message": r.message, "created": r.created
             })).collect::<Vec<_>>();
             Ok(json!({"changes": rows}).into())
@@ -666,8 +666,8 @@ pub(super) fn run(
                 .iter()
                 .map(|r| {
                     json!({
-                        "commit":r.log.commit, "frame":r.frame.id.number,
-                        "iteration":r.meta.iteration, "name":r.name
+                        "commit":r.log.commit.0, "frame":r.frame.id.number,
+                        "iteration":r.meta.iteration.0, "name":r.name
                     })
                 })
                 .collect::<Vec<_>>();

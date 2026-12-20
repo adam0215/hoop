@@ -1,7 +1,7 @@
 //! Immutable objects are durable before SQLite switches any manifest pointers.
 //! A failed transaction can leave an unreachable object, never a partial file.
 use hoop_core::{
-    Bounds, CanvasPoint,
+    Bounds, CanvasPoint, Iteration,
     library::Metadata,
     workspace::{Files, Snapshot},
 };
@@ -269,7 +269,7 @@ impl Reader<'_> {
         Ok(files)
     }
 
-    pub fn snapshot(&mut self, id: &str, iteration: u64) -> Result<Arc<Snapshot>> {
+    pub fn snapshot(&mut self, id: &str, iteration: Iteration) -> Result<Arc<Snapshot>> {
         if let Some(snapshot) = self.snapshots.get(id) {
             // Iteration belongs to the referencing SQLite row, not the blob.
             let mut snapshot = snapshot.clone();
@@ -333,15 +333,15 @@ mod tests {
         };
         let id = blobs.save_snapshot(&snapshot)?;
         let mut reader = blobs.reader()?;
-        let first = reader.snapshot(&id, 1)?;
+        let first = reader.snapshot(&id, Iteration(1))?;
         // Force a failure on any reread, even if an Arc still owns the data.
         blobs.memory.borrow_mut().clear();
-        assert!(Arc::ptr_eq(&first, &reader.snapshot(&id, 1)?));
-        let next = reader.snapshot(&id, 2)?;
-        assert_eq!(next.meta.iteration, 2);
-        assert_eq!(first.meta.iteration, 1);
+        assert!(Arc::ptr_eq(&first, &reader.snapshot(&id, Iteration(1))?));
+        let next = reader.snapshot(&id, Iteration(2))?;
+        assert_eq!(next.meta.iteration, Iteration(2));
+        assert_eq!(first.meta.iteration, Iteration(1));
         assert_eq!(reader.files(&deps)?, first.meta.dependencies);
-        assert!(blobs.reader()?.snapshot(&id, 1).is_err());
+        assert!(blobs.reader()?.snapshot(&id, Iteration(1)).is_err());
         Ok(())
     }
 }

@@ -2,7 +2,7 @@
 use super::{Desktop, Route, gestures::Gestures};
 use alloc::format;
 use hoop_core::{
-    Bounds, Camera, CommentId, FrameId, FramePoint, ScreenPoint, ScreenRect,
+    Bounds, Camera, CommentId, FrameId, FramePoint, Iteration, ScreenPoint, ScreenRect,
     library::{Entry, LOCAL_USER},
 };
 use hoop_design::{
@@ -59,7 +59,7 @@ fn location(
 /// Retain the original geometry so successive agent resizes cannot accumulate
 /// rounding errors while the user is still editing their comment.
 struct Draft {
-    iteration: u64,
+    iteration: Iteration,
     anchor: Anchor,
     bounds: Bounds,
 }
@@ -202,7 +202,11 @@ impl Desktop {
         };
         let (point, area) = location(f.bounds, self.library.camera(entry), start, current);
         let iteration = self.feedback.draft.as_ref().map_or_else(
-            || entry.meta(frame).map_or(0, |m| m.iteration),
+            || {
+                entry
+                    .meta(frame)
+                    .map_or(Iteration::default(), |m| m.iteration)
+            },
             |d| d.iteration,
         );
         self.feedback.draft = Some(Draft {

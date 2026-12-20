@@ -1,7 +1,8 @@
 //! Shared project navigation and review state. Dates are formatted by the host.
 use crate::workspace::{Activity, Files, Snapshot};
 use crate::{
-    Bounds, Camera, CanvasPoint, Command, CommentId, Frame, FrameId, FramePoint, Project, ProjectId,
+    Bounds, Camera, CanvasPoint, Command, CommentId, CommitId, Frame, FrameId, FramePoint,
+    Iteration, Project, ProjectId,
 };
 use alloc::{collections::BTreeMap, string::String, sync::Arc, vec::Vec};
 
@@ -76,7 +77,7 @@ impl User {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Comment {
-    pub iteration: u64,
+    pub iteration: Iteration,
     pub id: CommentId,
     pub created: i64,
     pub solved: bool,
@@ -96,7 +97,7 @@ pub struct Metadata {
     pub favorite: bool,
     pub created: i64,
     pub updated: i64,
-    pub iteration: u64,
+    pub iteration: Iteration,
     pub content: Arc<str>,
 }
 
@@ -105,10 +106,10 @@ pub struct Log {
     pub snapshot: Option<Arc<Snapshot>>,
     pub frame: FrameId,
     pub created: i64,
-    pub iteration: u64,
+    pub iteration: Iteration,
     pub message: String,
     /// Commit numbers are local to the project.
-    pub commit: u64,
+    pub commit: CommitId,
 }
 
 #[derive(Debug, Clone)]
@@ -141,7 +142,7 @@ pub struct Entry {
     pub activity: Activity,
     pub metadata: BTreeMap<FrameId, Metadata>,
     /// Highest published batch in this project, including deleted frames.
-    pub last_commit: u64,
+    pub last_commit: CommitId,
     pub log: Vec<Log>,
     pub project: Project,
     pub details: Details,
@@ -287,7 +288,7 @@ impl Library {
             generation: 0,
             activity: Activity::default(),
             metadata: BTreeMap::new(),
-            last_commit: 0,
+            last_commit: CommitId::default(),
             log: Vec::new(),
             project: Project::new(id),
             details: details.clone(),
@@ -385,7 +386,7 @@ impl Library {
     pub fn comment_at(
         &mut self,
         id: FrameId,
-        iteration: u64,
+        iteration: Iteration,
         point: FramePoint,
         area: Option<(f64, f64)>,
         text: &str,
@@ -402,7 +403,7 @@ impl Library {
         }
         self.users.get(&LOCAL_USER)?;
         let text = text.trim();
-        let number = CommentId(self.last_comment.0.checked_add(1)?);
+        let number = self.last_comment.checked_next()?;
         let entry = self.entry_mut(id.project)?;
         let (_, width, height) = entry.project.frame(id)?.bounds.geometry();
         if text.is_empty()
@@ -474,7 +475,7 @@ impl Library {
             return None;
         }
         let entry = self.entry(project)?;
-        let commit = entry.last_commit.checked_add(1)?;
+        let commit = entry.last_commit.checked_next()?;
         let mut next = entry.project.next_number();
         let mut staged = BTreeMap::new();
         let log = |frame, iteration| Log {
@@ -510,10 +511,10 @@ impl Library {
                                 created,
                                 updated: created,
                                 content: content.into(),
-                                iteration: 1,
+                                iteration: Iteration(1),
                                 ..Metadata::default()
                             },
-                            log: log(id, 1),
+                            log: log(id, Iteration(1)),
                             anchor_scale: None,
                         },
                     );
@@ -534,7 +535,7 @@ impl Library {
                             ..Metadata::default()
                         });
                         meta.updated = created;
-                        meta.iteration = meta.iteration.checked_add(1)?;
+                        meta.iteration = meta.iteration.checked_next()?;
                         slot.insert(Revision {
                             frame,
                             name: entry.project.frame_name(id)?.into(),
@@ -591,7 +592,7 @@ impl Library {
     ) -> Option<Change> {
         let entry = self.entry_mut(project)?;
         let mut next = entry.project.next_number();
-        let next_commit = entry.last_commit.checked_add(1);
+        let next_commit = entry.last_commit.checked_next();
         for rev in &revisions {
             if rev.frame.id.project != project || Some(rev.log.commit) != next_commit {
                 return None;

@@ -1,6 +1,6 @@
 //! Drive the history rail through Rune, including the pixels painted on the canvas.
 use hoop_core::{
-    Bounds, CanvasPoint, FrameId, FramePoint, ProjectId,
+    Bounds, CanvasPoint, FrameId, FramePoint, Iteration, ProjectId,
     library::{Change, Details, Edit, Entry, Library},
 };
 use hoop_design::{
@@ -142,7 +142,7 @@ fn lower_resolution_pixels_stay_visible_during_an_upgrade() -> Result<(), String
     let mut rt = canvas(&host)?;
     let small = PreviewRequest {
         id: FRAME,
-        iteration: 3,
+        iteration: Iteration(3),
         layout: (160, 120),
         target: (80, 60),
     };
@@ -176,7 +176,7 @@ fn failed_refresh_keeps_the_installed_image_without_a_retry_loop() -> Result<(),
     let mut rt = canvas(&host)?;
     let small = PreviewRequest {
         id: FRAME,
-        iteration: 3,
+        iteration: Iteration(3),
         layout: (160, 120),
         target: (80, 60),
     };
@@ -214,11 +214,15 @@ fn hover_swaps_only_one_frame_and_leave_restores_cached_current() -> Result<(), 
         );
     }
     let requests = host.requests.take();
-    assert!(requests.iter().all(|r| r.id == FRAME && r.iteration < 3));
+    assert!(
+        requests
+            .iter()
+            .all(|r| r.id == FRAME && r.iteration < Iteration(3))
+    );
     let old = |n| {
         requests
             .iter()
-            .find(|r| r.iteration == n)
+            .find(|r| r.iteration == Iteration(n))
             .copied()
             .ok_or("missing preload")
     };
@@ -267,12 +271,17 @@ fn legacy_rows_are_unavailable_and_actions_save_the_chosen_snapshot() -> Result<
     );
     assert!(rt.find("version-revert-0-1").is_none());
     assert!(rt.find("version-duplicate-0-1").is_none());
-    assert!(host.requests.borrow().iter().all(|r| r.iteration == 2));
+    assert!(
+        host.requests
+            .borrow()
+            .iter()
+            .all(|r| r.iteration == Iteration(2))
+    );
     rt.click("version-revert-0-2");
     let entry = &rt.state.library.projects[0];
     assert_eq!(
         entry
-            .version(FRAME, 4)
+            .version(FRAME, Iteration(4))
             .ok_or("revert")?
             .meta
             .content
@@ -287,7 +296,7 @@ fn legacy_rows_are_unavailable_and_actions_save_the_chosen_snapshot() -> Result<
     assert_eq!(copy.number, 2);
     assert_eq!(
         entry
-            .version(copy, 1)
+            .version(copy, Iteration(1))
             .ok_or("duplicate")?
             .meta
             .content
@@ -332,13 +341,16 @@ fn preload_is_bounded_and_follows_the_hovered_iteration() -> Result<(), String> 
     rt.frame(0.016);
     let iterations =
         |requests: &[PreviewRequest]| requests.iter().map(|r| r.iteration).collect::<Vec<_>>();
-    assert_eq!(iterations(&host.requests.take()), [11, 10, 9, 8]);
-    rt.update(|s, _| s.hover_version(FRAME, 5, true));
+    assert_eq!(
+        iterations(&host.requests.take()),
+        [11, 10, 9, 8].map(Iteration)
+    );
+    rt.update(|s, _| s.hover_version(FRAME, Iteration(5), true));
     rt.frame(0.016);
     let requests = host.requests.take();
-    assert_eq!(iterations(&requests), [5, 4, 6, 3]);
+    assert_eq!(iterations(&requests), [5, 4, 6, 3].map(Iteration));
     assert_eq!(requests[0].target, (1024, 512));
-    rt.update(|s, _| s.hover_version(FRAME, 5, false));
+    rt.update(|s, _| s.hover_version(FRAME, Iteration(5), false));
     rt.frame(0.016);
     deliver(&mut rt, requests[0], [255, 0, 0]);
     rt.frame(0.016);

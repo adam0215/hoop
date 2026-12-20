@@ -1,6 +1,6 @@
 use super::{Desktop, Route};
 use alloc::vec::Vec;
-use hoop_core::{FrameId, library::Metadata};
+use hoop_core::{FrameId, Iteration, library::Metadata};
 use hoop_design::{
     Preview,
     live::{Input, LiveControls},
@@ -19,7 +19,7 @@ pub(super) struct Playback {
     pub image: Option<Preview>,
     pub size: (u32, u32),
     session: u64,
-    iteration: u64,
+    iteration: Iteration,
     events: Vec<Input>,
     opening: bool,
     focused: bool,
@@ -57,7 +57,7 @@ impl Desktop {
         entry.play(Some(id));
         self.playback.id = Some(id);
         self.playback.size = (w as u32, h as u32);
-        self.playback.iteration = entry.meta(id).map_or(0, |m| m.iteration);
+        self.playback.iteration = entry.meta(id).map_or(Iteration::default(), |m| m.iteration);
         self.playback.opening = true;
         self.playback.next = 0.;
         self.clear_history_hover();

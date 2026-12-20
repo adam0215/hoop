@@ -7,7 +7,7 @@ use alloc::{format, string::String, vec::Vec};
 pub use hoop_canvas::{
     Bounds, Camera, CanvasPoint, FramePoint, InvalidGeometry, ScreenPoint, ScreenRect, Viewport,
 };
-pub use hoop_domain::{CommentId, Frame, FrameId, ProjectId, TabId};
+pub use hoop_domain::{CommentId, CommitId, Frame, FrameId, Iteration, ProjectId, TabId};
 
 #[derive(Debug, Clone, Copy)]
 pub enum Command<'a> {

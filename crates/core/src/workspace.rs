@@ -1,7 +1,7 @@
 //! Project files are immutable shared blobs. Changing the directory only
 //! replaces references. Historical frames retain exactly their imported files.
 use crate::{
-    Bounds, FrameId, ProjectId,
+    Bounds, FrameId, Iteration, ProjectId,
     library::{Change, Edit, Entry, Library, Metadata},
 };
 use alloc::{collections::BTreeMap, format, string::String, sync::Arc, vec, vec::Vec};
@@ -97,7 +97,13 @@ impl Entry {
         !self.activity.hidden
     }
 
-    pub fn version(&self, id: FrameId, iteration: u64) -> Option<&Snapshot> {
+    /// ```compile_fail
+    /// use hoop_core::{CommitId, FrameId, library::Entry};
+    /// fn wrong(entry: &Entry, frame: FrameId, commit: CommitId) {
+    ///     entry.version(frame, commit);
+    /// }
+    /// ```
+    pub fn version(&self, id: FrameId, iteration: Iteration) -> Option<&Snapshot> {
         self.log
             .iter()
             .rev()
@@ -174,7 +180,7 @@ impl Library {
     pub fn use_version(
         &mut self,
         id: FrameId,
-        iteration: u64,
+        iteration: Iteration,
         duplicate: bool,
         now: i64,
     ) -> Result<Change, String> {

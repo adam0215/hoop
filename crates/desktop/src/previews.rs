@@ -687,6 +687,7 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hoop_core::Iteration;
     use std::time::Duration;
 
     fn job() -> Job {
@@ -698,7 +699,7 @@ mod tests {
                 },
                 layout: (128, 128),
                 target: (64, 64),
-                iteration: 1,
+                iteration: Iteration(1),
             },
             source: Metadata::default(),
         }
@@ -806,7 +807,7 @@ mod tests {
         job.request.layout.0 = 129;
         assert_ne!(original, job.key(1));
         job.request.layout.0 = 128;
-        job.request.iteration += 1;
+        job.request.iteration = Iteration(2);
         assert_ne!(original, job.key(1));
     }
 
