@@ -289,13 +289,12 @@ fn upload_limits_and_timeout_leave_worker_ready_for_ping() -> io::Result<()> {
 fn recovery_reads_unsaved_designs_but_blocks_changes_and_navigation() -> Result<(), String> {
     let mut library = Library::default();
     library.add(details("Recovery".into()));
-    let frame = json!({"x":0,"y":0,"width":200,"height":120,"content":"return original()"});
-    tools::run(
-        json!({"name":"commit_frames","arguments":{"project":1,"message":"Unsaved","edits":[frame]}}),
-        &mut library,
-        drop,
-        details,
-    )?;
+    let source = "export default () => <div>Original</div>";
+    let input = json!({"edits":[{"x":0,"y":0,"width":200,"height":120,"content":source}]});
+    let id = hoop_core::ProjectId(1);
+    library
+        .commit(id, tools::edits(&input, id)?, "Unsaved", 1)
+        .ok_or("commit")?;
     let renderer = Renderer::default();
     let recover = |name: &str, args: Value| {
         call(
@@ -308,7 +307,7 @@ fn recovery_reads_unsaved_designs_but_blocks_changes_and_navigation() -> Result<
     };
     let args = json!({"project":1,"frame":0});
     let result = recover("get_frame", args.clone())?;
-    assert_eq!(result["structuredContent"]["content"], "return original()");
+    assert_eq!(result["structuredContent"]["content"], source);
     assert_eq!(result["structuredContent"]["saving_failed"], true);
     let session = recover("list_tabs", json!({}))?;
     assert_eq!(session["structuredContent"]["saving_failed"], true);

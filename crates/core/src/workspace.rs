@@ -25,6 +25,7 @@ pub struct Activity {
     pub follow: bool,
     pub focus: Option<FrameId>,
     pub hidden: bool,
+    pub playing: Option<FrameId>,
 }
 impl Entry {
     pub fn version(&self, id: FrameId, iteration: u64) -> Option<&Snapshot> {
@@ -44,6 +45,13 @@ impl Entry {
         }
         self.activity.working = frame;
         self.activity.expires = now + 120;
+        Some(())
+    }
+    pub fn play(&mut self, frame: Option<FrameId>) -> Option<()> {
+        if let Some(id) = frame {
+            self.project.frame(id)?;
+        }
+        self.activity.playing = frame;
         Some(())
     }
     pub fn follow(&mut self, on: bool) {
@@ -69,6 +77,7 @@ impl Library {
         entry.comments.retain(|c| c.frame != id);
         entry.log.retain(|l| l.frame != id);
         for slot in [
+            &mut entry.activity.playing,
             &mut entry.activity.latest,
             &mut entry.activity.working,
             &mut entry.activity.focus,

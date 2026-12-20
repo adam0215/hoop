@@ -37,13 +37,14 @@ impl Desktop {
         if already || self.route != Route::Canvas(id.project) || self.composing() {
             return;
         }
-        let Some(entry) = self.library.entry(id.project) else {
+        let Some(entry) = self.library.entry_mut(id.project) else {
             return;
         };
         let Some(frame) = entry.project.frame(id) else {
             return;
         };
         let (_, w, h) = frame.bounds.geometry();
+        entry.play(Some(id));
         self.playback.id = Some(id);
         self.playback.size = (w as u32, h as u32);
         self.playback.iteration = entry.meta(id).map_or(0, |m| m.iteration);
@@ -54,8 +55,9 @@ impl Desktop {
         self.tips.clear();
     }
     pub(super) fn stop_playback(&mut self) {
-        if self.playing().is_none() {
-            return;
+        let Some(id) = self.playing() else { return };
+        if let Some(entry) = self.library.entry_mut(id.project) {
+            entry.play(None);
         }
         let p = &mut self.playback;
         self.host.web(WebRequest {
@@ -149,13 +151,21 @@ impl Desktop {
         let Route::Canvas(id) = self.route else {
             return (false, None);
         };
+        let requested = self.library.entry(id).and_then(|e| e.activity.playing);
+        let mut changed = requested != self.playing() && !self.drafting();
+        if changed {
+            if let Some(frame) = requested {
+                self.toggle_play(frame);
+            } else {
+                self.stop_playback();
+            }
+        }
         let can_focus =
             !self.drafting() && self.playing().is_none() && self.gestures.pan_start.is_none();
         let Some(e) = self.library.entry_mut(id) else {
             return (false, None);
         };
         let activity = &mut e.activity;
-        let mut changed = false;
         let mut delay = None;
         if activity.working.is_some() {
             let remaining = activity.expires - self.host.now();

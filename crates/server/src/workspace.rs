@@ -171,6 +171,12 @@ pub fn register(add: &mut impl FnMut(&str, &str, Value, &[&str])) {
         json!({"project":id,"frame":{"type":["integer","null"]}}),
         &["project", "frame"],
     );
+    add(
+        "set_playing_frame",
+        "Play a live React frame in the active project, or pass frame:null to stop.",
+        json!({"project":id,"frame":{"type":["integer","null"]}}),
+        &["project", "frame"],
+    );
     for name in ["follow_agent", "set_canvas_ui"] {
         add(
             name,
@@ -721,6 +727,22 @@ pub fn command(
     let project = || number(v, "project").map(ProjectId);
     let enabled = || v["enabled"].as_bool().ok_or("Expected enabled");
     let result = match tool {
+        "set_playing_frame" => {
+            let id = project()?;
+            if lib.tabs.active().project != Some(id) || lib.tabs.draft {
+                return Err("Open the project and finish any draft before playing".into());
+            }
+            let requested = if v.get("frame") == Some(&Value::Null) {
+                None
+            } else {
+                Some(frame(v)?)
+            };
+            lib.entry_mut(id)
+                .ok_or("Unknown project")?
+                .play(requested)
+                .ok_or("Unknown frame")?;
+            json!({"playing":v["frame"]})
+        }
         "set_working_frame" => {
             let f = if v.get("frame") == Some(&Value::Null) {
                 None
@@ -741,7 +763,7 @@ pub fn command(
         }
         "get_activity" => {
             let e = lib.entry(project()?).ok_or("Unknown project")?;
-            json!({"working":e.activity.working.filter(|_|now<e.activity.expires).map(|id|id.number),"latest":e.latest().map(|id|id.number),"follow":e.activity.follow,"canvas_ui":!e.activity.hidden})
+            json!({"playing":e.activity.playing.map(|id|id.number),"working":e.activity.working.filter(|_|now<e.activity.expires).map(|id|id.number),"latest":e.latest().map(|id|id.number),"follow":e.activity.follow,"canvas_ui":!e.activity.hidden})
         }
         "jump_to_latest" => {
             let id = lib

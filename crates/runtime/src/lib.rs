@@ -205,7 +205,9 @@ fn decode(bytes: &[u8], target: (u32, u32)) -> Result<Vec<u8>, String> {
     let channels = match frame.color_type {
         png::ColorType::Rgb => 3,
         png::ColorType::Rgba => 4,
-        _ => return Err("Expected RGB preview".into()),
+        png::ColorType::Grayscale | png::ColorType::Indexed | png::ColorType::GrayscaleAlpha => {
+            return Err("Expected RGB preview".into());
+        }
     };
     let (w, h) = (target.0 as usize, target.1 as usize);
     let mut pixels = Vec::with_capacity(w * h * 4);

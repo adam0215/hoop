@@ -632,15 +632,6 @@ pub(super) fn run(
             };
             lib.comment(frame()?, point(v)?, area, string(v, "text")?, now)
         }
-        "commit_frames" => {
-            let p = project()?;
-            let edits = edits(v, p)?;
-            let message = string(v, "message")?;
-            if message.len() > 4096 {
-                return Err("Commit message exceeds 4096 bytes".into());
-            }
-            lib.commit(p, edits, message, now)
-        }
         _ => return query(tool, v, lib, project()?),
     };
     let change = change.ok_or("Rejected change: check IDs, geometry, edits and local profile")?;
