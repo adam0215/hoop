@@ -15,7 +15,7 @@ fn leaving_during_focus_saves_the_last_visible_camera_before_the_tab_change()
     assert_ne!(last, Camera::default());
     s.tab_action(TabAction::Home);
     assert!(!s.tick_gestures(1.5));
-    assert!(matches!(host.0.take().as_slice(),
+    assert!(matches!(host.saved.take().as_slice(),
         [Change::Camera(id, c), Change::Tabs(session)]
         if *id == project && *c == last && session.slots[0].camera == last));
     s.act(Action::Open(project));
@@ -82,11 +82,11 @@ fn hover_wakes_a_cold_project_without_navigating() -> Result<(), &'static str> {
     });
     rt.frame(0.02);
     assert!(!rt.state.library.tabs.warm(ProjectId(1)));
-    host.1.take();
+    host.requests.take();
     let (x, y) = rt.find("tab-1").ok_or("first tab")?;
     rt.pointer_move(x, y);
     rt.frame(0.04);
-    assert_eq!(host.1.borrow().len(), 2);
+    assert_eq!(host.requests.borrow().len(), 2);
     assert!(rt.state.library.tabs.warm(ProjectId(1)));
     assert_eq!(rt.state.library.tabs.active().project, Some(ProjectId(4)));
     rt.pointer_down(x, y);

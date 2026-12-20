@@ -2,45 +2,13 @@
 use hoop_core::workspace::Activity;
 use hoop_core::{
     Bounds, CanvasPoint, FrameId, FramePoint, ProjectId,
-    library::{Change, Details, Edit, Entry, Library},
+    library::{Change, Edit, Library},
 };
 use hoop_design::chrome::{Action, Controls};
-use hoop_ui::desktop::{Desktop, Host, PreviewRequest, Update};
+use hoop_ui::desktop::{Desktop, Host, PreviewRequest};
 use rune::{Env, Key, KeyEvent, Runtime};
-use std::{cell::RefCell, rc::Rc};
-
-#[derive(Default, Clone)]
-struct Recorder(Rc<RefCell<Vec<Change>>>, Rc<RefCell<Vec<PreviewRequest>>>);
-
-impl Host for Recorder {
-    fn start(&mut self, _: rune::Waker) {}
-    fn poll(&mut self) -> Option<Update> {
-        None
-    }
-    fn request(&self, _: &Entry, request: PreviewRequest) {
-        self.1.borrow_mut().push(request);
-    }
-    fn now(&self) -> i64 {
-        1
-    }
-    fn date(&self, _: i64) -> String {
-        "Today".into()
-    }
-    fn time(&self, _: i64) -> String {
-        "15:00".into()
-    }
-    fn save(&mut self, change: Change) {
-        self.0.borrow_mut().push(change);
-    }
-    fn local_details(&self, name: String) -> Details {
-        Details {
-            name,
-            thread: None,
-            created: 1,
-            date: self.date(1),
-        }
-    }
-}
+mod support;
+use support::Recorder;
 
 const FRAME: FrameId = FrameId {
     project: ProjectId(1),
@@ -70,7 +38,7 @@ fn canvas(host: &Recorder) -> Result<Runtime<Desktop>, &'static str> {
         .ok_or("activity")?;
     let mut desktop = Desktop::new(library, Box::new(host.clone()));
     desktop.act(Action::Open(FRAME.project));
-    host.0.take();
+    host.saved.take();
     let mut rt = Runtime::new(
         desktop,
         |s, cx| s.view(cx).into(),
@@ -94,7 +62,7 @@ fn narrower_breakpoint_requires_a_new_layout_even_for_equal_thumbnail_sizes()
     let host = Recorder::default();
     let mut rt = canvas(&host)?;
     let wide = host
-        .1
+        .requests
         .take()
         .into_iter()
         .find(|r| r.id == FRAME)
@@ -102,10 +70,10 @@ fn narrower_breakpoint_requires_a_new_layout_even_for_equal_thumbnail_sizes()
     let image = || Preview::from_rgba(320, 300, vec![0; 320 * 300 * 4]);
     assert!(rt.state.preview_ready(wide, image()));
     click(&mut rt, "frame-1-0-breakpoints");
-    host.1.take();
+    host.requests.take();
     click(&mut rt, "frame-1-0-width-96");
     let narrow = host
-        .1
+        .requests
         .take()
         .into_iter()
         .find(|r| r.id == FRAME)
@@ -167,11 +135,11 @@ fn breakpoint_menu_reflows_neighbors_and_remains_reachable_when_narrow() -> Resu
     assert!(rt.find("frame-1-0-width-420").is_some());
     click(&mut rt, "frame-1-0-width-320");
     assert!(rt.find("frame-breakpoints").is_none());
-    assert!(host.0.borrow().is_empty());
+    assert!(host.saved.borrow().is_empty());
     click(&mut rt, "frame-1-0-breakpoints");
     click(&mut rt, "frame-1-0-width-96");
     assert!(matches!(
-        host.0.take().as_slice(),
+        host.saved.take().as_slice(),
         [Change::Layout(FRAME, _, _)]
     ));
     let entry = rt.state.library.entry(FRAME.project).ok_or("entry")?;
@@ -192,7 +160,7 @@ fn breakpoint_menu_reflows_neighbors_and_remains_reachable_when_narrow() -> Resu
     click(&mut rt, "frame-1-0-breakpoints");
     click(&mut rt, "frame-1-0-width-320");
     assert!(matches!(
-        host.0.take().as_slice(),
+        host.saved.take().as_slice(),
         [Change::Layout(FRAME, _, _)]
     ));
     assert_eq!(
@@ -293,12 +261,12 @@ fn frame_menu_dismisses_and_only_confirmation_deletes() -> Result<(), &'static s
     });
     rt.frame(0.016);
     assert!(rt.find("frame-confirm").is_none());
-    assert!(host.0.borrow().is_empty());
+    assert!(host.saved.borrow().is_empty());
     click(&mut rt, "frame-1-0-more");
     click(&mut rt, "frame-1-0-delete");
     click(&mut rt, "frame-1-0-confirm-delete");
     assert!(matches!(
-        host.0.take().as_slice(),
+        host.saved.take().as_slice(),
         [Change::DeleteFrame(FRAME)]
     ));
     assert!(

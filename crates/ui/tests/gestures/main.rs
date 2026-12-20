@@ -2,48 +2,14 @@
 use hoop_core::{
     Bounds, Camera, CanvasPoint, CommentId, FrameId, FramePoint, Iteration, ProjectId, ScreenPoint,
     TabId,
-    library::{Change, Details, Edit, Entry, Library},
+    library::{Change, Edit, Library},
 };
 use hoop_design::chrome::{Action, Controls};
-use hoop_ui::desktop::{Desktop, Host, PreviewRequest, Update};
+use hoop_ui::desktop::{Desktop, Host};
 use rune::{Env, MagnifyEvent, Runtime, WheelEvent};
-use std::{cell::RefCell, rc::Rc};
-
-#[derive(Default, Clone)]
-struct Recorder(Rc<RefCell<Vec<Change>>>, Rc<RefCell<Vec<PreviewRequest>>>);
-
-impl Host for Recorder {
-    fn start(&mut self, _: rune::Waker) {}
-    fn poll(&mut self) -> Option<Update> {
-        None
-    }
-    fn request(&self, _: &Entry, request: PreviewRequest) {
-        self.1.borrow_mut().push(request);
-    }
-    fn clear_visible(&self) {
-        self.1.borrow_mut().clear();
-    }
-    fn now(&self) -> i64 {
-        1
-    }
-    fn date(&self, _: i64) -> String {
-        "Today".into()
-    }
-    fn time(&self, _: i64) -> String {
-        "15:00".into()
-    }
-    fn save(&mut self, change: Change) {
-        self.0.borrow_mut().push(change);
-    }
-    fn local_details(&self, name: String) -> Details {
-        Details {
-            name,
-            thread: None,
-            created: 1,
-            date: self.date(1),
-        }
-    }
-}
+#[path = "../support/mod.rs"]
+mod support;
+use support::Recorder;
 
 fn canvas(host: &Recorder) -> Result<Runtime<Desktop>, &'static str> {
     let mut library = Library::default();
@@ -63,7 +29,7 @@ fn canvas(host: &Recorder) -> Result<Runtime<Desktop>, &'static str> {
         .ok_or("commit")?;
     let mut desktop = Desktop::new(library, Box::new(host.clone()));
     desktop.act(Action::Open(ProjectId(1)));
-    assert!(matches!(host.0.take().as_slice(), [Change::Tabs(_)]));
+    assert!(matches!(host.saved.take().as_slice(), [Change::Tabs(_)]));
     let mut runtime = Runtime::new(
         desktop,
         |s, cx| s.view(cx).into(),
@@ -86,7 +52,7 @@ fn title_drag_snaps_and_persists_once_on_release() -> Result<(), &'static str> {
     rt.frame(0.016);
     rt.pointer_move(222., 173.);
     rt.frame(0.016);
-    assert!(host.0.borrow().is_empty());
+    assert!(host.saved.borrow().is_empty());
     let origin = CanvasPoint { x: 200., y: 200. };
     let project = &rt.state.library.entry(id.project).ok_or("entry")?.project;
     assert_eq!(project.selected(), Some(id));
@@ -105,7 +71,7 @@ fn title_drag_snaps_and_persists_once_on_release() -> Result<(), &'static str> {
     rt.pointer_up(222., 173.);
     rt.frame(0.016);
     assert!(
-        matches!(host.0.borrow().as_slice(),[Change::Move(frame,p)] if *frame==id && *p==origin)
+        matches!(host.saved.borrow().as_slice(),[Change::Move(frame,p)] if *frame==id && *p==origin)
     );
     let persisted = rt
         .state
@@ -307,7 +273,10 @@ fn agent_geometry_commit_during_drag_survives_release() -> Result<(), &'static s
     rt.settle_all();
     rt.frame(0.016);
     assert_eq!(rt.find("frame-1-0"), Some((275., 380.)));
-    assert!(matches!(host.0.borrow().as_slice(), [Change::Commit(_)]));
+    assert!(matches!(
+        host.saved.borrow().as_slice(),
+        [Change::Commit(_)]
+    ));
     Ok(())
 }
 
@@ -386,11 +355,11 @@ fn stale_pan_events_do_not_override_agent_navigation() -> Result<(), &'static st
         Camera::default()
     );
     assert!(
-        matches!(host.0.take().as_slice(), [Change::Tabs(t)] if t.slots[0].project == Some(second))
+        matches!(host.saved.take().as_slice(), [Change::Tabs(t)] if t.slots[0].project == Some(second))
     );
     s.show_destination(Destination::Project(first))?;
     assert!(
-        matches!(host.0.take().as_slice(), [Change::Tabs(t)] if t.slots[0].project == Some(first))
+        matches!(host.saved.take().as_slice(), [Change::Tabs(t)] if t.slots[0].project == Some(first))
     );
     s.navigate(Gesture::Start, size);
     s.show_destination(Destination::Frame(FrameId {
@@ -403,7 +372,9 @@ fn stale_pan_events_do_not_override_agent_navigation() -> Result<(), &'static st
     assert!(!s.tick_gestures(1.5));
     let end = s.library.entry(first).ok_or("first")?.camera;
     assert_ne!(end, remote);
-    assert!(matches!(host.0.borrow().as_slice(),[Change::Camera(id,c)] if *id==first && *c==end));
+    assert!(
+        matches!(host.saved.borrow().as_slice(),[Change::Camera(id,c)] if *id==first && *c==end)
+    );
     Ok(())
 }
 

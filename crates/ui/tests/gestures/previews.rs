@@ -6,7 +6,7 @@ fn live_pan_and_zoom_reorder_missing_previews_without_a_rebuild() -> Result<(), 
     let host = Recorder::default();
     let mut rt = canvas(&host)?;
     let order = || {
-        host.1
+        host.requests
             .take()
             .into_iter()
             .map(|r| r.id.number)
@@ -33,9 +33,9 @@ fn live_pan_and_zoom_reorder_missing_previews_without_a_rebuild() -> Result<(), 
 fn leaving_the_canvas_cancels_visible_requests_before_the_next_frame() -> Result<(), &'static str> {
     let host = Recorder::default();
     let mut rt = canvas(&host)?;
-    assert_eq!(host.1.borrow().len(), 2);
+    assert_eq!(host.requests.borrow().len(), 2);
     rt.state.act(Action::Back);
-    assert!(host.1.borrow().is_empty());
+    assert!(host.requests.borrow().is_empty());
     Ok(())
 }
 
@@ -43,19 +43,19 @@ fn leaving_the_canvas_cancels_visible_requests_before_the_next_frame() -> Result
 fn provisional_pixels_stay_in_demand_until_validated() -> Result<(), &'static str> {
     let host = Recorder::default();
     let mut rt = canvas(&host)?;
-    let request = host.1.take()[0];
+    let request = host.requests.take()[0];
     let (w, h) = request.target;
     let image =
         || hoop_design::Preview::from_rgba(w, h, vec![0; (w * h * 4) as usize]).ok_or("image");
     let provisional = image()?;
     rt.update(|s, _| assert!(s.preview_provisional(request, provisional)));
     rt.frame(0.016);
-    assert!(host.1.take().contains(&request));
+    assert!(host.requests.take().contains(&request));
 
     let ready = image()?;
     rt.update(|s, _| assert!(s.preview_ready(request, Some(ready))));
     rt.frame(0.016);
-    assert!(!host.1.take().contains(&request));
+    assert!(!host.requests.take().contains(&request));
     assert!(!rt.state.preview_provisional(request, image()?));
     Ok(())
 }
@@ -90,7 +90,7 @@ fn three_large_visible_frames_settle_without_requesting_each_other_again()
         Env::new(true, 1.),
     );
     rt.frame(0.);
-    let requests = host.1.take();
+    let requests = host.requests.take();
     assert_eq!(requests.len(), 3);
     for request in requests {
         let (w, h) = request.target;
@@ -101,7 +101,7 @@ fn three_large_visible_frames_settle_without_requesting_each_other_again()
         });
     }
     rt.frame(0.016);
-    assert!(host.1.borrow().is_empty());
+    assert!(host.requests.borrow().is_empty());
     // Zooming in should request the original resolution for the remaining frame.
     rt.update(|s, _| {
         s.agent_update(|library, _| {
@@ -109,6 +109,8 @@ fn three_large_visible_frames_settle_without_requesting_each_other_again()
         });
     });
     rt.frame(0.016);
-    assert!(matches!(host.1.borrow().as_slice(), [request] if request.target == (4096,4096)));
+    assert!(
+        matches!(host.requests.borrow().as_slice(), [request] if request.target == (4096,4096))
+    );
     Ok(())
 }

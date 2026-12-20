@@ -33,7 +33,7 @@ Hoop is a visual review workspace where people and AI agents together explore, c
 - Use spacing tokens from `crates/design/src/spacing.rs` for gaps and padding. Keep insets tied to a radius in `corners.rs`.
 - Use the radii in `crates/design/src/corners.rs`. Keep nested rounded corners concentric. For equal insets on both axes, use `inner radius = max(0, outer radius − inset)`. Measure the inset between the two outer edges, including any border that takes up layout space. A 12 px menu with a 5 px inset needs a 7 px item radius.
 - Preserve original provider logo colors. Use the official black or white artwork for monochrome marks. Adjust only opacity to balance visual emphasis.
-- Use semantic symbols from `crates/design/src/icons.rs` and give every icon button an accessible label.
+- Use semantic symbols from `crates/design/src/icons.rs` and `NamedButton::button` for press actions. Give every control a meaningful accessible name. Keep Rune accessibility enabled.
 
 ## Running Hoop
 
@@ -46,5 +46,6 @@ Hoop is a visual review workspace where people and AI agents together explore, c
 - The local check includes headless Rune tests, the release culling budget in `crates/core/tests/pan_budget.rs` and a 60 Hz headless pan budget in `crates/ui/tests/gestures/viewport.rs`.
 - `scripts/check-ui` uses Clippy to forbid known blocking calls in UI, design, core and MCP libraries. Keep blocking work in workers.
 - For visual or interaction changes, try the affected workflow in the running app. Check responsiveness with several frames on the canvas.
+- Check new action variants against the MCP catalog in `crates/desktop/src/bridge/tests.rs`. Document each tool in `.agents/skills/hoop/SKILL.md`.
 - When changing a shared operation, verify that the UI and MCP produce consistent results. Check that saved changes survive reopening the project.
 - Report what you verified, what failed, and what you could not check.

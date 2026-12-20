@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 fn large_canvas(host: &Recorder) -> Result<Runtime<Desktop>, &'static str> {
     let mut rt = canvas(host)?;
     let mounted = rt.elements().len();
-    host.1.take();
+    host.requests.take();
 
     let edits = (2..10_000)
         .map(|n| {
@@ -28,7 +28,7 @@ fn large_canvas(host: &Recorder) -> Result<Runtime<Desktop>, &'static str> {
     assert_eq!(rt.elements().len(), mounted);
     assert!(rt.find("frame-1-0").is_some());
     assert!(rt.find("frame-1-9999").is_none());
-    assert_eq!(host.1.borrow().len(), 2);
+    assert_eq!(host.requests.borrow().len(), 2);
     Ok(rt)
 }
 
@@ -36,12 +36,12 @@ fn large_canvas(host: &Recorder) -> Result<Runtime<Desktop>, &'static str> {
 fn offscreen_frames_cost_no_elements_or_preview_requests() -> Result<(), &'static str> {
     let host = Recorder::default();
     let mut rt = large_canvas(&host)?;
-    host.1.take();
+    host.requests.take();
     rt.wheel_event(WheelEvent::new(-2000., 0.).precise(true).at(60., 600.));
     rt.frame(0.016);
     assert!(rt.find("frame-1-0").is_none());
     assert!(rt.find("frame-1-100").is_some());
-    let requests = host.1.borrow();
+    let requests = host.requests.borrow();
     assert!(requests.iter().any(|r| r.id.number == 100));
     assert!(requests.len() <= 12);
     Ok(())
