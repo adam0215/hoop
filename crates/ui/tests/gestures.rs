@@ -678,7 +678,7 @@ fn titlebar_reserves_the_traffic_lights_and_shares_their_center() -> Result<(), 
     rt.settle_all();
     rt.frame(0.016);
     let (x, y) = rt.find("slot-1").ok_or("tab slot")?;
-    assert_eq!(x - 70., 76. + 8.);
+    assert_eq!(x - 70., 76. + 16.);
     assert_eq!(y, hoop_design::tabs::HEIGHT / 2.);
     assert_eq!(rt.find("tab-1").map(|(_, y)| y), Some(y));
     assert_eq!(rt.find("add-tab").map(|(_, y)| y), Some(y));
@@ -686,10 +686,36 @@ fn titlebar_reserves_the_traffic_lights_and_shares_their_center() -> Result<(), 
 }
 
 #[test]
+fn first_tab_text_aligns_with_the_back_chevron_across_pages() -> Result<(), &'static str> {
+    let mut rt = canvas(&Recorder::default())?;
+    let chevron_left = rt.find("back").ok_or("back button")?.0 - 3.;
+    for action in [
+        None,
+        Some(Action::Back),
+        Some(Action::New),
+        Some(Action::Settings),
+    ] {
+        if let Some(action) = action {
+            rt.update(|s, _| s.act(action));
+            rt.frame(0.016);
+            rt.settle_all();
+            rt.frame(0.016);
+        }
+        let title = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.text.is_some() && e.rect[1] < hoop_design::tabs::HEIGHT && !e.exiting)
+            .ok_or("tab label")?;
+        assert_eq!(title.rect[0], chevron_left);
+    }
+    Ok(())
+}
+
+#[test]
 fn tab_title_reclaims_close_button_space_on_leave() -> Result<(), &'static str> {
     let mut rt = canvas(&Recorder::default())?;
     let (x, y) = rt.find("slot-1").ok_or("tab slot")?;
-    assert_eq!(x - 70., 6.);
+    assert_eq!(x - 70., 25.);
     assert!(rt.find("close-tab-1").is_none());
     let title_width = rt.presented("tab-1").ok_or("title")?.0[2];
     rt.pointer_move(x, y);

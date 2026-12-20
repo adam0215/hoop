@@ -12,6 +12,7 @@ pub const HEIGHT: f32 = 36.;
 const PITCH: f32 = 144.;
 const BUTTON: f32 = 28.;
 const GAP: f32 = 4.;
+const LABEL_INSET: f32 = 10.;
 
 pub struct Layout {
     count: usize,
@@ -30,10 +31,18 @@ impl Layout {
     }
 
     pub fn new(width: f32, total: usize, insets: rune::ChromeInsets) -> Self {
-        let edge = |controls: f32| if controls > 0. { controls + 8. } else { 6. };
-        let start = edge(insets.leading);
+        let start = if insets.leading > 0. {
+            insets.leading + 16.
+        } else {
+            crate::board::BACK_ICON_LEFT - LABEL_INSET
+        };
+        let end = if insets.trailing > 0. {
+            insets.trailing + 8.
+        } else {
+            6.
+        };
         // Each pitch already includes the gap before the next button.
-        let room = (width - start - edge(insets.trailing) - BUTTON).max(1.);
+        let room = (width - start - end - BUTTON).max(1.);
         let more = if total as f32 * PITCH <= room {
             0.
         } else if total < 100 {
@@ -104,8 +113,8 @@ impl Chrome {
                 .min_w(0.)
                 .h(BUTTON)
                 .center_y()
-                .pl(10.)
-                .pr(if hovered { 0. } else { 10. })
+                .pl(LABEL_INSET)
+                .pr(if hovered { 0. } else { LABEL_INSET })
                 .child(
                     label(
                         name,
@@ -248,12 +257,13 @@ impl Chrome {
 mod tests {
     use super::*;
     #[test]
-    fn eight_points_clear_of_window_controls_on_either_edge() {
+    fn reserve_sixteen_points_after_left_controls_and_eight_before_right_controls() {
         let left = Layout::new(900., 2, rune::ChromeInsets::new(76., 0., HEIGHT));
-        assert_eq!(left.start, 84.);
-        let width = 6. + 2. * PITCH + BUTTON + 8. + 138.;
+        assert_eq!(left.start, 76. + 16.);
+        let width = 25. + 2. * PITCH + BUTTON + 8. + 138.;
         let right = rune::ChromeInsets::new(0., 138., HEIGHT);
         let full = Layout::new(width, 2, right);
+        assert_eq!(full.start, 25.);
         assert_eq!(
             width - 138. - (full.start + full.pitch * full.count as f32 + BUTTON),
             8.

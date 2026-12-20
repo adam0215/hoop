@@ -21,6 +21,9 @@ pub trait Navigation: Controls {
 }
 
 const BAR_HEIGHT: f32 = BUTTON_SIZE + 2. * corners::CONTROL_INSET;
+const TITLE_LEFT: f32 = 16.;
+// The visible stroke of the 18 pt back chevron starts 3 pt left of center.
+pub(crate) const BACK_ICON_LEFT: f32 = TITLE_LEFT + BAR_HEIGHT / 2. - 3.;
 
 pub const PAD: f32 = 256.;
 pub struct Motion {
@@ -473,10 +476,10 @@ impl Chrome {
                 .w(button_width),
         );
         right -= button_width + 10.;
-        let width = (right - 16.).min(432.);
+        let width = (right - TITLE_LEFT).min(432.);
         let bar = row()
             .key("project-title")
-            .absolute(16., 16. + crate::tabs::HEIGHT)
+            .absolute(TITLE_LEFT, 16. + crate::tabs::HEIGHT)
             .h(BAR_HEIGHT)
             .center_y()
             .gap(4.)
