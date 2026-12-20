@@ -193,12 +193,19 @@ fn parse_edit(p: ProjectId, v: &Value) -> Result<Edit, String> {
         .iter()
         .any(|k| v.get(k).is_some())
     {
-        let w = int(v, "width")?;
-        let h = int(v, "height")?;
-        if w > 8192 || h > 8192 || w * h > 1 << 24 {
-            return Err("Size exceeds 8192 per side or 16 megapixels".into());
+        // JSON Schema integers include values like 100.0 returned by get_frame.
+        let dimension = |key: &str| {
+            v[key]
+                .as_f64()
+                .filter(|n| (1.0..=8192.0).contains(n) && n.fract() == 0.)
+                .ok_or_else(|| format!("Expected integer {key} from 1 to 8192"))
+        };
+        let w = dimension("width")?;
+        let h = dimension("height")?;
+        if w * h > 16_777_216. {
+            return Err("Size exceeds 16 megapixels".into());
         }
-        Some(Bounds::new(point(v)?, w as f64, h as f64).map_err(|_| "Invalid bounds")?)
+        Some(Bounds::new(point(v)?, w, h).map_err(|_| "Invalid bounds")?)
     } else {
         None
     };
