@@ -56,6 +56,7 @@ pub struct Desktop {
     sort: Sort,
     menu: bool,
     overflow: bool,
+    hovered_tab: Option<u64>,
     base: Camera,
     drag: Camera,
     motion: Motion,
@@ -86,6 +87,7 @@ impl Desktop {
             sort: Sort::Newest,
             menu: false,
             overflow: false,
+            hovered_tab: None,
             base: Camera::default(),
             drag: Camera::default(),
             motion: Motion::default(),
@@ -213,6 +215,7 @@ impl Desktop {
                 hoop_design::tabs::Item {
                     id: t.id,
                     active: t.id == tabs.active().id,
+                    hovered: self.hovered_tab == Some(t.id),
                     name: t
                         .project
                         .and_then(|id| self.library.entry(id))

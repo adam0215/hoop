@@ -54,7 +54,7 @@ pub enum Action {
     Add,
     Select(u64),
     Close(u64),
-    Hover(u64),
+    Hover(u64, bool),
     Overflow,
     Move(u64, usize),
 }
@@ -66,6 +66,7 @@ pub struct Item<'a> {
     pub id: u64,
     pub name: &'a str,
     pub active: bool,
+    pub hovered: bool,
 }
 
 impl Chrome {
@@ -82,7 +83,13 @@ impl Chrome {
         let Layout {
             count, pitch, more, ..
         } = layout;
-        for Item { id, name, active } in items.by_ref().take(count) {
+        for Item {
+            id,
+            name,
+            active,
+            hovered,
+        } in items.by_ref().take(count)
+        {
             let title = el()
                 .key(format!("tab-{id}"))
                 .role("tab")
@@ -96,6 +103,7 @@ impl Chrome {
                 .h(BUTTON)
                 .center_y()
                 .pl(10.)
+                .pr(if hovered { 0. } else { 10. })
                 .child(
                     label(
                         name,
@@ -111,32 +119,30 @@ impl Chrome {
                         s.tab_action(Action::Move(id, to));
                     }
                 });
-            let close = el()
-                .key(format!("close-tab-{id}"))
-                .role("button")
-                .label("Close tab")
-                .cursor(Cursor::Pointer)
-                .size(20., 20.)
-                .center()
-                .radius(corners::FRAME)
-                .hover_fill(self.line)
-                .group_opacity(0., 1.)
-                .child(Symbol::Close.draw(14., self.fg))
-                .on_press(move |s: &mut S| s.tab_action(Action::Close(id)));
             let mut slot = row()
                 .key(format!("slot-{id}"))
                 .size((pitch - GAP).max(1.), BUTTON)
-                .pr(4.)
+                .pr(if hovered { 4. } else { 0. })
                 .center_y()
                 .radius(corners::CONTROL)
-                .hover_group()
                 .on_hover_change(move |s: &mut S, inside, _| {
-                    if inside {
-                        s.tab_action(Action::Hover(id))
-                    }
+                    s.tab_action(Action::Hover(id, inside))
                 })
-                .child(title)
-                .child(close);
+                .child(title);
+            if hovered {
+                let close = el()
+                    .key(format!("close-tab-{id}"))
+                    .role("button")
+                    .label("Close tab")
+                    .cursor(Cursor::Pointer)
+                    .size(20., 20.)
+                    .center()
+                    .radius(corners::FRAME)
+                    .hover_fill(self.line)
+                    .child(Symbol::Close.draw(14., self.fg))
+                    .on_press(move |s: &mut S| s.tab_action(Action::Close(id)));
+                slot = slot.child(close);
+            }
             if active {
                 slot = slot.fill(self.panel).border(1., self.line)
             } else {
@@ -154,11 +160,10 @@ impl Chrome {
                     .label(format!("{hidden} more tabs"))
                     .size(more - GAP, BUTTON)
                     .center()
-                    .fill(self.panel)
                     .hover_fill(self.hover)
                     .radius(corners::CONTROL)
                     .cursor(Cursor::Pointer)
-                    .child(label(&text, typography::CAPTION, self.fg))
+                    .child(label(&text, typography::CAPTION, self.muted))
                     .on_press(|s: &mut S| s.tab_action(Action::Overflow)),
             );
         }
@@ -173,7 +178,7 @@ impl Chrome {
                 .hover_fill(self.hover)
                 .radius(corners::CONTROL)
                 .cursor(Cursor::Pointer)
-                .child(Symbol::Create.draw(16., self.fg))
+                .child(Symbol::Create.draw(16., self.muted))
                 .on_press(|s: &mut S| s.tab_action(Action::Add)),
         );
         let mut root = page.0.child(
@@ -209,9 +214,7 @@ impl Chrome {
                         .radius(corners::MENU_ITEM)
                         .child(label(name, typography::MENU, self.fg).grow(1.))
                         .on_hover_change(move |s: &mut S, inside, _| {
-                            if inside {
-                                s.tab_action(Action::Hover(id))
-                            }
+                            s.tab_action(Action::Hover(id, inside))
                         })
                         .on_press(move |s: &mut S| s.tab_action(Action::Select(id))),
                 );

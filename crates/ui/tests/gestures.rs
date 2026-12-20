@@ -474,3 +474,25 @@ fn titlebar_reserves_the_traffic_lights_and_shares_their_center() -> Result<(), 
     assert_eq!(rt.find("add-tab").map(|(_, y)| y), Some(y));
     Ok(())
 }
+
+#[test]
+fn tab_title_reclaims_close_button_space_on_leave() -> Result<(), &'static str> {
+    let mut rt = canvas(&Recorder::default())?;
+    let (x, y) = rt.find("slot-1").ok_or("tab slot")?;
+    assert_eq!(x - 70., 6.);
+    assert!(rt.find("close-tab-1").is_none());
+    let title_width = rt.presented("tab-1").ok_or("title")?.0[2];
+    rt.pointer_move(x, y);
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+    assert!(rt.find("close-tab-1").is_some());
+    assert!(rt.presented("tab-1").ok_or("hovered title")?.0[2] < title_width);
+    rt.pointer_move(x, 100.);
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+    assert!(rt.find("close-tab-1").is_none());
+    assert_eq!(rt.presented("tab-1").ok_or("title")?.0[2], title_width);
+    Ok(())
+}

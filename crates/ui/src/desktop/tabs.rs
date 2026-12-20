@@ -109,7 +109,14 @@ impl Controls for Desktop {
                 self.overflow = !self.overflow;
                 return;
             }
-            Action::Hover(id) => {
+            Action::Hover(id, false) => {
+                if self.hovered_tab == Some(id) {
+                    self.hovered_tab = None;
+                }
+                return;
+            }
+            Action::Hover(id, true) => {
+                self.hovered_tab = Some(id);
                 if let Some(p) = self
                     .library
                     .tabs
