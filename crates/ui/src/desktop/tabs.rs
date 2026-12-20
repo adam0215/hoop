@@ -13,15 +13,11 @@ impl Desktop {
     }
 
     pub(super) fn request_tab(&mut self, command: Command<'_>) -> Result<(), &'static str> {
-        self.library.tabs.draft = self.has_draft();
-        let result = self.library.apply_tab(command);
-        self.library.tabs.draft = false;
+        let result = self.update_library(|lib, _| lib.apply_tab(command));
         if result.is_err() && self.route == Route::New {
             self.name_rejections += 1;
         }
-        result?;
-        self.sync_tabs();
-        Ok(())
+        result.map(|_| ())
     }
 
     pub(super) fn has_draft(&self) -> bool {

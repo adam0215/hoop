@@ -185,19 +185,32 @@ impl Desktop {
         self.demand.get_mut().visible.clear();
     }
 
+    /// Local and remote commands share draft protection and window cleanup.
+    fn update_library<T>(&mut self, apply: impl FnOnce(&mut Library, &mut dyn Host) -> T) -> T {
+        let hidden = self.hidden();
+        self.library.tabs.draft = self.has_draft();
+        let result = apply(&mut self.library, self.host.as_mut());
+        self.library.tabs.draft = false;
+        self.sync_tabs();
+        if self.hidden() != hidden {
+            self.interrupt_gesture();
+            self.clear_history_hover();
+            self.tips.clear();
+            self.close_threads();
+            self.overflow = false;
+        }
+        result
+    }
+
     pub fn agent_update<T>(&mut self, apply: impl FnOnce(&mut Library, &mut dyn Host) -> T) -> T {
         let previous = self.library.tabs.active().camera;
-        let hidden = self.hidden();
         let first = self.library.tabs.active().project.and_then(|project| {
             Some(FrameId {
                 project,
                 number: self.library.entry(project)?.project.next_number(),
             })
         });
-        self.library.tabs.draft = self.has_draft();
-        let result = apply(&mut self.library, self.host.as_mut());
-        self.library.tabs.draft = false;
-        self.sync_tabs();
+        let result = self.update_library(apply);
         // MCP validation can finish well after the revision timestamp.
         // Animate on publication, never when reopening an existing project.
         if let Some(first) = first
@@ -208,12 +221,6 @@ impl Desktop {
                 .is_some_and(|e| e.project.next_number() > first.number)
         {
             self.arriving = Some((first, self.host.now()));
-        }
-        if !hidden && self.hidden() {
-            self.interrupt_gesture();
-            self.tips.clear();
-            self.clear_history_hover();
-            self.close_threads();
         }
         self.gestures.reconcile(&self.library);
         if self.route == Route::Welcome && self.library.users.contains_key(&LOCAL_USER) {
@@ -295,7 +302,7 @@ impl Desktop {
         if self.restore_failed || !matches!(self.route, Route::Canvas(_)) {
             self.host.clear_visible();
         }
-        let dark = self.library.appearance.dark(cx.system_dark());
+        let dark = self.library.appearance().dark(cx.system_dark());
         let chrome = Chrome::new(dark);
         if self.restore_failed {
             return chrome.restore_error();
@@ -350,7 +357,7 @@ impl Desktop {
     fn page(&self, chrome: Chrome, size: (f32, f32), dark: bool) -> Page {
         match self.route {
             Route::Welcome => chrome.welcome::<Self>(size, &self.name),
-            Route::Settings => chrome.settings::<Self>(size, self.library.appearance),
+            Route::Settings => chrome.settings::<Self>(size, self.library.appearance()),
             Route::Canvas(id) => {
                 if let Some(entry) = self.library.entry(id) {
                     let theme = self.themes[usize::from(dark)].get_or_init(|| Theme::new(dark));
@@ -404,13 +411,13 @@ impl Desktop {
                         self.host.clear_visible();
                     }
                     let available = self.available(size);
-                    if !entry.activity.hidden {
+                    if entry.canvas_ui() {
                         surface = self.pins(surface, chrome, entry, available);
                         surface = self.decorate(surface, entry, chrome, padded, available);
                     }
                     let page = chrome.board::<Self>(
                         Board {
-                            hidden: entry.activity.hidden,
+                            hidden: !entry.canvas_ui(),
                             following: entry.activity.follow,
                             name: &entry.details.name,
                             size,
@@ -422,7 +429,7 @@ impl Desktop {
                         surface,
                         self.reviews(entry),
                     );
-                    if entry.activity.hidden {
+                    if !entry.canvas_ui() {
                         return page;
                     }
                     let page = if self.drafting() || self.connections.menu.is_some() {
@@ -545,8 +552,7 @@ impl Controls for Desktop {
                 }
             }
             Action::Appearance(a) => {
-                self.library.appearance = a;
-                self.host.save(Change::Appearance(a));
+                self.host.save(self.library.set_appearance(a));
             }
             Action::Sort(sort) => self.sort = sort,
             Action::ToggleSort => self.menu = !menu,

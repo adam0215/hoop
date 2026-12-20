@@ -110,7 +110,7 @@ pub(super) fn list() -> Vec<Value> {
     add(
         "set_appearance",
         "Update Hoop appearance.",
-        json!({"appearance":{"type":"string","enum":["system","dark","light"]}}),
+        json!({"appearance":{"type":"string","enum":Appearance::ALL.map(Appearance::key)}}),
         &["appearance"],
     );
     add(
@@ -366,7 +366,7 @@ fn projects(lib: &Library) -> Value {
         })
         .collect::<Vec<_>>();
     json!({
-        "appearance": format!("{:?}",lib.appearance).to_lowercase(),
+        "appearance": lib.appearance().key(),
         "user": lib.users.get(&LOCAL_USER).map(|u| &u.name),
         "projects": rows
     })
@@ -607,13 +607,9 @@ pub(super) fn run(
             lib.link(id, thread)
         }
         "set_appearance" => {
-            lib.appearance = match string(v, "appearance")? {
-                "system" => Appearance::System,
-                "dark" => Appearance::Dark,
-                "light" => Appearance::Light,
-                _ => return Err("Invalid appearance".into()),
-            };
-            Some(Change::Appearance(lib.appearance))
+            let appearance =
+                Appearance::from_key(string(v, "appearance")?).ok_or("Invalid appearance")?;
+            Some(lib.set_appearance(appearance))
         }
         "set_camera" => {
             let zoom = v["zoom"]

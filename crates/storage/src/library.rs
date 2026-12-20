@@ -347,16 +347,9 @@ impl Store {
                 ))
             })?
             .collect::<Result<BTreeMap<_, _>>>()?;
-        let appearance = match db
-            .query_row("SELECT appearance FROM preferences", [], |r| {
-                r.get::<_, String>(0)
-            })?
-            .as_str()
-        {
-            "dark" => Appearance::Dark,
-            "light" => Appearance::Light,
-            _ => Appearance::System,
-        };
+        let appearance = db.query_row("SELECT appearance FROM preferences", [], |r| {
+            Ok(Appearance::from_key(&r.get::<_, String>(0)?).unwrap_or_default())
+        })?;
         // The welcome screen needs neither time zone nor locale lookup.
         let mut calendar = None;
         // Project IDs usually follow creation time. Reuse the last localized
@@ -405,13 +398,13 @@ impl Store {
                 })
             })?
             .collect::<Result<Vec<_>>>()?;
-        Ok(Library {
-            tabs: self.load_tabs()?,
+        Ok(Library::restore(
+            self.load_tabs()?,
             last_comment,
             users,
             projects,
             appearance,
-        })
+        ))
     }
 
     fn canvas(&self, id: ProjectId, created: i64, reader: &mut Reader<'_>) -> Result<Canvas> {
@@ -736,12 +729,7 @@ impl Store {
                     params![sql_id(frame.id.project.0)?, sql_id(frame.id.number)?,point.x,point.y,width,height,name])?
             }
             Change::Appearance(a) => {
-                let mode = match a {
-                    Appearance::Dark => "dark",
-                    Appearance::Light => "light",
-                    Appearance::System => "system",
-                };
-                db.execute("UPDATE preferences SET appearance=?", [mode])?
+                db.execute("UPDATE preferences SET appearance=?", [a.key()])?
             }
             Change::Link(id, thread) => {
                 let (provider, key) = thread_columns(thread.as_ref());
@@ -877,13 +865,13 @@ mod tests {
         let first = home.entry(id).ok_or(Error::InvalidQuery)?;
         assert_eq!(first.details.name, "Archive");
         assert!(first.comments.is_empty() && first.metadata.is_empty());
-        home.appearance = Appearance::Dark;
+        let _ = home.set_appearance(Appearance::Dark);
         home.add(local_project("New".into()));
         canvases.install(&mut home);
         let first = home.entry(id).ok_or(Error::InvalidQuery)?;
         assert_eq!(first.comments.first().map(|c| c.id), Some(9));
         assert_eq!(first.metadata.len(), 1);
-        assert_eq!(home.appearance, Appearance::Dark);
+        assert_eq!(home.appearance(), Appearance::Dark);
         assert!(home.entry(ProjectId(2)).is_some());
         Ok(())
     }
@@ -1215,7 +1203,7 @@ mod tests {
         for event in [
             Change::Camera(ProjectId(1), Camera::default()),
             Change::Camera(ProjectId(1), c),
-            Change::Appearance(Appearance::Light),
+            library.set_appearance(Appearance::Light),
         ] {
             assert!(tx.send(event).is_ok());
         }
@@ -1228,7 +1216,7 @@ mod tests {
             saved.entry(ProjectId(2)).map(|e| e.camera),
             Some(Camera::default())
         );
-        assert_eq!(saved.appearance, Appearance::Light);
+        assert_eq!(saved.appearance(), Appearance::Light);
         assert!(std::fs::remove_file(file).is_ok());
         Ok(())
     }

@@ -88,11 +88,15 @@ pub struct Activity {
     pub latest: Option<FrameId>,
     pub follow: bool,
     pub focus: Option<FrameId>,
-    pub hidden: bool,
+    hidden: bool,
     pub playing: Option<FrameId>,
     pub draft_frame: Option<FrameId>,
 }
 impl Entry {
+    pub fn canvas_ui(&self) -> bool {
+        !self.activity.hidden
+    }
+
     pub fn version(&self, id: FrameId, iteration: u64) -> Option<&Snapshot> {
         self.log
             .iter()
@@ -130,6 +134,15 @@ impl Entry {
     }
 }
 impl Library {
+    pub fn set_canvas_ui(&mut self, id: ProjectId, enabled: bool) -> Result<(), &'static str> {
+        if !enabled && self.tabs.draft {
+            return Err("Finish the current comment draft before hiding the canvas UI");
+        }
+        let entry = self.entry_mut(id).ok_or("Unknown project")?;
+        entry.activity.hidden = !enabled;
+        Ok(())
+    }
+
     pub fn delete_frame(&mut self, id: FrameId) -> Option<Change> {
         let entry = self.entry_mut(id.project)?;
         if entry.activity.draft_frame == Some(id) {
