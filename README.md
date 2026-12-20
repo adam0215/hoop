@@ -37,7 +37,7 @@ cargo run -p hoop &
 
 Once Hoop opens, run `codex` and try this prompt.
 
-> Create two mobile checkout screens side by side in Hoop. Show the order summary expanded in one and collapsed in the other.
+> Create five wildly different versions of a mobile checkout screen for a print shop. Keep the order the same, but rethink the layout and payment flow each time. Show them side by side in Hoop.
 
 Link the thread using the chain icon beside the project name. Click **Ask Codex to fix** to have Codex address unresolved comments.
 
