@@ -106,6 +106,27 @@ impl Chrome {
         }
     }
 
+    pub fn save_warning(&self, page: Page, (w, h): (f32, f32)) -> Page {
+        let width = (w - 24.).clamp(1., 392.);
+        let warning = col()
+            .key("save-warning")
+            .role("alert")
+            .absolute((w - width) / 2., (h - 76.).max(0.))
+            .w(width)
+            .h(64.)
+            .center()
+            .gap(4.)
+            .radius(corners::FLOATING)
+            .fill(self.fg)
+            .child(label("Saving stopped", typeface::BODY, self.bg))
+            .child(label(
+                "Copy recent changes before restarting Hoop.",
+                typeface::MENU,
+                self.bg,
+            ));
+        Page(page.0.child(warning))
+    }
+
     pub(crate) fn button<S: Controls>(
         &self,
         key: &'static str,

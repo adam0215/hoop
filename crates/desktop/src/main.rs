@@ -8,13 +8,34 @@ use rune::AppSpec;
 use std::{
     env, fs,
     path::PathBuf,
-    sync::mpsc::{Sender, channel},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{Sender, channel},
+    },
     thread,
 };
 
 mod bridge;
 mod threads;
+
+#[derive(Default)]
+struct SaveStatus {
+    failed: AtomicBool,
+    wake: OnceLock<rune::Waker>,
+}
+
+impl SaveStatus {
+    fn fail(&self) {
+        self.failed.store(true, Ordering::Release);
+        if let Some(wake) = self.wake.get() {
+            wake();
+        }
+    }
+}
+
 struct Local {
+    status: Arc<SaveStatus>,
     bridge: Option<bridge::Bridge>,
     simulated: bool,
     updates: Option<Sender<Change>>,
@@ -22,6 +43,7 @@ struct Local {
 }
 impl Host for Local {
     fn start(&mut self, wake: rune::Waker) {
+        let _ = self.status.wake.set(wake.clone());
         self.bridge = Some(bridge::Bridge::start(
             wake,
             self.updates.is_some(),
@@ -58,10 +80,15 @@ impl Host for Local {
     fn time(&self, unix: i64) -> String {
         hoop_storage::time(unix)
     }
+    fn save_failed(&self) -> bool {
+        self.status.failed.load(Ordering::Acquire)
+    }
     fn save(&mut self, change: Change) {
-        if let Some(tx) = &self.updates
+        if !self.save_failed()
+            && let Some(tx) = &self.updates
             && tx.send(change).is_err()
         {
+            self.status.fail();
             eprintln!("Hoop: database writer stopped");
         }
     }
@@ -103,6 +130,8 @@ fn database() -> std::io::Result<PathBuf> {
 fn open(path: PathBuf, simulated: bool) -> Result<Desktop, Box<dyn std::error::Error>> {
     let (tx, rx) = channel();
     let (ready, start) = channel();
+    let status = Arc::new(SaveStatus::default());
+    let worker_status = status.clone();
     let writer = thread::spawn(move || {
         let loaded = (|| -> Result<_, String> {
             let store = Store::open(path).map_err(|e| e.to_string())?;
@@ -115,9 +144,13 @@ fn open(path: PathBuf, simulated: bool) -> Result<Desktop, Box<dyn std::error::E
             }
             Ok((store, library)) => {
                 if ready.send(Ok(library)).is_ok()
-                    && let Err(e) = store.writer(rx)
+                    && let Err(e) = store.writer(&rx)
                 {
+                    worker_status.fail();
                     eprintln!("Hoop: save failed: {e}");
+                    // Keep the database locked until Local drops its sender.
+                    // Later edits may depend on the failed change, so never replay them.
+                    rx.iter().for_each(drop);
                 }
             }
         }
@@ -127,6 +160,7 @@ fn open(path: PathBuf, simulated: bool) -> Result<Desktop, Box<dyn std::error::E
         library,
         Box::new(Local {
             bridge: None,
+            status,
             simulated,
             updates: Some(tx),
             writer: Some(writer),
@@ -213,6 +247,7 @@ fn demo() -> Desktop {
         library,
         Box::new(Local {
             bridge: None,
+            status: Default::default(),
             simulated: false,
             updates: None,
             writer: None,
@@ -402,6 +437,51 @@ mod tests {
         });
         rt.frame(0.016);
     }
+    #[test]
+    fn writer_failure_warns_and_keeps_ownership_until_shutdown()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let path = env::temp_dir().join(format!(
+            "hoop-failed-save-{}-{}.sqlite",
+            std::process::id(),
+            chrono_now()
+        ));
+        let mut desktop = open(path.clone(), false)?;
+        desktop.agent_update(|_, host| {
+            // A second registration violates the database's single-user key.
+            host.save(Change::Register("Alma".into()));
+            host.save(Change::Register("Duplicate".into()));
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while !desktop.poll() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "missing writer failure"
+            );
+            thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(!desktop.poll());
+        assert!(open(path.clone(), false).is_err());
+        let mut rt = Runtime::new(
+            desktop,
+            |s, cx| s.view(cx).into(),
+            (500., 500.),
+            Env::new(false, 1.),
+        );
+        rt.frame(0.);
+        assert!(rt.find("save-warning").is_some());
+        rt.state.agent_update(|_, host| {
+            assert!(host.save_failed());
+            host.save(Change::Appearance(Appearance::Dark));
+        });
+        drop(rt);
+        let reopened = open(path.clone(), false)?;
+        assert_eq!(reopened.library.appearance, Appearance::System);
+        assert_eq!(reopened.library.users[&LOCAL_USER].name, "Alma");
+        drop(reopened);
+        fs::remove_file(path)?;
+        Ok(())
+    }
+
     #[test]
     fn first_launch_survives_restart() -> Result<(), Box<dyn std::error::Error>> {
         let path = env::temp_dir().join(format!(

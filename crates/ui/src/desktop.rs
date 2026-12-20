@@ -33,6 +33,9 @@ pub trait Host {
     fn poll(&mut self) -> Option<Update>;
     fn request(&self, entry: &Entry, request: PreviewRequest);
     fn save(&mut self, change: Change);
+    fn save_failed(&self) -> bool {
+        false
+    }
     fn local_details(&self, name: String) -> Details;
 }
 
@@ -48,6 +51,7 @@ pub enum Route {
 pub struct Desktop {
     pub library: Library,
     host: Box<dyn Host>,
+    save_failed: bool,
     connections: threads::Connections,
     route: Route,
     return_to: Route,
@@ -76,6 +80,7 @@ impl Desktop {
         Self {
             library,
             host,
+            save_failed: false,
             connections: Default::default(),
             route,
             return_to: Route::Home,
@@ -101,6 +106,10 @@ impl Desktop {
 
     pub fn poll(&mut self) -> bool {
         let mut changed = false;
+        if !self.save_failed && self.host.save_failed() {
+            self.save_failed = true;
+            changed = true;
+        }
         while let Some(update) = self.host.poll() {
             update(self);
             changed = true;
@@ -168,6 +177,15 @@ impl Desktop {
         let dark = self.library.appearance.dark(cx.system_dark());
         let chrome = Chrome::new(dark);
         chrome.tooltips(cx);
+        let page = self.page(chrome, size, dark);
+        if self.save_failed {
+            chrome.save_warning(page, size)
+        } else {
+            page
+        }
+    }
+
+    fn page(&self, chrome: Chrome, size: (f32, f32), dark: bool) -> Page {
         match self.route {
             Route::Welcome => chrome.welcome::<Self>(size, &self.name),
             Route::Settings => chrome.settings::<Self>(size, self.library.appearance),
