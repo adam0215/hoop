@@ -1,0 +1,208 @@
+//! Exercise the real Rune pointer and keyboard paths with a recording local host.
+use hoop_core::{
+    Bounds, CanvasPoint, FrameId, ProjectId,
+    library::{Change, Details, Edit, Entry, Library},
+};
+use hoop_design::chrome::{Action, Controls};
+use hoop_ui::desktop::{Desktop, Host, PreviewRequest, Update};
+use rune::{Env, Key, KeyEvent, Runtime};
+use std::{cell::RefCell, rc::Rc};
+
+#[derive(Default, Clone)]
+struct Recorder(Rc<RefCell<Vec<Change>>>);
+
+impl Host for Recorder {
+    fn start(&mut self, _: rune::Waker) {}
+    fn poll(&mut self) -> Option<Update> {
+        None
+    }
+    fn request(&self, _: &Entry, _: PreviewRequest) {}
+    fn now(&self) -> i64 {
+        1
+    }
+    fn date(&self, _: i64) -> String {
+        "Today".into()
+    }
+    fn time(&self, _: i64) -> String {
+        "15:00".into()
+    }
+    fn save(&mut self, change: Change) {
+        self.0.borrow_mut().push(change);
+    }
+    fn local_details(&self, name: String) -> Details {
+        Details {
+            name,
+            thread: None,
+            created: 1,
+            date: self.date(1),
+        }
+    }
+}
+
+const FRAME: FrameId = FrameId {
+    project: ProjectId(1),
+    number: 0,
+};
+
+fn canvas(host: &Recorder) -> Result<Runtime<Desktop>, &'static str> {
+    let mut library = Library::default();
+    library.register("Alma");
+    library.add(host.local_details("Samples".into()));
+    let mut edits = Vec::new();
+    for x in [100., 480.] {
+        edits.push(Edit::Create {
+            name: "Checkout".into(),
+            bounds: Bounds::new(CanvasPoint { x, y: 180. }, 320., 300.).map_err(|_| "bounds")?,
+            content: String::new(),
+        });
+    }
+    library
+        .commit(FRAME.project, edits, "Alternatives", 1)
+        .ok_or("commit")?;
+    library
+        .breakpoint(FRAME, Some(vec![96, 320, 420]), None)
+        .ok_or("breakpoints")?;
+    library
+        .work(FRAME.project, Some(FRAME), 1)
+        .ok_or("activity")?;
+    let mut desktop = Desktop::new(library, Box::new(host.clone()));
+    desktop.act(Action::Open(FRAME.project));
+    host.0.take();
+    let mut rt = Runtime::new(
+        desktop,
+        |s, cx| s.view(cx).into(),
+        (900., 720.),
+        Env::new(true, 1.),
+    );
+    rt.frame(0.);
+    Ok(rt)
+}
+
+fn click(rt: &mut Runtime<Desktop>, key: &str) {
+    assert!(rt.find(key).is_some(), "missing {key}");
+    rt.click(key);
+    rt.frame(0.016);
+}
+
+#[test]
+fn title_widths_reflow_without_dragging_and_remain_reachable_when_narrow()
+-> Result<(), &'static str> {
+    let host = Recorder::default();
+    let mut rt = canvas(&host)?;
+    assert!(rt.find("frame-1-0-working").is_some());
+    assert!(rt.find("frame-1-1-working").is_none());
+    click(&mut rt, "frame-1-0-width-320");
+    assert!(host.0.borrow().is_empty());
+    click(&mut rt, "frame-1-0-width-96");
+    assert!(matches!(
+        host.0.take().as_slice(),
+        [Change::Layout(FRAME, _, _)]
+    ));
+    let entry = rt.state.library.entry(FRAME.project).ok_or("entry")?;
+    assert_eq!(entry.project.selected(), None);
+    assert_eq!(
+        entry
+            .project
+            .frame(FRAME)
+            .ok_or("frame")?
+            .bounds
+            .geometry()
+            .1,
+        96.
+    );
+    assert_eq!(entry.project.scene().0[1].bounds.geometry().0.x, 256.);
+    rt.frame(1.);
+    assert!(rt.find("frame-1-0-width-320").is_none());
+    click(&mut rt, "frame-1-0-more");
+    click(&mut rt, "frame-1-0-width-320");
+    assert!(matches!(
+        host.0.take().as_slice(),
+        [Change::Layout(FRAME, _, _)]
+    ));
+    assert_eq!(
+        rt.state
+            .library
+            .entry(FRAME.project)
+            .ok_or("entry")?
+            .project
+            .frame(FRAME)
+            .ok_or("frame")?
+            .bounds
+            .geometry()
+            .1,
+        320.
+    );
+    Ok(())
+}
+
+#[test]
+fn frame_menu_dismisses_and_only_confirmation_deletes() -> Result<(), &'static str> {
+    let host = Recorder::default();
+    let mut rt = canvas(&host)?;
+    click(&mut rt, "frame-1-0-more");
+    assert!(rt.find("frame-1-0-history").is_some());
+    rt.key(KeyEvent {
+        key: Key::Down,
+        mods: Default::default(),
+    });
+    rt.frame(0.016);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("frame-1-0-history") && e.focused)
+    );
+    assert!(rt.find("frame-1-0-play").is_some());
+    rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Default::default(),
+    });
+    rt.frame(0.016);
+    assert!(rt.find("frame-menu").is_none());
+    click(&mut rt, "frame-1-0-more");
+    click(&mut rt, "frame-1-0-delete");
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("frame-1-0-cancel") && e.focused)
+    );
+    click(&mut rt, "frame-1-0-cancel");
+    assert!(host.0.borrow().is_empty());
+    click(&mut rt, "frame-1-0-more");
+    click(&mut rt, "frame-1-0-delete");
+    click(&mut rt, "frame-1-0-confirm-delete");
+    assert!(matches!(
+        host.0.take().as_slice(),
+        [Change::DeleteFrame(FRAME)]
+    ));
+    assert!(
+        rt.state
+            .library
+            .entry(FRAME.project)
+            .ok_or("entry")?
+            .project
+            .frame(FRAME)
+            .is_none()
+    );
+    assert!(rt.find("frame-1-1").is_some());
+    Ok(())
+}
+
+#[test]
+fn hiding_controls_dismisses_the_menu_but_keeps_the_artwork() -> Result<(), &'static str> {
+    let mut rt = canvas(&Recorder::default())?;
+    click(&mut rt, "frame-1-0-more");
+    for hidden in [true, false] {
+        rt.update(|s, _| {
+            s.agent_update(|library, _| {
+                library.projects[0].activity.hidden = hidden;
+            })
+        });
+        rt.frame(0.016);
+        assert_eq!(rt.find("frame-1-0-title").is_none(), hidden);
+        assert_eq!(rt.find("frame-1-0-working").is_none(), hidden);
+        assert_eq!(rt.find("frame-1-0-more").is_none(), hidden);
+        assert!(rt.find("frame-menu").is_none());
+        assert!(rt.find("frame-1-0").is_some());
+    }
+    Ok(())
+}

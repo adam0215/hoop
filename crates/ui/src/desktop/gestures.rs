@@ -10,7 +10,7 @@ use hoop_design::{
     Surface,
     board::{Gesture, Navigation, PAD},
     chrome::Chrome,
-    gestures::{Details, Drag, Interaction, Phase},
+    gestures::{Details, Drag, FrameAction, FrameControls, FrameMenu, Interaction, Phase},
 };
 use placement::{Flight, Placement};
 
@@ -37,12 +37,39 @@ pub(super) struct Gestures {
     pub pan_start: Option<Camera>,
     placement: Option<Placement>,
     pub(super) info: Option<FrameId>,
+    menu: Option<(FrameId, FrameMenu)>,
     flight: Option<Flight>,
     hint_until: Option<f64>,
 }
 
 impl Gestures {
+    pub(super) fn controls<'a>(&self, entry: &'a Entry, id: FrameId) -> FrameControls<'a> {
+        let meta = entry.meta(id);
+        FrameControls {
+            favorite: meta.is_some_and(|m| m.favorite),
+            breakpoints: meta.map_or(&[], |m| m.breakpoints.as_slice()),
+            width: entry
+                .project
+                .frame(id)
+                .map_or(0., |f| f.bounds.geometry().1),
+            hidden: entry.activity.hidden,
+            working: entry.activity.working == Some(id),
+            menu: self
+                .menu
+                .filter(|(frame, _)| *frame == id)
+                .map(|(_, menu)| menu),
+            ..Default::default()
+        }
+    }
+
     pub fn reconcile(&mut self, library: &Library) {
+        if let Some((id, _)) = self.menu
+            && library
+                .entry(id.project)
+                .is_none_or(|entry| entry.activity.hidden || entry.project.frame(id).is_none())
+        {
+            self.menu = None;
+        }
         if let Some(p) = &self.placement
             && library
                 .entry(p.id.project)
@@ -91,7 +118,8 @@ impl Desktop {
         gestures.pan_start = None;
         gestures.target = None;
         let hinted = gestures.hint_until.take().is_some();
-        gestures.placement.take().is_some() || hinted || selecting
+        let menu = gestures.menu.take().is_some();
+        gestures.placement.take().is_some() || hinted || selecting || menu
     }
 
     pub fn space(&mut self, held: bool) {
@@ -121,6 +149,7 @@ impl Desktop {
         if self.drafting()
             || self.overflow
             || self.connections.menu.is_some()
+            || self.gestures.menu.is_some()
             || self.gestures.space
             || self.gestures.placement.is_some()
         {
@@ -183,7 +212,8 @@ impl Desktop {
             let hint = Placement::at_rest(frame, entry.project.scene().0);
             return surface.guides(c, hint.guides(padded), size);
         }
-        if let Some(id) = self.gestures.info
+        if !entry.activity.hidden
+            && let Some(id) = self.gestures.info
             && let Some(frame) = entry.project.frame(id)
             && let Ok(v) = padded.viewport((size.0 + 2. * PAD).into(), (size.1 + 2. * PAD).into())
             && let Some(r) = v.project(frame.bounds)
@@ -353,20 +383,56 @@ impl Interaction for Desktop {
         false
     }
 
-    fn toggle_info(&mut self, id: FrameId) {
-        self.reset_motion();
-        self.gestures.hint_until = None;
-        self.gestures.info = (self.gestures.info != Some(id)).then_some(id);
-    }
-
-    fn toggle_favorite(&mut self, id: FrameId) {
-        let favorite = self
-            .library
-            .entry(id.project)
-            .and_then(|e| e.meta(id))
-            .is_some_and(|m| m.favorite);
-        if let Some(change) = self.library.favorite(id, !favorite) {
-            self.host.save(change);
+    fn frame_action(&mut self, id: FrameId, action: FrameAction) {
+        if self.route != Route::Canvas(id.project) {
+            return;
+        }
+        let previous = self.gestures.menu.take();
+        self.tips.clear();
+        let Some(entry) = self.library.entry(id.project) else {
+            return;
+        };
+        let Some(frame) = entry.project.frame(id) else {
+            return;
+        };
+        match action {
+            FrameAction::Menu(None) => {}
+            FrameAction::Menu(Some(menu)) => {
+                self.interrupt_gesture();
+                self.reset_motion();
+                self.gestures.info = None;
+                self.gestures.menu = Some((id, menu));
+            }
+            FrameAction::Width(width) => {
+                if frame.bounds.geometry().1 != f64::from(width)
+                    && let Some(change) = self.library.breakpoint(id, None, Some(width))
+                {
+                    self.interrupt_gesture();
+                    self.reset_motion();
+                    self.gestures.info = None;
+                    self.host.save(change);
+                }
+            }
+            FrameAction::Info => {
+                self.reset_motion();
+                self.gestures.hint_until = None;
+                self.gestures.info = (self.gestures.info != Some(id)).then_some(id);
+            }
+            FrameAction::Favorite => {
+                let favorite = entry.meta(id).is_some_and(|m| m.favorite);
+                if let Some(change) = self.library.favorite(id, !favorite) {
+                    self.host.save(change);
+                }
+            }
+            FrameAction::History => self.frame_history(id),
+            FrameAction::TogglePlay => self.toggle_play(id),
+            FrameAction::Delete => {
+                if previous == Some((id, FrameMenu::ConfirmDelete))
+                    && let Some(change) = self.library.delete_frame(id)
+                {
+                    self.host.save(change);
+                }
+            }
         }
     }
 }
