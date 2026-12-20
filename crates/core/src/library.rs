@@ -200,7 +200,7 @@ impl Library {
     /// Restore the project index before loading canvases. No changes need saving.
     pub fn restore(
         tabs: crate::tabs::Tabs,
-        last_comment: u64,
+        last_comment: CommentId,
         users: BTreeMap<UserId, User>,
         projects: Vec<Entry>,
         appearance: Appearance,
