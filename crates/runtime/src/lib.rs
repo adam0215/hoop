@@ -3,9 +3,14 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
-    io::{BufRead, BufReader, Cursor, Write},
-    process::{Child, ChildStdout, Command, Stdio},
-    sync::{Arc, Mutex, OnceLock},
+    io::{self, BufRead, BufReader, BufWriter, Cursor, Read, Write},
+    process::{Child, Command, Stdio},
+    sync::{
+        Arc, Mutex, OnceLock,
+        mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
+    },
+    thread,
+    time::{Duration, Instant},
 };
 
 #[derive(Debug)]
@@ -15,50 +20,111 @@ pub struct Preview {
 }
 type Output = Result<Arc<Preview>, String>;
 
+// Allow cold startup in addition to the worker's 12 s JavaScript timer.
+// That timer cannot run during synchronous type checking or blocked pipe I/O.
+const WORKER_TIMEOUT: Duration = Duration::from_secs(15);
+// A maximum-size 16-megapixel RGBA preview takes about 86 MiB in base64.
+const MAX_REPLY: u64 = 128 << 20;
+
 struct Worker {
     child: Child,
-    reader: BufReader<ChildStdout>,
+    input: SyncSender<Value>,
+    replies: Receiver<io::Result<Value>>,
 }
+
 impl Drop for Worker {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        // Killing Node closes its pipes. Never join a blocked I/O thread here:
+        // a descendant might still have an inherited pipe handle.
+        if self.child.kill().is_ok() {
+            let _ = self.child.wait();
+        } else {
+            let _ = self.child.try_wait();
+        }
     }
 }
+
 impl Worker {
     fn new() -> Result<Self, String> {
         let dir = std::env::var_os("HOOP_WEB_DIR")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web"));
-        let mut child = Command::new("node")
-            .current_dir(dir)
-            .arg("--max-old-space-size=512")
-            .arg("worker.mjs")
+        Self::spawn(
+            Command::new("node")
+                .current_dir(dir)
+                .arg("--max-old-space-size=512")
+                .arg("worker.mjs"),
+        )
+    }
+
+    fn spawn(command: &mut Command) -> Result<Self, String> {
+        let (input, requests) = mpsc::sync_channel::<Value>(1);
+        let (output, replies) = mpsc::sync_channel(1);
+        let child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
             .map_err(|e| format!("Cannot start Hoop web worker: {e}"))?;
-        let reader = BufReader::new(child.stdout.take().ok_or("Missing worker output")?);
-        Ok(Self { child, reader })
+        // Own the process before any fallible setup so failures also reap it.
+        let mut worker = Self {
+            child,
+            input,
+            replies,
+        };
+        let mut stdin = BufWriter::new(worker.child.stdin.take().ok_or("Missing worker input")?);
+        let mut reader = BufReader::new(worker.child.stdout.take().ok_or("Missing worker output")?);
+        thread::Builder::new()
+            .name("Hoop web worker I/O".into())
+            .spawn(move || {
+                for request in requests {
+                    let reply = exchange(&mut stdin, &mut reader, &request);
+                    if output.send(reply).is_err() {
+                        break;
+                    }
+                }
+            })
+            .map_err(|e| format!("Cannot start web worker I/O: {e}"))?;
+        Ok(worker)
     }
 
-    fn send(&mut self, request: &Value) -> std::io::Result<Value> {
-        let stdin = self
-            .child
-            .stdin
-            .as_mut()
-            .ok_or_else(|| std::io::Error::other("Missing worker input"))?;
-        serde_json::to_writer(&mut *stdin, request)?;
-        stdin.write_all(b"\n")?;
-        stdin.flush()?;
-        let mut line = String::new();
-        if self.reader.read_line(&mut line)? == 0 {
-            return Err(std::io::Error::other(
-                "Web worker timed out or exited. Check Node, npm ci and Chromium.",
-            ));
-        }
-        Ok(serde_json::from_str(&line)?)
+    fn send(&mut self, request: &Value, deadline: Instant) -> Result<Value, String> {
+        let request = request.clone();
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .ok_or("Web worker timed out")?;
+        self.input
+            .try_send(request)
+            .map_err(|_| "Web worker stopped")?;
+        self.replies
+            .recv_timeout(remaining)
+            .map_err(|e| match e {
+                RecvTimeoutError::Timeout => "Web worker timed out",
+                RecvTimeoutError::Disconnected => "Web worker stopped",
+            })?
+            .map_err(|e| e.to_string())
     }
+}
+
+fn exchange(
+    input: &mut impl Write,
+    output: &mut impl BufRead,
+    request: &Value,
+) -> io::Result<Value> {
+    serde_json::to_writer(&mut *input, request)?;
+    input.write_all(b"\n")?;
+    input.flush()?;
+    let mut line = Vec::new();
+    if output.take(MAX_REPLY).read_until(b'\n', &mut line)? == 0 {
+        return Err(io::Error::other(
+            "Web worker timed out or exited. Check Node, npm ci and Chromium.",
+        ));
+    }
+    if !line.ends_with(b"\n") {
+        return Err(io::Error::other(
+            "Incomplete or oversized web worker response",
+        ));
+    }
+    Ok(serde_json::from_slice(&line)?)
 }
 
 struct Cached {
@@ -74,20 +140,33 @@ struct Pool {
 }
 impl Pool {
     fn call(&mut self, request: &Value) -> Result<Value, String> {
-        if self.worker.is_none() {
-            self.worker = Some(Worker::new()?);
-        }
-        let mut result = match self.worker.as_mut().ok_or("No web worker")?.send(request) {
-            Ok(value) => value,
-            Err(e) => {
-                self.worker = None;
-                return Err(e.to_string());
-            }
+        self.call_with(request, WORKER_TIMEOUT, Worker::new)
+    }
+
+    fn call_with(
+        &mut self,
+        request: &Value,
+        timeout: Duration,
+        start: impl FnOnce() -> Result<Worker, String>,
+    ) -> Result<Value, String> {
+        // A failed exchange invalidates this pair of pipes. Never retry an
+        // input event or let a late response satisfy the next request.
+        let deadline = Instant::now() + timeout;
+        let mut worker = match self.worker.take() {
+            Some(worker) => worker,
+            None => start()?,
         };
-        if let Some(message) = result["error"].as_str() {
-            return Err(message.into());
-        }
-        Ok(result["data"].take())
+        let mut result = worker.send(request, deadline)?;
+        let reply = if let Some(message) = result["error"].as_str() {
+            // A reported project error leaves the protocol in sync.
+            Err(message.to_owned())
+        } else if let Some(data) = result.get_mut("data") {
+            Ok(data.take())
+        } else {
+            return Err("Invalid web worker response".into());
+        };
+        self.worker = Some(worker);
+        reply
     }
 }
 #[derive(Clone)]
@@ -239,4 +318,81 @@ pub fn document(
     };
     files.insert(entry.clone(), Value::String(source.into()));
     json!({"entry":entry,"files":files})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Pool, WORKER_TIMEOUT, Worker};
+    use serde_json::{Value, json};
+    use std::{
+        process::Command,
+        time::{Duration, Instant},
+    };
+
+    // Real pipes, no browser or project files. Block Node's event loop just
+    // like a synchronous checker, with a fallback exit if the test regresses.
+    fn fixture() -> Result<Worker, String> {
+        Worker::spawn(Command::new("node").arg("-e").arg(
+            r#"
+            const {writeSync} = require('node:fs');
+            const lines = require('node:readline').createInterface({input: process.stdin});
+            let count = 0;
+            lines.on('line', line => {
+                const op = JSON.parse(line).op;
+                count++;
+                if (op === 'invalid') return writeSync(1, '{"error":"TS error"}\n');
+                if (op === 'malformed') return writeSync(1, '{}\n');
+                if (op === 'exit') process.exit(1);
+                if (op === 'validate') writeSync(1, '{"data":');
+                else writeSync(1, JSON.stringify({data: count}) + '\n');
+                if (op === 'validate' || op === 'stop-reading') {
+                    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 6000);
+                    process.exit(1);
+                }
+            });
+        "#,
+        ))
+    }
+
+    fn assert_timeout(first: &str, request: Value) -> Result<(), String> {
+        let mut pool = Pool::default();
+        assert_eq!(
+            pool.call_with(&json!({"op":first}), WORKER_TIMEOUT, fixture)?,
+            1
+        );
+        let start = Instant::now();
+        let reply = pool.call_with(&request, Duration::from_millis(500), fixture);
+        assert!(
+            start.elapsed() < Duration::from_secs(3),
+            "elapsed {:?}, reply {reply:?}",
+            start.elapsed()
+        );
+        assert_eq!(reply, Err("Web worker timed out".into()));
+        assert!(pool.worker.is_none());
+        assert_eq!(pool.call_with(&json!({}), WORKER_TIMEOUT, fixture)?, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn wall_timeout_interrupts_partial_reply_and_restarts() -> Result<(), String> {
+        assert_timeout("ready", json!({"op":"validate"}))
+    }
+
+    #[test]
+    fn wall_timeout_interrupts_full_input_pipe_and_restarts() -> Result<(), String> {
+        assert_timeout("stop-reading", json!({"source":"x".repeat(4 << 20)}))
+    }
+
+    #[test]
+    fn only_transport_failures_discard_the_worker() -> Result<(), String> {
+        let mut pool = Pool::default();
+        let mut call = |op| pool.call_with(&json!({"op":op}), WORKER_TIMEOUT, fixture);
+        assert_eq!(call("invalid"), Err("TS error".into()));
+        assert_eq!(call("ready")?, 2);
+        assert!(call("malformed").is_err());
+        assert_eq!(call("ready")?, 1);
+        assert!(call("exit").is_err());
+        assert_eq!(call("ready")?, 1);
+        Ok(())
+    }
 }
