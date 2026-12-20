@@ -655,6 +655,7 @@ fn draft_follows_agent_resizes_and_survives_settings() -> Result<(), &'static st
         let entry = rt.state.library.entry(id.project).ok_or("entry")?;
         let c = entry.comments.first().ok_or("missing comment")?;
         assert_eq!(c.text, "Keep my draft");
+        assert_eq!(c.iteration, 1);
         assert_eq!(c.point, CanvasPoint { x: 80., y: 120. });
         assert_eq!(c.area, area.then_some((20., 30.)));
         assert!(matches!(host.0.borrow().last(), Some(Change::Comment(_))));

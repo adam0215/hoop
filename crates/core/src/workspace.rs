@@ -144,10 +144,20 @@ impl Library {
         meta.breakpoints = version.meta.breakpoints.clone();
         meta.dependencies = version.meta.dependencies.clone();
         // Pin only when applying live resources would change the old design.
-        meta.pinned = meta
-            .dependencies
-            .iter()
-            .any(|(p, s)| entry.files.get(p) != Some(s));
+        meta.pinned = meta.dependencies.iter().any(|(p, s)| {
+            if entry.files.get(p) != Some(s) {
+                return true;
+            }
+            // A new sibling can shadow a directory index on extensionless
+            // imports even if every saved source is byte-identical.
+            if let Some(dir) = p.strip_suffix("/index.tsx")
+                && entry.files.contains_key(&format!("{dir}.tsx"))
+            {
+                return true;
+            }
+            p.strip_suffix(".tsx")
+                .is_some_and(|stem| entry.files.contains_key(stem))
+        });
         self.publish(id.project, revisions, None)
     }
 

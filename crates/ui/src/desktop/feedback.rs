@@ -69,6 +69,7 @@ fn location(
 /// Retain the original geometry so successive agent resizes cannot accumulate
 /// rounding errors while the user is still editing their comment.
 struct Draft {
+    iteration: u64,
     anchor: Anchor,
     bounds: Bounds,
 }
@@ -206,7 +207,12 @@ impl Desktop {
             return;
         };
         let (point, area) = location(f.bounds, self.library.camera(entry), start, current);
+        let iteration = self.feedback.draft.as_ref().map_or_else(
+            || entry.meta(frame).map_or(0, |m| m.iteration),
+            |d| d.iteration,
+        );
         self.feedback.draft = Some(Draft {
+            iteration,
             anchor: Anchor { frame, point, area },
             bounds: f.bounds,
         });
@@ -269,13 +275,16 @@ impl Compose for Desktop {
         if !self.composing() {
             return;
         }
-        if let Some(change) = self.library.comment(
-            a.frame,
-            a.point,
-            a.area,
-            self.feedback.text.text.trim(),
-            self.host.now(),
-        ) {
+        if let Some(draft) = &self.feedback.draft
+            && let Some(change) = self.library.comment_at(
+                a.frame,
+                draft.iteration,
+                a.point,
+                a.area,
+                self.feedback.text.text.trim(),
+                self.host.now(),
+            )
+        {
             self.host.save(change);
             self.cancel_draft();
         }

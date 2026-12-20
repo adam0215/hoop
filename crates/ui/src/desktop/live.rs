@@ -22,6 +22,7 @@ pub(super) struct Playback {
     iteration: u64,
     events: Vec<Input>,
     opening: bool,
+    focused: bool,
     pending: bool,
     next: f64,
     last_change: f64,
@@ -30,6 +31,15 @@ pub(super) struct Playback {
 impl Desktop {
     pub fn playing(&self) -> Option<FrameId> {
         self.playback.id
+    }
+    pub fn web_focused(&self) -> bool {
+        self.playback.focused
+            && !self.drafting()
+            && self.playing().is_some()
+            && self.connections.menu.is_none()
+    }
+    pub fn blur_web(&mut self) {
+        self.playback.focused = false;
     }
     pub fn toggle_play(&mut self, id: FrameId) {
         let already = self.playing() == Some(id);
@@ -209,6 +219,9 @@ impl LiveControls for Desktop {
         let p = &mut self.playback;
         if p.id.is_none() {
             return;
+        }
+        if matches!(&input, Input::Pointer("down", ..)) {
+            p.focused = true;
         }
         match (p.events.last_mut(), &input) {
             (Some(Input::Pointer("hover", _, _)), Input::Pointer("hover", _, _)) => {

@@ -282,6 +282,7 @@ impl Desktop {
     }
 
     pub(super) fn background(&mut self) {
+        self.blur_web();
         if let Route::Canvas(id) = self.route
             && let Some(entry) = self.library.entry_mut(id)
         {
@@ -338,6 +339,7 @@ impl Interaction for Desktop {
             if self.gestures.space {
                 return self.pan_drag(d, size);
             }
+            self.stop_playback();
             self.interrupt_gesture();
             self.background();
             self.gestures.target = Some(if header {
@@ -387,6 +389,7 @@ impl Interaction for Desktop {
         if self.route != Route::Canvas(id.project) {
             return;
         }
+        self.blur_web();
         let previous = self.gestures.menu.take();
         self.tips.clear();
         let Some(entry) = self.library.entry(id.project) else {

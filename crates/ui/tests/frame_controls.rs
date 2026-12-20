@@ -244,3 +244,33 @@ fn live_controls_match_agent_state_and_close_stale_sessions() -> Result<(), &'st
     assert!(rt.find("follow-agent").is_some());
     Ok(())
 }
+
+#[test]
+fn hidden_artwork_never_starts_a_draft_and_native_comments_end_web_input()
+-> Result<(), &'static str> {
+    let mut rt = canvas(&Recorder::default())?;
+    rt.update(|s, _| {
+        assert!(s.toggle_canvas_ui());
+    });
+    rt.frame(0.016);
+    rt.pointer_down(180., 250.);
+    rt.pointer_up(180., 250.);
+    rt.frame(0.016);
+    rt.update(|s, _| {
+        assert!(s.toggle_canvas_ui());
+        s.toggle_play(FRAME);
+    });
+    rt.frame(0.016);
+    assert!(!rt.state.web_focused());
+    rt.pointer_down(180., 250.);
+    rt.pointer_up(180., 250.);
+    rt.frame(0.016);
+    assert!(rt.state.web_focused());
+    rt.pointer_down(580., 250.);
+    rt.pointer_up(580., 250.);
+    rt.frame(0.016);
+    assert!(!rt.state.web_focused());
+    assert_eq!(rt.state.playing(), None);
+    assert!(!rt.state.toggle_canvas_ui());
+    Ok(())
+}

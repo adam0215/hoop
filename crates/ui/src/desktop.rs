@@ -175,7 +175,7 @@ impl Desktop {
 
     pub fn agent_update<T>(&mut self, apply: impl FnOnce(&mut Library, &mut dyn Host) -> T) -> T {
         let previous = self.library.tabs.active().camera;
-        self.library.tabs.draft = self.has_draft();
+        self.library.tabs.draft = self.has_draft() || self.drafting();
         let result = apply(&mut self.library, self.host.as_mut());
         self.library.tabs.draft = false;
         self.sync_tabs();

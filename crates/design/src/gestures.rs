@@ -118,8 +118,11 @@ impl Surface<'_> {
             .label(tile.label.clone())
             .fill(self.1.frame)
             .radius(corners::FRAME)
-            .clip_soft(corners::FRAME)
-            .cursor(if space {
+            .clip_soft(corners::FRAME);
+        let body = if controls.hidden {
+            body
+        } else {
+            body.cursor(if space {
                 Cursor::Grab
             } else {
                 crate::feedback::cursor(c.dark, true)
@@ -129,12 +132,16 @@ impl Surface<'_> {
                 if s.frame_drag(id, false, d, size) {
                     tx.live_only();
                 }
-            });
+            })
+        };
         let body = match tile.preview {
             Some(preview) => body.pixels(&preview.0),
             None => body,
         };
         let mut world = self.0.child(controls.entrance(body));
+        if controls.hidden {
+            return Self(world, self.1);
+        }
         let edge = if tile.selected {
             self.1.selection
         } else {
@@ -150,9 +157,6 @@ impl Surface<'_> {
                     .border(thickness, edge),
             ),
         );
-        if controls.hidden {
-            return Self(world, self.1);
-        }
 
         let layout = controls.layout(r, tile.selected);
         let title_color = if tile.selected { c.fg } else { c.muted };

@@ -507,6 +507,7 @@ fn main() {
         .on_focus(|s, focused, _| {
             if !focused {
                 s.space(false);
+                s.blur_web();
             }
         })
         .on_key_capture(|s, e, tx| {
@@ -522,6 +523,7 @@ fn main() {
                         s.stop();
                         return true;
                     }
+                    _ if !s.web_focused() => return false,
                     Key::Text(t) => Input::Text(t.clone()),
                     Key::Enter => Input::Key("Enter"),
                     Key::Backspace => Input::Key("Backspace"),

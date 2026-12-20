@@ -343,6 +343,28 @@ impl Library {
         text: &str,
         created: i64,
     ) -> Option<Change> {
+        let iteration = self.entry(id.project)?.meta(id)?.iteration;
+        self.comment_at(id, iteration, point, area, text, created)
+    }
+
+    pub fn comment_at(
+        &mut self,
+        id: FrameId,
+        iteration: u64,
+        point: CanvasPoint,
+        area: Option<(f64, f64)>,
+        text: &str,
+        created: i64,
+    ) -> Option<Change> {
+        let entry = self.entry(id.project)?;
+        if entry.meta(id)?.iteration != iteration
+            && !entry
+                .log
+                .iter()
+                .any(|row| row.frame == id && row.iteration == iteration)
+        {
+            return None;
+        }
         self.users.get(&LOCAL_USER)?;
         let text = text.trim();
         let number = self.last_comment.checked_add(1)?;
@@ -359,7 +381,7 @@ impl Library {
             return None;
         }
         let comment = Comment {
-            iteration: entry.meta(id).map_or(0, |m| m.iteration),
+            iteration,
             id: number,
             author: Some(LOCAL_USER),
             frame: id,
