@@ -8,8 +8,17 @@ use hoop_core::{
     workspace::{EMPTY, Files, path, valid_points},
 };
 use hoop_runtime::Renderer;
-use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use serde_json::{Map, Value, json};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
+
+#[cfg(test)]
+mod tests;
+
+const MAX_FILES: usize = 256;
 
 pub enum Phase {
     Normal,
@@ -62,11 +71,21 @@ fn frame(v: &Value) -> Result<FrameId, String> {
     })
 }
 fn points(v: &Value) -> Result<Vec<u32>, String> {
-    serde_json::from_value(v.clone()).map_err(|_| "Expected up to three pixel widths".into())
+    v.as_array()
+        .filter(|a| a.len() <= 3)
+        .ok_or("Expected up to three pixel widths")?
+        .iter()
+        .map(|w| {
+            w.as_u64()
+                .and_then(|n| n.try_into().ok())
+                .ok_or_else(|| "Expected pixel width".into())
+        })
+        .collect()
 }
 
 pub fn register(add: &mut impl FnMut(&str, &str, Value, &[&str])) {
     let id = json!({"type":"integer","minimum":0});
+    let px = json!({"type":"integer","minimum":1,"maximum":8192});
     let string = json!({"type":"string"});
     let flag = json!({"type":"boolean"});
     let widths = json!({"type":"array","maxItems":3,"uniqueItems":true,"items":{"type":"integer","minimum":1,"maximum":8192}});
@@ -131,12 +150,12 @@ pub fn register(add: &mut impl FnMut(&str, &str, Value, &[&str])) {
         add(
             name,
             if name == "commit_changes" {
-                "Atomically publish TSX edits and files. files maps virtual paths to text, data URLs or null to remove. Frames use edits. Existing frames may also be updated by path."
+                "Atomically publish TSX edits and files. files maps virtual paths to text, data URLs or null to remove. Frames use edits. Existing frames may also be updated by path. Changing restored frame source reconnects it to live files."
             } else {
                 "Validate the same batch and return impact and up to four rendered images without saving."
             },
-            json!({"project":id,"message":string,"files":{"type":"object","additionalProperties":{"type":["string","null"]}},
-              "edits":{"type":"array","maxItems":64,"items":{"type":"object","additionalProperties":false,"properties":{"frame":id,"x":{"type":"number"},"y":{"type":"number"},"width":id,"height":id,"name":string,"content":string,"breakpoints":widths}}}}),
+            json!({"project":id,"message":string,"files":{"type":"object","maxProperties":MAX_FILES,"additionalProperties":{"type":["string","null"]}},
+              "edits":{"type":"array","maxItems":64,"items":{"type":"object","additionalProperties":false,"properties":{"frame":id,"x":{"type":"number"},"y":{"type":"number"},"width":px,"height":px,"name":string,"content":string,"breakpoints":widths}}}}),
             &["project", "message"],
         )
     }
@@ -163,13 +182,13 @@ pub fn register(add: &mut impl FnMut(&str, &str, Value, &[&str])) {
     add(
         "set_breakpoints",
         "Define zero to three CSS viewport widths. Optionally select width.",
-        json!({"project":id,"frame":id,"breakpoints":widths,"width":id}),
+        json!({"project":id,"frame":id,"breakpoints":widths,"width":px}),
         &["project", "frame", "breakpoints"],
     );
     add(
         "select_breakpoint",
         "Switch to a declared width, maintaining surrounding frame gaps.",
-        json!({"project":id,"frame":id,"width":id}),
+        json!({"project":id,"frame":id,"width":px}),
         &["project", "frame", "width"],
     );
     add(
@@ -231,10 +250,18 @@ pub fn snapshot(v: &Value, lib: &Library) -> Result<Output, String> {
             camera: e.camera,
             comments: Vec::new(),
             log: if v.get("iteration").is_some() {
-                e.log.clone()
+                let id = frame(v)?;
+                let iteration = number(v, "iteration")?;
+                e.log
+                    .iter()
+                    .rev()
+                    .find(|row| row.frame == id && row.iteration == iteration)
             } else {
-                e.log.last().cloned().into_iter().collect()
-            },
+                e.log.last()
+            }
+            .cloned()
+            .into_iter()
+            .collect(),
         }],
         ..Default::default()
     };
@@ -243,50 +270,284 @@ pub fn snapshot(v: &Value, lib: &Library) -> Result<Output, String> {
         ..Value::Null.into()
     })
 }
-fn graph(renderer: &Renderer, files: &Files) -> Result<Value, String> {
+fn inspect(renderer: &Renderer, files: &Files, validate: bool) -> Result<Value, String> {
     let sources: BTreeMap<_, _> = files
         .iter()
         .filter(|(k, _)| !k.starts_with("legacy/"))
         .map(|(k, s)| (k, s.as_ref()))
         .collect();
-    renderer.request(&json!({"op":"inspect","files":sources}))
+    if sources.is_empty() {
+        return Ok(json!({}));
+    }
+    let mut request = json!({"op":"inspect","files":sources});
+    if validate {
+        request["validate"] = true.into();
+    }
+    renderer.request(&request)
 }
-fn discover(tool: &str, v: &Value, e: &Entry, files: &Files, g: &Value) -> Result<Value, String> {
+
+// The serial MCP worker keeps only its last discovery graph. Key it by the
+// immutable inputs, not a generation that can be reused after reopening.
+#[derive(PartialEq)]
+struct Sources {
+    live: Files,
+    pinned: BTreeMap<String, Files>,
+}
+
+impl Sources {
+    fn new(e: &Entry) -> Self {
+        let mut live = e.files.clone();
+        let mut pinned = BTreeMap::new();
+        for (id, m) in &e.metadata {
+            let file = path(*id);
+            let files = if m.pinned {
+                pinned
+                    .entry(file.clone())
+                    .or_insert_with(|| m.dependencies.clone())
+            } else {
+                &mut live
+            };
+            files.insert(
+                file,
+                if m.content.is_empty() {
+                    EMPTY.into()
+                } else {
+                    m.content.clone()
+                },
+            );
+        }
+        Self { live, pinned }
+    }
+
+    fn graph(self, renderer: &Renderer) -> Result<Rc<Value>, String> {
+        thread_local! {
+            static LAST: RefCell<Option<(Sources, Rc<Value>)>> = const { RefCell::new(None) };
+        }
+        if let Some(graph) = LAST.with_borrow(|last| {
+            last.as_ref()
+                .filter(|(sources, _)| *sources == self)
+                .map(|(_, g)| g.clone())
+        }) {
+            return Ok(graph);
+        }
+        let mut graph = inspect(renderer, &self.live, false)?;
+        // A restored frame can use a deleted module or a different version
+        // of the same path. Its edges must not count as live module usages.
+        for (file, snapshot) in &self.pinned {
+            let mut isolated = inspect(renderer, snapshot, false)?;
+            let node = isolated.get_mut(file).ok_or("Missing pinned frame")?;
+            node["pinned_dependencies"] = true.into();
+            graph[file] = node.take();
+        }
+        let graph = Rc::new(graph);
+        LAST.set(Some((self, graph.clone())));
+        Ok(graph)
+    }
+}
+
+fn discover(tool: &str, v: &Value, e: &Entry, renderer: &Renderer) -> Result<Value, String> {
+    let sources = Sources::new(e);
     if matches!(
         tool,
         "get_module" | "get_component" | "get_dependencies" | "get_usages"
     ) {
         let p = text(v, "path")?;
-        let source = files.get(p).ok_or("Unknown file")?;
+        let source = sources
+            .live
+            .get(p)
+            .or_else(|| sources.pinned.get(p)?.get(p))
+            .ok_or("Unknown file")?
+            .clone();
+        if p.starts_with("legacy/") {
+            return Ok(match tool {
+                "get_usages" => json!({"usages":[]}),
+                "get_dependencies" => json!({"imports":[],"dependencies":[]}),
+                _ => json!({"path":p,"content":source.as_ref(),"metadata":null}),
+            });
+        }
+        let g = sources.graph(renderer)?;
+        let node = g.get(p).ok_or("Missing module")?;
         return Ok(match tool {
-            "get_usages" => json!({"usages":g[p]["usages"]}),
+            "get_usages" => json!({"usages":node["usages"]}),
             "get_dependencies" => {
-                json!({"imports":g[p]["imports"],"dependencies":g[p]["dependencies"]})
+                json!({"imports":node["imports"],"dependencies":node["dependencies"]})
             }
-            _ => json!({"path":p,"content":source.as_ref(),"metadata":g[p]}),
+            _ => json!({"path":p,"content":source.as_ref(),"metadata":node}),
         });
     }
+    let g = sources.graph(renderer)?;
     let mut list = Vec::new();
     for (p, node) in g.as_object().ok_or("Invalid graph")? {
-        match tool{
-            "list_assets"=>if p.starts_with("assets/"){list.push(json!({"path":p,"usages":node["usages"]}))},
-            "list_instances"=>for instance in node["instances"].as_array().into_iter().flatten(){list.push(json!({"path":p,"instance":instance}))},
-            "list_tokens"|"list_components"=>for decl in node["declarations"].as_array().into_iter().flatten(){
-                let kind=decl["kind"].as_str().unwrap_or_default();
-                if (tool=="list_tokens" && matches!(kind,"tokens"|"modes"))||(tool=="list_components"&&kind=="component"){
-                    list.push(json!({"path":p,"declaration":decl,"usages":node["usages"]}))
+        match tool {
+            "list_assets" => {
+                if p.starts_with("assets/") {
+                    list.push(json!({"path":p,"usages":node["usages"]}));
                 }
-            },
-            _=>list.push(json!({"path":p,"imports":node["imports"],"exports":node["declarations"],"instances":node["instances"].as_array().map(Vec::len),"uses":node["usages"].as_array().map(Vec::len)}))
+            }
+            "list_instances" => {
+                for instance in node["instances"].as_array().into_iter().flatten() {
+                    list.push(json!({"path":p,"instance":instance}));
+                }
+            }
+            "list_tokens" | "list_components" => {
+                for decl in node["declarations"].as_array().into_iter().flatten() {
+                    if matches!((tool, decl["kind"].as_str()),
+                        ("list_tokens", Some("tokens" | "modes")) | ("list_components", Some("component"))) {
+                        list.push(json!({"path":p,"declaration":decl,"usages":node["usages"]}));
+                    }
+                }
+            }
+            _ => list.push(json!({"path":p,"imports":node["imports"],"exports":node["declarations"],
+                "instances":node["instances"].as_array().map(Vec::len),"uses":node["usages"].as_array().map(Vec::len)})),
         }
     }
-    Ok(
-        json!({"project":e.project.id().0,"name":e.details.name,"items":list,"instructions":if tool=="get_project_context"{files.get("DESIGN.md").map(|s|s.as_ref())}else{None}}),
-    )
+    let mut result =
+        json!({"project":e.project.id().0,"name":e.details.name,"items":list,"instructions":null});
+    if tool == "get_project_context" {
+        result["instructions"] = json!(e.files.get("DESIGN.md").map(|s| s.as_ref()));
+        result["frames"] = Value::Array(e.project.scene().0.iter().map(|f| {
+            let m = e.meta(f.id);
+            json!({"frame":f.id.number,"path":path(f.id),"name":e.project.frame_name(f.id),
+                "iteration":m.map_or(0, |m| m.iteration),"pinned_dependencies":m.is_some_and(|m| m.pinned),
+                "breakpoints":m.map(|m| &m.breakpoints)})
+        }).collect());
+    }
+    Ok(result)
 }
 fn image(preview: &hoop_runtime::Preview) -> Value {
     json!({"type":"image","mimeType":"image/png","data":STANDARD.encode(&preview.png)})
 }
+fn dependencies(graph: &Value, id: FrameId, files: &Files) -> Result<Files, String> {
+    graph[path(id)]["dependencies"]
+        .as_array()
+        .ok_or("Missing dependency graph")?
+        .iter()
+        .map(|p| {
+            let p = p.as_str().ok_or("Invalid dependency")?;
+            Ok((
+                p.to_owned(),
+                files.get(p).ok_or("Unknown dependency")?.clone(),
+            ))
+        })
+        .collect()
+}
+
+fn edit_instance(v: &Value, e: &Entry, renderer: &Renderer) -> Result<Value, String> {
+    let id = frame(v)?;
+    let m = e.meta(id).ok_or("Unknown frame")?;
+    let mut req = hoop_runtime::document(id.number, &m.content, &m.dependencies);
+    req["op"] = json!("edit");
+    req["action"] = json!(text(v, "action")?);
+    req["id"] = json!(text(v, "instance")?);
+    req["values"] = v["values"].clone();
+    renderer.request(&req)
+}
+
+// Stage explicit edits first so the graph sees the final source, even if a
+// frame was edited multiple times or created and then updated in one batch.
+fn stage(
+    lib: &Library,
+    v: &Value,
+    changes: &Map<String, Value>,
+    message: &str,
+    now: i64,
+    files: &mut Files,
+) -> Result<Vec<Revision>, String> {
+    let e = &lib.projects[0];
+    let project = e.project.id();
+    let mut edits = Vec::new();
+    let mut widths = BTreeMap::new();
+    let mut next = e.project.next_number();
+    let mut staged = BTreeSet::new();
+    if v.get("edits").is_some() {
+        for (i, mut edit) in tools::edits(v, project)?.into_iter().enumerate() {
+            let n = match &edit {
+                Edit::Create { .. } => {
+                    let n = next;
+                    next = next.checked_add(1).ok_or("Too many frames")?;
+                    n
+                }
+                Edit::Update { id, .. } => id.number,
+            };
+            if let Some(bp) = v["edits"][i].get("breakpoints") {
+                widths.insert(n, points(bp)?);
+                // Core needs a nonempty edit for a breakpoint-only revision.
+                if let Edit::Update {
+                    id,
+                    name,
+                    content: None,
+                    bounds: None,
+                } = &mut edit
+                    && name.is_none()
+                {
+                    if staged.contains(&n) {
+                        continue;
+                    }
+                    *name = Some(e.project.frame_name(*id).ok_or("Unknown frame")?.into());
+                }
+            }
+            staged.insert(n);
+            edits.push(edit);
+        }
+    }
+    if changes.len() > MAX_FILES {
+        return Err(format!("Expected at most {MAX_FILES} files per batch"));
+    }
+    for (p, source) in changes {
+        if p.starts_with("legacy/") {
+            return Err("Legacy archives are read-only".into());
+        }
+        if p.len() > 200
+            || (p.ends_with(".tsx") && source.as_str().is_some_and(|s| s.len() > 65536))
+        {
+            return Err("Expected paths up to 200 bytes and TSX up to 64 KiB".into());
+        }
+        if let Some(file) = p.strip_prefix("frames/") {
+            let id = file
+                .strip_suffix(".tsx")
+                .and_then(|n| n.parse().ok())
+                .map(|number| FrameId { project, number })
+                .filter(|id| path(*id) == *p && e.project.frame(*id).is_some())
+                .ok_or("Use edits to create a frame or delete_frame to remove it")?;
+            if edits.len() >= 64 {
+                return Err("Expected at most 64 frame edits".into());
+            }
+            edits.push(Edit::Update {
+                id,
+                name: None,
+                bounds: None,
+                content: Some(source.as_str().ok_or("Expected TSX")?.into()),
+            });
+        } else if source.is_null() {
+            files.remove(p).ok_or("Unknown file")?;
+        } else {
+            files.insert(
+                p.clone(),
+                source.as_str().ok_or("Expected file text")?.into(),
+            );
+        }
+    }
+    if edits.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut rows = lib
+        .stage(project, edits, message, now)
+        .ok_or("Invalid edits")?;
+    for row in &mut rows {
+        if row.meta.content.trim().is_empty() {
+            row.meta.content = EMPTY.into();
+        }
+        if let Some(mut bp) = widths.remove(&row.frame.id.number) {
+            bp.sort_unstable();
+            row.meta.breakpoints = bp;
+        }
+        if !valid_points(&row.meta.breakpoints, row.frame.bounds.geometry().2) {
+            return Err("Invalid breakpoints".into());
+        }
+    }
+    Ok(rows)
+}
+
 pub fn process(
     params: Value,
     lib: Library,
@@ -314,156 +575,120 @@ pub fn process(
         )?));
         return Ok(json!({"iteration":m.iteration,"name":version.name}).into());
     }
-    let mut files = e.files.clone();
-    for (id, m) in &e.metadata {
-        files.insert(
-            path(*id),
-            if m.content.is_empty() {
-                EMPTY.into()
-            } else {
-                m.content.clone()
-            },
-        );
-    }
     if !matches!(
         tool,
         "commit_changes" | "preview_changes" | "commit_frames" | "edit_instance"
     ) {
-        return Ok(discover(tool, v, e, &files, &graph(r, &files)?)?.into());
+        return Ok(discover(tool, v, e, r)?.into());
     }
-    let message = if tool == "edit_instance" {
-        v["message"].as_str().unwrap_or("Edit instance")
+    let instance = tool == "edit_instance";
+    let message = if instance && v.get("message").is_none() {
+        "Edit instance"
     } else {
         text(v, "message")?
     };
     if message.len() > 4096 {
         return Err("Commit message exceeds 4096 bytes".into());
     }
-    let mut edits = if v.get("edits").is_some() {
-        tools::edits(v, project)?
+    let generated = if instance {
+        edit_instance(v, e, r)?
     } else {
-        Vec::new()
+        json!({})
     };
-    if tool == "commit_frames" && edits.is_empty() {
-        return Err("Expected edits".into());
-    }
-    let changes = if tool == "edit_instance" {
-        let id = frame(v)?;
-        let m = e.meta(id).ok_or("Unknown frame")?;
-        let mut req = hoop_runtime::document(id.number, &m.content, &m.dependencies);
-        req["op"] = json!("edit");
-        req["action"] = v["action"].clone();
-        req["id"] = v["instance"].clone();
-        req["values"] = v["values"].clone();
-        r.request(&req)?
-    } else {
-        v.get("files").cloned().unwrap_or_else(|| json!({}))
-    };
-    let mut changed = BTreeSet::new();
-    for (p, source) in changes.as_object().ok_or("Expected files object")? {
-        if p.starts_with("legacy/") {
-            return Err("Legacy archives are read-only".into());
-        }
-        if p.starts_with("frames/") {
-            let id = e
-                .metadata
-                .keys()
-                .find(|id| path(**id) == *p)
-                .ok_or("Use edits to create a frame or delete_frame to remove it")?;
-            edits.push(Edit::Update {
-                id: *id,
-                name: None,
-                bounds: None,
-                content: Some(source.as_str().ok_or("Expected TSX")?.into()),
-            });
-        } else {
-            if source.is_null() {
-                files.remove(p).ok_or("Unknown file")?;
-            } else {
-                files.insert(
-                    p.clone(),
-                    source.as_str().ok_or("Expected file text")?.into(),
-                );
-            }
-            if files.get(p) != e.files.get(p) {
-                changed.insert(p.as_str());
-            }
-        }
-    }
-    let mut widths = BTreeMap::new();
-    let mut next = e.project.next_number();
-    for edit in v["edits"].as_array().into_iter().flatten() {
-        let n = edit["frame"].as_u64().unwrap_or_else(|| {
-            next += 1;
-            next - 1
-        });
-        if let Some(b) = edit.get("breakpoints") {
-            widths.insert(n, points(b)?);
-        }
-    }
-    let direct: BTreeSet<_> = edits
-        .iter()
-        .filter_map(|edit| {
-            if let Edit::Update { id, .. } = edit {
-                Some(*id)
-            } else {
-                None
-            }
-        })
-        .collect();
-    for (id, m) in &e.metadata {
-        if !m.pinned
-            && !direct.contains(id)
-            && m.dependencies.keys().any(|k| changed.contains(k.as_str()))
-        {
-            edits.push(Edit::Update {
-                id: *id,
-                content: Some(m.content.to_string()),
-                bounds: None,
-                name: None,
-            })
-        }
-    }
-    if edits.is_empty() && changed.is_empty() {
-        return Err("No changes".into());
-    }
+    let changes = v
+        .get("files")
+        .unwrap_or(&generated)
+        .as_object()
+        .ok_or("Expected files object")?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs() as i64;
-    let mut rows = if edits.is_empty() {
-        Vec::new()
-    } else {
-        lib.stage(project, edits, message, now)
-            .ok_or("Invalid edits")?
-    };
-    for row in &mut rows {
-        if row.meta.content.trim().is_empty() {
-            row.meta.content = EMPTY.into()
-        }
-        files.insert(path(row.frame.id), row.meta.content.clone());
+    let mut files = e.files.clone();
+    let mut rows = stage(&lib, v, changes, message, now, &mut files)?;
+    let changed: BTreeSet<_> = changes
+        .keys()
+        .filter(|p| files.get(*p) != e.files.get(*p))
+        .collect();
+    if rows.is_empty() && changed.is_empty() {
+        return Err("No changes".into());
     }
-    let g = graph(r, &files)?;
+
+    let mut live = files.clone();
+    let mut direct = BTreeSet::new();
+    for row in &mut rows {
+        let id = row.frame.id;
+        direct.insert(id);
+        let meta = &mut row.meta;
+        if meta.pinned && e.meta(id).is_some_and(|m| m.content == meta.content) {
+            // A rename, resize or breakpoint edit keeps the exact saved closure.
+            continue;
+        }
+        if meta.pinned && instance {
+            // Local overrides stay pinned. A detach can also introduce
+            // freshly frozen modules in this batch.
+            let mut snapshot = meta.dependencies.clone();
+            for p in changes.keys() {
+                if let Some(source) = files.get(p) {
+                    snapshot.insert(p.clone(), source.clone());
+                }
+            }
+            snapshot.insert(path(id), meta.content.clone());
+            meta.dependencies = dependencies(&inspect(r, &snapshot, true)?, id, &snapshot)?;
+        } else {
+            meta.pinned = false;
+            live.insert(path(id), meta.content.clone());
+        }
+    }
+
+    // Existing closures identify consumers of modified/deleted files. A new
+    // file can also redirect an import (e.g. Button.tsx shadows Button/index.tsx).
+    let added = changed
+        .iter()
+        .any(|p| !e.files.contains_key(*p) && *p != "DESIGN.md");
+    let mut candidates = Vec::new();
+    for (id, m) in &e.metadata {
+        if !m.pinned
+            && !direct.contains(id)
+            && !m.dependencies.is_empty()
+            && (added || m.dependencies.keys().any(|k| changed.contains(k)))
+        {
+            live.insert(path(*id), m.content.clone());
+            candidates.push((*id, m));
+        }
+    }
+    let graph = if changed.is_empty() && live.len() == files.len() {
+        // Only pinned frames were edited.
+        Value::Null
+    } else {
+        inspect(r, &live, true)?
+    };
+    let mut impacted = Vec::new();
+    for (id, m) in candidates {
+        if dependencies(&graph, id, &files)? != m.dependencies {
+            impacted.push(Edit::Update {
+                id,
+                content: Some(m.content.to_string()),
+                bounds: None,
+                name: None,
+            });
+        }
+    }
+    if !impacted.is_empty() {
+        rows.extend(
+            lib.stage(project, impacted, message, now)
+                .ok_or("Invalid impacted frames")?,
+        );
+        rows.sort_by_key(|row| row.frame.id);
+    }
     let mut summary = Vec::new();
     for row in &mut rows {
         let id = row.frame.id;
         let (_, w, h) = row.frame.bounds.geometry();
         let meta = &mut row.meta;
-        if let Some(mut bp) = widths.remove(&id.number) {
-            bp.sort_unstable();
-            meta.breakpoints = bp
+        if !meta.pinned {
+            meta.dependencies = dependencies(&graph, id, &files)?;
         }
-        if !valid_points(&meta.breakpoints, h) {
-            return Err("Invalid breakpoints".into());
-        }
-        meta.pinned = false;
-        meta.dependencies = g[path(id)]["dependencies"]
-            .as_array()
-            .ok_or("Missing dependency graph")?
-            .iter()
-            .filter_map(|p| p.as_str())
-            .map(|p| (p.into(), files[p].clone()))
-            .collect();
         let doc = hoop_runtime::document(id.number, &meta.content, &meta.dependencies);
         let preview = r.web(doc, w as u32, h as u32, (w as u32, h as u32))?;
         if tool == "preview_changes" && images.len() < 4 {
@@ -476,7 +701,6 @@ pub fn process(
     if tool == "preview_changes" {
         return Ok(result.into());
     }
-    files.retain(|p, _| !p.starts_with("frames/"));
     let batch = Batch {
         project,
         generation: e.generation,
@@ -567,11 +791,11 @@ pub fn command(
                 }
             }
             .ok_or("Unknown frame or invalid settings")?;
-            let result = match &change {
-                Change::Commit(rows) => {
-                    json!({"frame":rows[0].frame.id.number,"iteration":rows[0].meta.iteration})
-                }
-                _ => json!({"ok":true}),
+            let result = if let Change::Commit(rows) = &change {
+                let row = rows.first().ok_or("Missing version")?;
+                json!({"frame":row.frame.id.number,"iteration":row.meta.iteration})
+            } else {
+                json!({"ok":true})
             };
             save(change);
             result
