@@ -110,3 +110,37 @@ test('unresolved imports, traversal, cycles and invalid TSX are rejected', () =>
   for (const code of ['import "./0"', 'import "node:fs"', 'import "../../../private"', 'export const t=<Header>'])
     assert.throws(() => project({ [entry]: code }))
 })
+
+test('manifest paths reject empty and dot segments before publication', () => {
+  const asset = 'data:image/png;base64,AAAA'
+  for (const name of [
+    'assets/logo/', 'assets//icon.png', 'assets/.', 'assets/../icon.png', 'assets/./icon.png',
+    'assets/dir/..', 'assets/dir\\logo', 'assets/a:b', 'assets/a\0b', 'legacy/logo.png',
+    'modules/./item.tsx', 'tokens//color.tsx', '/assets/icon.png',
+  ]) {
+    assert.throws(() => project({ [name]: asset }), /Invalid file/, name)
+  }
+  assert.doesNotThrow(() => project({ 'assets/logo..v2.png': asset }))
+})
+
+test('detaching identical modules isolates each instance, frame and restored snapshot', () => {
+  const other = 'frames/1.tsx'
+  const source = files[entry].replace('Order', '<Button instanceId="next"/>')
+  const original = { ...files, [entry]: source }
+  const first = editInstance(original, entry, 'order', 'detach')
+  const fork = project({ ...original, ...first })[entry].imports.find(p => p !== button)
+  const customized = { ...original, ...first, [fork]: first[fork].replace('radius:8', 'radius:20') }
+  const next = editInstance(customized, entry, 'next', 'detach')
+  const merged = { ...customized, ...next }
+  const graph = check(merged)
+  assert.match(merged[fork], /radius:20/)
+  assert.equal(graph[entry].dependencies.length, 4)
+  assert.deepEqual(graph[button].usages, [])
+
+  // The worker can see only the saved dependencies of the frame being edited.
+  const separate = editInstance({ ...files, [other]: source }, other, 'order', 'detach')
+  const restored = editInstance(original, entry, 'order', 'detach')
+  const paths = [first, next, separate, restored].flatMap(changes =>
+    Object.keys(changes).filter(name => !name.startsWith('frames/')))
+  assert.equal(new Set(paths).size, 8)
+})
