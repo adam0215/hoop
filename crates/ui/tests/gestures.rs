@@ -19,6 +19,9 @@ impl Host for Recorder {
     fn request(&self, _: &Entry, request: PreviewRequest) {
         self.1.borrow_mut().push(request);
     }
+    fn clear_visible(&self) {
+        self.1.borrow_mut().clear();
+    }
     fn now(&self) -> i64 {
         1
     }
@@ -340,6 +343,66 @@ fn feedback_moves_between_board_and_panel_without_changing_shortcuts_while_typin
 }
 
 #[test]
+fn live_pan_and_zoom_reorder_missing_previews_without_a_rebuild() -> Result<(), &'static str> {
+    use hoop_design::board::{Gesture, Navigation};
+    let host = Recorder::default();
+    let mut rt = canvas(&host)?;
+    let order = || {
+        host.1
+            .take()
+            .into_iter()
+            .map(|r| r.id.number)
+            .collect::<Vec<_>>()
+    };
+    let size = (900., 720.);
+    assert_eq!(order(), [1, 0]);
+
+    // Every gesture stays inside the retained surface. No frame() call
+    // intervenes, so the view builder cannot reprioritize on our behalf.
+    assert!(rt.state.navigate(Gesture::Pan(200., 0.), size));
+    assert_eq!(order(), [0, 1]);
+    assert!(rt.state.navigate(Gesture::Pan(-110., 0.), size));
+    assert_eq!(order(), [1, 0]);
+    assert!(
+        rt.state
+            .navigate(Gesture::Zoom(ScreenPoint { x: 0., y: 0. }, 1.1), size)
+    );
+    assert_eq!(order(), [0, 1]);
+    Ok(())
+}
+
+#[test]
+fn leaving_the_canvas_cancels_visible_requests_before_the_next_frame() -> Result<(), &'static str> {
+    let host = Recorder::default();
+    let mut rt = canvas(&host)?;
+    assert_eq!(host.1.borrow().len(), 2);
+    rt.state.act(Action::Back);
+    assert!(host.1.borrow().is_empty());
+    Ok(())
+}
+
+#[test]
+fn provisional_pixels_stay_in_demand_until_validated() -> Result<(), &'static str> {
+    let host = Recorder::default();
+    let mut rt = canvas(&host)?;
+    let request = host.1.take()[0];
+    let (w, h) = request.target;
+    let image =
+        || hoop_design::Preview::from_rgba(w, h, vec![0; (w * h * 4) as usize]).ok_or("image");
+    let provisional = image()?;
+    rt.update(|s, _| assert!(s.preview_provisional(request, provisional)));
+    rt.frame(0.016);
+    assert!(host.1.take().contains(&request));
+
+    let ready = image()?;
+    rt.update(|s, _| assert!(s.preview_ready(request, Some(ready))));
+    rt.frame(0.016);
+    assert!(!host.1.take().contains(&request));
+    assert!(!rt.state.preview_provisional(request, image()?));
+    Ok(())
+}
+
+#[test]
 fn three_large_visible_frames_settle_without_requesting_each_other_again()
 -> Result<(), &'static str> {
     let host = Recorder::default();
@@ -373,7 +436,7 @@ fn three_large_visible_frames_settle_without_requesting_each_other_again()
     assert_eq!(requests.len(), 3);
     for request in requests {
         let (w, h) = request.target;
-        assert_eq!((w, h), (2048, 2048));
+        assert_eq!((w, h), (512, 512));
         let preview = hoop_design::Preview::from_rgba(w, h, vec![0; (w * h * 4) as usize]);
         rt.update(|s, _| {
             assert!(s.preview_ready(request, preview));

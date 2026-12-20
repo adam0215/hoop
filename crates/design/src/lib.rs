@@ -115,6 +115,10 @@ impl Preview {
         }
         Some(Self(rune::Pixels::from_rgba(width, height, rgba)))
     }
+    pub fn same_image(&self, other: &Self) -> bool {
+        self.0.signature() == other.0.signature()
+    }
+
     pub fn byte_len(&self) -> u64 {
         let (w, h) = self.0.size();
         u64::from(w) * u64::from(h) * 4

@@ -1,5 +1,5 @@
 use crate::Previews;
-use core::cell::{Cell, OnceCell};
+use core::cell::{Cell, OnceCell, RefCell};
 use hoop_core::{FrameId, library::Entry};
 use hoop_design::Waker;
 mod feedback;
@@ -43,6 +43,13 @@ pub trait Host {
     fn start(&mut self, wake: Waker);
     fn poll(&mut self) -> Option<Update>;
     fn request(&self, entry: &Entry, request: PreviewRequest);
+    /// Replace the previous foreground demand, highest priority first.
+    fn request_visible(&self, entry: &Entry, requests: &[PreviewRequest]) {
+        for &request in requests {
+            self.request(entry, request);
+        }
+    }
+    fn clear_visible(&self) {}
     fn save(&mut self, change: Change);
     fn save_failed(&self) -> bool {
         false
@@ -83,8 +90,9 @@ pub struct Desktop {
     gestures: gestures::Gestures,
     feedback: feedback::Feedback,
     size: Cell<(f32, f32)>,
-    versions: BTreeMap<FrameId, (PreviewRequest, bool)>,
+    versions: BTreeMap<FrameId, (PreviewRequest, previews::Status)>,
     previews: Previews,
+    demand: RefCell<previews::Demand>,
     themes: [OnceCell<Theme>; 2],
 }
 
@@ -120,6 +128,7 @@ impl Desktop {
             size: Cell::new(INITIAL_SIZE),
             versions: Default::default(),
             previews: Previews::default(),
+            demand: RefCell::default(),
             themes: Default::default(),
             restore_failed: false,
         }
@@ -172,6 +181,8 @@ impl Desktop {
     fn reset_motion(&mut self) {
         self.motion.reset();
         self.base = self.library.tabs.active().camera;
+        // The retained rectangles are relative to the old base until view runs.
+        self.demand.get_mut().visible.clear();
     }
 
     pub fn agent_update<T>(&mut self, apply: impl FnOnce(&mut Library, &mut dyn Host) -> T) -> T {
@@ -281,6 +292,9 @@ impl Desktop {
     pub fn view(&self, cx: &mut Cx<Self>) -> Page {
         let size = cx.window_size();
         self.size.set(size);
+        if self.restore_failed || !matches!(self.route, Route::Canvas(_)) {
+            self.host.clear_visible();
+        }
         let dark = self.library.appearance.dark(cx.system_dark());
         let chrome = Chrome::new(dark);
         if self.restore_failed {
@@ -342,19 +356,17 @@ impl Desktop {
                     let theme = self.themes[usize::from(dark)].get_or_init(|| Theme::new(dark));
                     let mut surface = theme.surface();
                     let padded = self.base.pan(PAD.into(), PAD.into());
+                    let mut demand = self.demand.borrow_mut();
+                    demand.visible.clear();
                     if let Ok(viewport) =
                         padded.viewport((size.0 + 2. * PAD).into(), (size.1 + 2. * PAD).into())
                     {
-                        let visible: alloc::vec::Vec<_> =
-                            self.gestures.visible(entry, viewport).collect();
-                        let count = visible.len();
-                        let candidates = previews::candidates(
-                            &visible,
-                            entry.project.selected(),
-                            self.available(size),
-                        );
+                        demand
+                            .visible
+                            .extend(self.gestures.visible(entry, viewport));
+                        demand.submit(self, entry, size);
                         let now = self.host.now();
-                        for (frame, rect) in visible {
+                        for &(frame, rect) in &demand.visible {
                             let playing = self.playing() == Some(frame);
                             let tile = Tile {
                                 key: format!("frame-{}-{}", id.0, frame.number),
@@ -364,11 +376,8 @@ impl Desktop {
                                 preview: if playing && self.playback.image.is_some() {
                                     self.history_preview(entry, frame)
                                         .or(self.playback.image.as_ref())
-                                } else if candidates.as_ref().is_none_or(|ids| ids.contains(&frame))
-                                {
-                                    self.preview(entry, frame, count)
                                 } else {
-                                    None
+                                    self.preview(entry, frame)
                                 },
                             };
                             surface = surface.variant::<Self>(
@@ -391,6 +400,8 @@ impl Desktop {
                                 surface = surface.browser::<Self>(frame, rect, self.playback.size);
                             }
                         }
+                    } else {
+                        self.host.clear_visible();
                     }
                     let available = self.available(size);
                     if !entry.activity.hidden {
@@ -619,6 +630,14 @@ impl Navigation for Desktop {
             && self.feedback.hovered.is_none()
             && self.motion.update(self.base, next, size)
         {
+            // Rune transforms the existing tree without calling view.
+            let mut demand = self.demand.borrow_mut();
+            if !demand.visible.is_empty()
+                && (next.scale() != camera.scale() || demand.needs_reorder())
+                && let Some(entry) = self.library.entry(id)
+            {
+                demand.submit(self, entry, size);
+            }
             return true;
         }
         self.reset_motion();

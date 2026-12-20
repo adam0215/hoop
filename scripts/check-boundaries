@@ -18,7 +18,7 @@ allowed = {
     "hoop-ui": {"hoop-core", "hoop-design"},
     "hoop-canvas": set(),
     "hoop-design": {"rune", "rune-kit", "hoop-canvas", "hoop-domain"},
-    "hoop-storage": {"rusqlite", "hoop-core", "chrono", "sys-locale", "sha2", "serde_json"},
+    "hoop-storage": {"rusqlite", "hoop-core", "chrono", "sys-locale", "sha2", "serde_json", "flate2"},
 }
 
 test_only = {"hoop-ui": {"rune", "hoop-mcp"}}

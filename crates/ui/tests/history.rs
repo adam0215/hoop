@@ -137,6 +137,66 @@ fn pixel(rt: &mut Runtime<Desktop>, key: &str) -> Result<[u8; 3], String> {
 }
 
 #[test]
+fn lower_resolution_pixels_stay_visible_during_an_upgrade() -> Result<(), String> {
+    let host = Recorder::default();
+    let mut rt = canvas(&host)?;
+    let small = PreviewRequest {
+        id: FRAME,
+        iteration: 3,
+        layout: (160, 120),
+        target: (80, 60),
+    };
+    deliver(&mut rt, small, [255, 0, 0]);
+    rt.frame(0.032);
+    assert_eq!(pixel(&mut rt, "frame-1-0")?, [255, 0, 0]);
+    assert_eq!(
+        host.requests.take(),
+        [PreviewRequest {
+            target: (160, 120),
+            ..small
+        }]
+    );
+    let full = PreviewRequest {
+        target: (160, 120),
+        ..small
+    };
+    let sharp = Preview::from_rgba(160, 120, [0, 255, 0, 255].repeat(160 * 120)).ok_or("pixels")?;
+    rt.update(|s, _| assert!(s.preview_provisional(full, sharp.clone())));
+    rt.frame(0.048);
+    assert_eq!(pixel(&mut rt, "frame-1-0")?, [0, 255, 0]);
+    assert!(host.requests.take().contains(&full));
+    assert!(rt.state.confirm_preview(full, &sharp));
+    assert!(!rt.state.confirm_preview(full, &sharp));
+    Ok(())
+}
+
+#[test]
+fn failed_refresh_keeps_the_installed_image_without_a_retry_loop() -> Result<(), String> {
+    let host = Recorder::default();
+    let mut rt = canvas(&host)?;
+    let small = PreviewRequest {
+        id: FRAME,
+        iteration: 3,
+        layout: (160, 120),
+        target: (80, 60),
+    };
+    deliver(&mut rt, small, [0, 0, 255]);
+    let full = PreviewRequest {
+        target: (160, 120),
+        ..small
+    };
+    let image = Preview::from_rgba(160, 120, [0, 255, 0, 255].repeat(160 * 120)).ok_or("pixels")?;
+    rt.update(|s, _| {
+        assert!(s.preview_provisional(full, image));
+        assert!(!s.preview_ready(full, None));
+    });
+    rt.frame(0.032);
+    assert_eq!(pixel(&mut rt, "frame-1-0")?, [0, 255, 0]);
+    assert!(!host.requests.take().contains(&full));
+    Ok(())
+}
+
+#[test]
 fn hover_swaps_only_one_frame_and_leave_restores_cached_current() -> Result<(), String> {
     let host = Recorder::default();
     let mut rt = canvas(&host)?;

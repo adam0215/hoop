@@ -38,6 +38,17 @@ impl Desktop {
         };
         self.host.save(Change::Tabs(session));
         if activate {
+            self.host.clear_visible();
+            // Revisit transient failures on the next activation, not on
+            // every repaint while the browser is unavailable.
+            self.versions.retain(|_, (_, status)| {
+                use super::previews::Status;
+                if *status == Status::Fallback {
+                    *status = Status::Provisional;
+                }
+                *status != Status::Failed
+            });
+            self.demand.get_mut().visible.clear();
             self.arriving = None;
             self.stop_playback();
             self.clear_history_hover();
@@ -78,7 +89,9 @@ impl Desktop {
             return;
         };
         for (id, count) in super::visible_previews(&entry.project, camera, self.size.get()) {
-            self.preview(entry, id, count);
+            if let Some(request) = self.missing_preview(entry, id, count, camera) {
+                self.host.request(entry, request);
+            }
         }
     }
 }

@@ -1,4 +1,4 @@
-//! One lazy browser worker shared by desktop and MCP. Only call from background threads.
+//! Lazy browser workers for MCP, live playback and desktop previews. Only call from background threads.
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::{
@@ -28,14 +28,23 @@ const MAX_REPLY: u64 = 128 << 20;
 
 struct Worker {
     child: Child,
-    input: SyncSender<Value>,
+    input: Option<SyncSender<Value>>,
     replies: Receiver<io::Result<Value>>,
 }
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        // Killing Node closes its pipes. Never join a blocked I/O thread here:
-        // a descendant might still have an inherited pipe handle.
+        // EOF lets Playwright close Chromium and remove its temporary profile.
+        // Never join the I/O thread. A broken worker can have a blocked pipe.
+        drop(self.input.take());
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while Instant::now() < deadline {
+            match self.child.try_wait() {
+                Ok(Some(_)) => return,
+                Ok(None) => thread::sleep(Duration::from_millis(10)),
+                Err(_) => break,
+            }
+        }
         if self.child.kill().is_ok() {
             let _ = self.child.wait();
         } else {
@@ -50,7 +59,7 @@ impl Worker {
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web"));
         Self::spawn(
-            Command::new("node")
+            Command::new(std::env::var_os("HOOP_NODE").unwrap_or_else(|| "node".into()))
                 .current_dir(dir)
                 .arg("--max-old-space-size=512")
                 .arg("worker.mjs"),
@@ -68,7 +77,7 @@ impl Worker {
         // Own the process before any fallible setup so failures also reap it.
         let mut worker = Self {
             child,
-            input,
+            input: Some(input),
             replies,
         };
         let mut stdin = BufWriter::new(worker.child.stdin.take().ok_or("Missing worker input")?);
@@ -93,6 +102,8 @@ impl Worker {
             .checked_duration_since(Instant::now())
             .ok_or("Web worker timed out")?;
         self.input
+            .as_ref()
+            .ok_or("Worker closed")?
             .try_send(request)
             .map_err(|_| "Web worker stopped")?;
         self.replies
@@ -139,6 +150,14 @@ struct Pool {
     bytes: usize,
 }
 impl Pool {
+    fn recent(&mut self, document: &Value) -> Option<Arc<Preview>> {
+        let index = self.recent.iter().position(|v| v.key == *document)?;
+        let hit = self.recent.remove(index)?;
+        let image = hit.image.clone();
+        self.recent.push_back(hit);
+        Some(image)
+    }
+
     fn call(&mut self, request: &Value) -> Result<Value, String> {
         self.call_with(request, WORKER_TIMEOUT, Worker::new)
     }
@@ -169,19 +188,43 @@ impl Pool {
         reply
     }
 }
+pub struct Thumbnail {
+    document: Value,
+    target: (u32, u32),
+}
+
+impl Thumbnail {
+    pub fn new(
+        mut document: Value,
+        width: u32,
+        height: u32,
+        target: (u32, u32),
+        project: u64,
+    ) -> Result<Self, String> {
+        dimensions(&mut document, width, height, target)?;
+        document["previewProject"] = project.to_string().into();
+        Ok(Self { document, target })
+    }
+}
+
 #[derive(Clone)]
-pub struct Renderer(&'static Mutex<Pool>);
+pub struct Renderer(Arc<Mutex<Pool>>);
 impl Default for Renderer {
     fn default() -> Self {
-        static POOL: OnceLock<Mutex<Pool>> = OnceLock::new();
-        Self(POOL.get_or_init(Default::default))
+        static POOL: OnceLock<Renderer> = OnceLock::new();
+        POOL.get_or_init(Self::independent).clone()
     }
 }
 impl Renderer {
+    /// A dedicated browser pipe. Dropping the last handle stops its worker.
+    pub fn independent() -> Self {
+        Self(Arc::default())
+    }
+
     /// An independent queue keeps pointer input responsive during bulk validation.
     pub fn live() -> Self {
-        static LIVE: OnceLock<Mutex<Pool>> = OnceLock::new();
-        Self(LIVE.get_or_init(Default::default))
+        static LIVE: OnceLock<Renderer> = OnceLock::new();
+        LIVE.get_or_init(Self::independent).clone()
     }
 
     pub fn request(&self, request: &Value) -> Result<Value, String> {
@@ -210,6 +253,42 @@ impl Renderer {
         self.capture(document, width, height, target)?
             .ok_or_else(|| "Missing preview".into())
     }
+    /// Publishing already renders the full frame. Reuse those pixels when
+    /// available, without waiting behind another MCP operation.
+    pub fn recent(
+        &self,
+        mut document: Value,
+        width: u32,
+        height: u32,
+        target: (u32, u32),
+    ) -> Option<Arc<Preview>> {
+        dimensions(&mut document, width, height, target).ok()?;
+        self.0.try_lock().ok()?.recent(&document)
+    }
+
+    /// One browser, independent sandboxed pages. Bound each turn so a pan
+    /// can change the next set of documents before they reach Chromium.
+    pub fn thumbnails(&self, jobs: Vec<Thumbnail>) -> Vec<Output> {
+        let mut items = Vec::new();
+        let mut targets = Vec::new();
+        for job in jobs {
+            items.push(job.document);
+            targets.push(job.target);
+        }
+        let reply = self.request(&json!({"op":"thumbnails","items":items}));
+        targets
+            .into_iter()
+            .enumerate()
+            .map(|(i, target)| {
+                let row = &reply.as_ref().map_err(Clone::clone)?[i];
+                if let Some(message) = row["error"].as_str() {
+                    return Err(message.to_owned());
+                }
+                pixels(&row["data"], target)
+            })
+            .collect()
+    }
+
     pub fn live_pixels(
         &self,
         mut document: Value,
@@ -226,38 +305,17 @@ impl Renderer {
         height: u32,
         target: (u32, u32),
     ) -> Result<Option<Arc<Preview>>, String> {
-        if !(1..=8192).contains(&width)
-            || !(1..=8192).contains(&height)
-            || width * height > 1 << 24
-            || !(1..=width).contains(&target.0)
-            || !(1..=height).contains(&target.1)
-        {
-            return Err("Invalid frame dimensions".into());
-        }
-        document["width"] = width.into();
-        document["height"] = height.into();
-        document["target"] = json!(target);
+        dimensions(&mut document, width, height, target)?;
         let mut pool = self.0.lock().map_err(|_| "Renderer stopped")?;
         let cacheable = document["session"].is_null();
-        if cacheable
-            && let Some(i) = pool.recent.iter().position(|v| v.key == document)
-            && let Some(hit) = pool.recent.remove(i)
-        {
-            let image = hit.image.clone();
-            pool.recent.push_back(hit);
+        if cacheable && let Some(image) = pool.recent(&document) {
             return Ok(Some(image));
         }
         let data = pool.call(&document)?;
         if data.is_null() {
             return Ok(None);
         }
-        let png = STANDARD
-            .decode(data.as_str().ok_or("Missing preview")?)
-            .map_err(|e| e.to_string())?;
-        let image = Arc::new(Preview {
-            rgba: decode(&png, target)?,
-            png,
-        });
+        let image = pixels(&data, target)?;
         if cacheable {
             let bytes = image.png.len() + image.rgba.len() + document.to_string().len();
             pool.bytes += bytes;
@@ -275,6 +333,38 @@ impl Renderer {
         Ok(Some(image))
     }
 }
+
+fn dimensions(
+    document: &mut Value,
+    width: u32,
+    height: u32,
+    target: (u32, u32),
+) -> Result<(), String> {
+    if !(1..=8192).contains(&width)
+        || !(1..=8192).contains(&height)
+        || width * height > 1 << 24
+        || !(1..=width).contains(&target.0)
+        || !(1..=height).contains(&target.1)
+    {
+        return Err("Invalid frame dimensions".into());
+    }
+    document["width"] = width.into();
+    document["height"] = height.into();
+    document["target"] = json!(target);
+    Ok(())
+}
+
+fn pixels(data: &Value, target: (u32, u32)) -> Output {
+    let png = STANDARD
+        .decode(data.as_str().ok_or("Missing preview")?)
+        .map_err(|e| e.to_string())?;
+    let image = Arc::new(Preview {
+        rgba: decode(&png, target)?,
+        png,
+    });
+    Ok(image)
+}
+
 fn decode(bytes: &[u8], target: (u32, u32)) -> Result<Vec<u8>, String> {
     let mut reader = png::Decoder::new(Cursor::new(bytes))
         .read_info()
@@ -371,6 +461,27 @@ mod tests {
         assert!(pool.worker.is_none());
         assert_eq!(pool.call_with(&json!({}), WORKER_TIMEOUT, fixture)?, 1);
         Ok(())
+    }
+
+    #[test]
+    fn idle_worker_can_clean_up_on_eof() -> Result<(), String> {
+        let marker = std::env::temp_dir().join(format!("hoop-worker-{}", std::process::id()));
+        let mut worker = Worker::spawn(
+            Command::new("node")
+                .arg("-e")
+                .arg(
+                    r#"process.stdin.once('data',()=>console.log('{"data":true}'));
+            process.stdin.on('end',()=>require('node:fs').writeFileSync(process.argv[1],'done'));"#,
+                )
+                .arg(&marker),
+        )?;
+        worker.send(&json!({}), Instant::now() + WORKER_TIMEOUT)?;
+        drop(worker);
+        assert_eq!(
+            std::fs::read_to_string(&marker).as_deref().ok(),
+            Some("done")
+        );
+        std::fs::remove_file(marker).map_err(|e| e.to_string())
     }
 
     #[test]

@@ -9,14 +9,16 @@ use rune::{Env, Key, KeyEvent, Runtime};
 use std::{cell::RefCell, rc::Rc};
 
 #[derive(Default, Clone)]
-struct Recorder(Rc<RefCell<Vec<Change>>>);
+struct Recorder(Rc<RefCell<Vec<Change>>>, Rc<RefCell<Vec<PreviewRequest>>>);
 
 impl Host for Recorder {
     fn start(&mut self, _: rune::Waker) {}
     fn poll(&mut self) -> Option<Update> {
         None
     }
-    fn request(&self, _: &Entry, _: PreviewRequest) {}
+    fn request(&self, _: &Entry, request: PreviewRequest) {
+        self.1.borrow_mut().push(request);
+    }
     fn now(&self) -> i64 {
         1
     }
@@ -82,6 +84,66 @@ fn click(rt: &mut Runtime<Desktop>, key: &str) {
     assert!(rt.find(key).is_some(), "missing {key}");
     rt.click(key);
     rt.frame(0.016);
+}
+
+#[test]
+fn narrower_breakpoint_requires_a_new_layout_even_for_equal_thumbnail_sizes()
+-> Result<(), &'static str> {
+    use hoop_design::Preview;
+    let host = Recorder::default();
+    let mut rt = canvas(&host)?;
+    let wide = host
+        .1
+        .take()
+        .into_iter()
+        .find(|r| r.id == FRAME)
+        .ok_or("wide")?;
+    let image = || Preview::from_rgba(320, 300, vec![0; 320 * 300 * 4]);
+    assert!(rt.state.preview_ready(wide, image()));
+    click(&mut rt, "frame-1-0-breakpoints");
+    host.1.take();
+    click(&mut rt, "frame-1-0-width-96");
+    let narrow = host
+        .1
+        .take()
+        .into_iter()
+        .find(|r| r.id == FRAME)
+        .ok_or("narrow")?;
+    assert_eq!(wide.iteration, narrow.iteration);
+    assert_eq!(narrow.layout, (96, 300));
+    assert!(!rt.state.preview_ready(wide, image()));
+    assert!(
+        rt.state
+            .preview_ready(narrow, Preview::from_rgba(96, 300, vec![0; 96 * 300 * 4]))
+    );
+    // Apply the same library operation as the agent's select_breakpoint.
+    let camera = hoop_core::Camera::new(CanvasPoint { x: 0., y: 0. }, 0.25).map_err(|_| "zoom")?;
+    let scaled = |s: &Desktop| {
+        PreviewRequest::for_camera(
+            &s.library.entry(FRAME.project)?.project,
+            FRAME,
+            wide.iteration,
+            2,
+            camera,
+        )
+    };
+    let before = scaled(&rt.state).ok_or("before")?;
+    rt.update(|s, _| {
+        s.agent_update(|lib, _| {
+            assert!(
+                lib.breakpoint(FRAME, Some(vec![95, 96]), Some(95))
+                    .is_some()
+            );
+        })
+    });
+    let after = scaled(&rt.state).ok_or("after")?;
+    assert_eq!(before.target, after.target);
+    assert_ne!(before, after);
+    assert!(
+        !rt.state
+            .preview_ready(before, Preview::from_rgba(48, 150, vec![0; 48 * 150 * 4]))
+    );
+    Ok(())
 }
 
 #[test]

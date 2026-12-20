@@ -126,6 +126,26 @@ impl Host for Local {
                 .request(entry, request);
         }
     }
+    fn request_visible(
+        &self,
+        entry: &hoop_core::library::Entry,
+        requests: &[hoop_ui::desktop::PreviewRequest],
+    ) {
+        if requests.is_empty() {
+            self.clear_visible();
+        } else if self.status.wake.get().is_some() {
+            self.previews
+                .get_or_init(|| previews::Worker::start(self.status.clone(), self.preview_cache))
+                .visible(entry, requests);
+        }
+    }
+
+    fn clear_visible(&self) {
+        if let Some(worker) = self.previews.get() {
+            worker.clear();
+        }
+    }
+
     fn integrated(&self) -> bool {
         self.bridge.as_ref().is_some_and(|b| b.threads.is_some())
     }
@@ -148,6 +168,14 @@ impl Host for Local {
         self.status.failed.load(Ordering::Acquire)
     }
     fn save(&mut self, change: Change) {
+        if self.preview_cache.is_some()
+            && let Change::Workspace(_, _, rows) = &change
+            && !rows.is_empty()
+        {
+            self.previews
+                .get_or_init(|| previews::Worker::start(self.status.clone(), self.preview_cache))
+                .published(rows);
+        }
         if !self.save_failed()
             && let Some(tx) = &self.updates
             && tx.send(change).is_err()
@@ -213,7 +241,7 @@ fn launch(
         };
         rune::marks::mark("hoop.storage.open");
         let eager = cfg!(target_os = "macos") && staged && !simulated;
-        let preview_cache = if eager && !cfg!(test) {
+        let preview_cache = if staged && !simulated && !cfg!(test) {
             store.file_path().map(previews::library_key)
         } else {
             None

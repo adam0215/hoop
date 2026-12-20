@@ -8,6 +8,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 rusqlite = { version = "0.44", features = ["bundled"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "unstable-locales"] }
 sys-locale = "0.3"
