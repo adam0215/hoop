@@ -4,4 +4,4 @@ cd "$(dirname "$0")/.."
 # Workers may block. State transitions and rendering must remain responsive.
 export CLIPPY_CONF_DIR="$PWD/scripts/ui-lints"
 cargo clippy --locked --no-deps --lib -p hoop-design -p hoop-ui -p hoop-core -p hoop-mcp -- \
-    -D clippy::disallowed_methods -D clippy::disallowed_types
+    -F clippy::disallowed_methods -F clippy::disallowed_types

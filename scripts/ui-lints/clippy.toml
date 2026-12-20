@@ -1,6 +1,9 @@
 # Applied only to libraries used to build views and apply commands. Resolve
 # actual functions with Clippy, even through imports, aliases and re-exports.
 disallowed-methods = [
+    "std::fs::File::open",
+    "std::fs::File::create",
+    "std::fs::OpenOptions::open",
     "std::fs::read",
     "std::fs::read_to_string",
     "std::fs::read_dir",

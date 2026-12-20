@@ -20,6 +20,7 @@ Hoop is a visual review workspace where people and AI agents together explore, c
 ## Architecture
 
 - Keep typed coordinates in `hoop-canvas` and IDs and scene queries in `hoop-domain`. Both must link without `std` or a heap allocator.
+- Carry domain IDs, frame iterations and coordinate types through the application. Convert raw numbers at the protocol and storage boundaries.
 - Route changes from `hoop-ui` and `hoop-mcp` through `hoop-core` commands. Test both entry points in `crates/ui/tests`.
 - Cull via `Scene::visible` before building elements. Reuse cached previews. Keep decoding off the UI thread.
 - Define Hoop tokens and Rune Kit components in `hoop-design`. Use Rune live transforms for pan and zoom.
@@ -29,6 +30,7 @@ Hoop is a visual review workspace where people and AI agents together explore, c
 ## Design guidelines
 
 - Choose a complete text style from `crates/design/src/typography.rs` by role. Keep size, weight, tracking and line height together.
+- Use spacing tokens from `crates/design/src/spacing.rs` for gaps and padding. Keep insets tied to a radius in `corners.rs`.
 - Use the radii in `crates/design/src/corners.rs`. Keep nested rounded corners concentric. For equal insets on both axes, use `inner radius = max(0, outer radius − inset)`. Measure the inset between the two outer edges, including any border that takes up layout space. A 12 px menu with a 5 px inset needs a 7 px item radius.
 - Preserve original provider logo colors. Use the official black or white artwork for monochrome marks. Adjust only opacity to balance visual emphasis.
 - Use semantic symbols from `crates/design/src/icons.rs` and give every icon button an accessible label.
@@ -41,7 +43,8 @@ Hoop is a visual review workspace where people and AI agents together explore, c
 ## Verification
 
 - Enable local hooks once per clone with `git config core.hooksPath .githooks`. Run `scripts/check` locally (Python 3.11+ and stable Rust). Add or update tests when behavior changes.
-- The local check includes headless Rune tests and the release culling budget in `crates/core/tests/pan_budget.rs`.
+- The local check includes headless Rune tests, the release culling budget in `crates/core/tests/pan_budget.rs` and a 60 Hz headless pan budget in `crates/ui/tests/gestures/viewport.rs`.
+- `scripts/check-ui` uses Clippy to forbid known blocking calls in UI, design, core and MCP libraries. Keep blocking work in workers.
 - For visual or interaction changes, try the affected workflow in the running app. Check responsiveness with several frames on the canvas.
 - When changing a shared operation, verify that the UI and MCP produce consistent results. Check that saved changes survive reopening the project.
 - Report what you verified, what failed, and what you could not check.
