@@ -4,18 +4,26 @@ use hoop_core::{
     workspace::Files,
 };
 use hoop_storage::{Store, local_project};
-use std::{fs, path::PathBuf, sync::Arc};
+use std::{
+    fs,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 
 struct Database(PathBuf);
 
 impl Database {
     fn new() -> std::io::Result<Self> {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+
         let dir = std::env::temp_dir().join(format!(
-            "hoop-review-{}-{}",
+            "hoop-review-{}-{}-{}",
             std::process::id(),
-            chrono::Local::now()
-                .timestamp_nanos_opt()
-                .unwrap_or_default()
+            chrono::Utc::now().timestamp(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir(&dir)?;
         Ok(Self(dir.join("library.sqlite")))
