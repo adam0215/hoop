@@ -126,3 +126,65 @@ fn failed_write_rolls_back_every_frame() -> Result<(), Box<dyn std::error::Error
     assert!(entry.project.scene().0.is_empty());
     Ok(())
 }
+
+#[test]
+fn blob_snapshots_layout_and_sparse_ids_survive_restart() -> Result<(), Box<dyn std::error::Error>>
+{
+    use hoop_core::workspace::Files;
+    let db = Store::open(":memory:")?;
+    let mut lib = db.load()?;
+    let project = ProjectId(1);
+    let id = FrameId { project, number: 0 };
+    db.save(lib.register("Reviewer").ok_or("register")?)?;
+    db.save(lib.add(local_project("Design".into())))?;
+    let make = |x| Edit::Create {
+        name: "Cart".into(),
+        bounds: Bounds::new(CanvasPoint { x, y: 0. }, 300., 500.)
+            .unwrap_or_else(|_| unreachable!()),
+        content: "export default ()=> <button>Buy</button>".into(),
+    };
+    let mut rows = lib
+        .stage(project, vec![make(10.), make(350.)], "v1", 1)
+        .ok_or("create")?;
+    let files = Files::from([("tokens/brand.tsx".into(), "export const ink='blue'".into())]);
+    rows[0].meta.dependencies = files.clone();
+    db.save(
+        lib.publish(project, rows, Some(files.clone()))
+            .ok_or("publish")?,
+    )?;
+    db.save(
+        lib.comment(id, CanvasPoint { x: 10., y: 18. }, None, "Check radius", 1)
+            .ok_or("comment")?,
+    )?;
+    db.save(
+        lib.breakpoint(id, Some(vec![300, 700]), Some(700))
+            .ok_or("wide")?,
+    )?;
+    let mut restored = db.load()?;
+    let entry = restored.entry(project).ok_or("entry")?;
+    assert_eq!(entry.project.scene().0[1].bounds.geometry().0.x, 750.);
+    assert_eq!(entry.comments[0].iteration, 1);
+    assert_eq!(entry.files, files);
+    assert_eq!(entry.version(id, 1).ok_or("v1")?.meta.dependencies, files);
+    db.save(restored.breakpoint(id, None, Some(300)).ok_or("compact")?)?;
+    assert_eq!(
+        restored.projects[0].project.scene().0[1]
+            .bounds
+            .geometry()
+            .0
+            .x,
+        350.
+    );
+    db.save(restored.use_version(id, 1, true, 2).ok_or("duplicate")?)?;
+    db.save(restored.use_version(id, 1, false, 3).ok_or("restore")?)?;
+    assert_eq!(restored.projects[0].meta(id).ok_or("frame")?.iteration, 2);
+    db.save(restored.delete_frame(id).ok_or("remove")?)?;
+    let last = FrameId { number: 2, ..id };
+    assert_eq!(restored.projects[0].meta(last).ok_or("copy")?.iteration, 1);
+    db.save(restored.delete_frame(last).ok_or("remove last")?)?;
+    let after = db.load()?;
+    assert_eq!(after.projects[0].project.next_number(), 3);
+    assert_eq!(after.projects[0].project.scene().0[0].id.number, 1);
+    assert!(after.projects[0].comments.is_empty());
+    Ok(())
+}
