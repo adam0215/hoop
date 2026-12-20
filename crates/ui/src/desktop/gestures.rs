@@ -26,6 +26,7 @@ pub enum Arrow {
 pub(super) struct Gestures {
     pub space: bool,
     hand: bool,
+    pub pan_start: Option<Camera>,
     placement: Option<Placement>,
     info: Option<FrameId>,
     flight: Option<Flight>,
@@ -35,6 +36,7 @@ pub(super) struct Gestures {
 impl Gestures {
     pub fn interrupt(&mut self) -> bool {
         self.flight = None;
+        self.pan_start = None;
         let hinted = self.hint_until.take().is_some();
         self.placement.take().is_some() || hinted
     }
@@ -239,6 +241,9 @@ impl Interaction for Desktop {
     }
 
     fn frame_drag(&mut self, id: FrameId, header: bool, d: &Drag, size: (f32, f32)) -> bool {
+        if self.route != Route::Canvas(id.project) {
+            return false;
+        }
         if matches!(d.phase, Phase::Down) {
             self.gestures.interrupt();
             self.gestures.hand = self.gestures.space;
