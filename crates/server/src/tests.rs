@@ -56,11 +56,25 @@ fn review_from_creation_to_resolution() -> Result<(), String> {
         .is_err()
     );
     assert_eq!(state.borrow().projects[0].log.len(), 2);
+    let frame = invoke("get_frame", json!({"project":1,"frame":0}))?;
+    let original = &frame["structuredContent"];
+    assert!(
+        invoke(
+            "commit_frames",
+            json!({
+                "project":1,"message":"Fractional size",
+                "edits":[{"frame":0,"x":0,"y":0,"width":100.5,"height":90}]
+            })
+        )
+        .is_err()
+    );
     let update = invoke(
         "commit_frames",
         json!({
             "project":1, "message":"Second", "edits":[
-                {"frame":0,"name":"Cover"},{"frame":0,"content":source}
+                {"frame":0,"name":"Cover"},{"frame":0,"content":source,
+                    "x":original["x"], "y":original["y"],
+                    "width":original["width"],"height":original["height"]}
             ]
         }),
     )?;
