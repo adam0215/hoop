@@ -30,8 +30,10 @@ impl Layout {
     }
 
     pub fn new(width: f32, total: usize, insets: rune::ChromeInsets) -> Self {
-        let start = insets.leading + 6.;
-        let room = (width - insets.trailing - start - BUTTON - GAP - 6.).max(1.);
+        let edge = |controls: f32| if controls > 0. { controls + 8. } else { 6. };
+        let start = edge(insets.leading);
+        // Each pitch already includes the gap before the next button.
+        let room = (width - start - edge(insets.trailing) - BUTTON).max(1.);
         let more = if total as f32 * PITCH <= room {
             0.
         } else if total < 100 {
@@ -239,5 +241,23 @@ impl Chrome {
                 );
         }
         Page(root)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn eight_points_clear_of_window_controls_on_either_edge() {
+        let left = Layout::new(900., 2, rune::ChromeInsets::new(76., 0., HEIGHT));
+        assert_eq!(left.start, 84.);
+        let width = 6. + 2. * PITCH + BUTTON + 8. + 138.;
+        let right = rune::ChromeInsets::new(0., 138., HEIGHT);
+        let full = Layout::new(width, 2, right);
+        assert_eq!(
+            width - 138. - (full.start + full.pitch * full.count as f32 + BUTTON),
+            8.
+        );
+        assert_eq!(Layout::new(width - 1., 2, right).count, 1);
     }
 }

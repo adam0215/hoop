@@ -71,10 +71,17 @@ pub struct Desktop {
 
 impl Desktop {
     pub fn new(library: Library, host: Box<dyn Host>) -> Self {
-        let route = if library.users.contains_key(&LOCAL_USER) {
-            Route::Home
+        let (route, base) = if !library.users.contains_key(&LOCAL_USER) {
+            (Route::Welcome, Camera::default())
+        } else if let Some(entry) = library
+            .tabs
+            .active()
+            .project
+            .and_then(|id| library.entry(id))
+        {
+            (Route::Canvas(entry.project.id()), entry.camera)
         } else {
-            Route::Welcome
+            (Route::Home, Camera::default())
         };
         Self {
             library,
@@ -88,7 +95,7 @@ impl Desktop {
             menu: false,
             overflow: false,
             hovered_tab: None,
-            base: Camera::default(),
+            base,
             drag: Camera::default(),
             motion: Motion::default(),
             sidebar: Default::default(),
@@ -103,6 +110,9 @@ impl Desktop {
 
     pub fn start(&mut self, wake: Waker) {
         self.host.start(wake);
+        if matches!(self.route, Route::Canvas(_)) {
+            self.watch_thread();
+        }
     }
 
     pub fn poll(&mut self) -> bool {
@@ -124,6 +134,7 @@ impl Desktop {
         self.library.tabs.draft = self.has_draft();
         let result = apply(&mut self.library, self.host.as_mut());
         self.library.tabs.draft = false;
+        self.save_tabs();
         if before != self.library.tabs.active() || count != self.library.tabs.slots().len() {
             self.sync_tabs(before);
         }
@@ -166,7 +177,7 @@ impl Desktop {
                 .find(|t| t.project == Some(project))
                 .copied()
             {
-                self.library.tabs.apply(TabCommand::Select(tab.id))?;
+                self.apply_tab(TabCommand::Select(tab.id))?;
                 self.activate_tab();
                 self.trim_tabs();
             } else {

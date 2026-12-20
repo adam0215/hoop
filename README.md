@@ -62,7 +62,7 @@ Run `cargo test -p hoop-server` for transport and workflow tests. Run `scripts/c
 
 ## Review a design
 
-Use **+** to open Projects in a new tab. Drag a tab to reorder it, hover to close it or choose a hidden tab from **+N** to swap it into the last visible slot. Tabs belong to the current window session. Closing the last one returns to Projects. Tabs for the same project share its camera, selection and edits. The desktop builds one canvas and retains decoded previews for up to three recently used projects within a shared 128 MiB budget. Hovering over a sleeping tab requests up to four previews from its viewport.
+Use **+** to open Projects in a new tab. Drag a tab to reorder it, hover to close it or choose a hidden tab from **+N** to swap it into the last visible slot. Hoop saves open tabs, their order and the active tab in the local database. On restart only the active project loads previews initially. Closing the last one returns to Projects. Tabs for the same project share its camera, selection and edits. The desktop builds one canvas and retains decoded previews for up to three recently used projects within a shared 128 MiB budget. Hovering over a sleeping tab requests up to four previews from its viewport.
 
 Both `open_project` and `create_project` accept `open_in_new_tab` (true for a new tab, false to replace the active tab) or `replace_tab` (a specific ID from `list_tabs`). With no options, creation leaves navigation unchanged and opening prefers an existing tab, then replaces the active tab.
 

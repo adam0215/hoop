@@ -9,6 +9,14 @@ pub struct Tab {
     pub project: Option<ProjectId>,
 }
 
+/// Durable navigation only. Preview residency and layout depend on the running window.
+#[derive(Debug)]
+pub struct Session {
+    pub slots: Vec<Tab>,
+    pub active: u64,
+    pub last: u64,
+}
+
 pub enum Command<'a> {
     New(Option<ProjectId>),
     Replace(u64, Option<ProjectId>),
@@ -22,6 +30,7 @@ pub struct Tabs {
     slots: Vec<Tab>,
     active: usize,
     last: u64,
+    dirty: bool,
     // Layout can change between commands. Project the active slot into view
     // without mutating the order on resize.
     visible: Cell<usize>,
@@ -38,6 +47,7 @@ impl Default for Tabs {
             }],
             active: 0,
             last: 1,
+            dirty: false,
             visible: Cell::new(usize::MAX),
             recent: Vec::new(),
             draft: false,
@@ -46,6 +56,30 @@ impl Default for Tabs {
 }
 
 impl Tabs {
+    pub fn restore(session: Session) -> Self {
+        let Some(active) = session.slots.iter().position(|t| t.id == session.active) else {
+            return Self::default();
+        };
+        let mut tabs = Self {
+            active,
+            last: session.last,
+            slots: session.slots,
+            ..Self::default()
+        };
+        if let Some(project) = tabs.active().project {
+            tabs.touch(project);
+        }
+        tabs
+    }
+
+    pub fn take_session(&mut self) -> Option<Session> {
+        core::mem::take(&mut self.dirty).then(|| Session {
+            active: self.active().id,
+            last: self.last,
+            slots: self.slots.clone(),
+        })
+    }
+
     pub fn active(&self) -> Tab {
         self.slots[self.active]
     }
@@ -107,6 +141,12 @@ impl Tabs {
     }
 
     pub fn apply(&mut self, command: Command<'_>) -> Result<Tab, &'static str> {
+        let tab = self.execute(command)?;
+        self.dirty = true;
+        Ok(tab)
+    }
+
+    fn execute(&mut self, command: Command<'_>) -> Result<Tab, &'static str> {
         let current = self.active();
         match command {
             Command::Move(id, to) => {

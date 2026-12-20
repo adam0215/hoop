@@ -72,7 +72,7 @@ pub fn register_user(library: &mut Library, name: &str) -> Option<Change> {
     library.register(name)
 }
 
-/// Resolve external project IDs before sending a transient command to the window.
+/// Resolve external project IDs before sending a tab command to the window.
 pub fn tab(
     library: &mut Library,
     command: hoop_core::tabs::Command<'_>,

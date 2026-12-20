@@ -398,6 +398,53 @@ mod tests {
     }
 
     #[test]
+    fn tabs_survive_restart_including_agent_reordering() -> Result<(), Box<dyn std::error::Error>> {
+        use hoop_core::tabs::Command;
+        use hoop_design::tabs::{Action as TabAction, Controls as TabControls};
+        let path = env::temp_dir().join(format!(
+            "hoop-tabs-{}-{}.sqlite",
+            std::process::id(),
+            chrono_now()
+        ));
+        let mut desktop = open(path.clone(), false)?;
+        desktop.name().text = "Alma".into();
+        desktop.act(Action::Register);
+        for name in ["Paper", "Ink"] {
+            desktop.act(Action::New);
+            desktop.name().text = name.into();
+            desktop.act(Action::Create);
+            desktop.tab_action(TabAction::Add);
+        }
+        desktop.tab_action(TabAction::Add);
+        desktop.tab_action(TabAction::Close(4));
+        desktop.tab_action(TabAction::Select(2));
+        desktop.navigate(Gesture::Pan(22., -18.), (900., 720.));
+        desktop.agent_update(|lib, _| lib.tabs.apply(Command::Order(&[3, 2, 1])))?;
+        let expected = desktop.library.tabs.slots().to_vec();
+        drop(desktop);
+
+        let mut restored = open(path.clone(), false)?;
+        assert_eq!(restored.library.tabs.slots(), expected);
+        assert_eq!(restored.library.tabs.active().id, 2);
+        assert_eq!(restored.route(), Route::Canvas(ProjectId(2)));
+        assert!(restored.library.tabs.warm(ProjectId(2)));
+        assert!(!restored.library.tabs.warm(ProjectId(1)));
+        assert_eq!(
+            restored.library.entry(ProjectId(2)).map(|e| e.camera),
+            Some(Camera::default().pan(22., -18.))
+        );
+        restored.tab_action(TabAction::Add);
+        assert_eq!(restored.library.tabs.active().id, 5);
+        drop(restored);
+        let home = open(path.clone(), false)?;
+        assert_eq!(home.route(), Route::Home);
+        assert_eq!(home.library.tabs.active().id, 5);
+        drop(home);
+        fs::remove_file(path)?;
+        Ok(())
+    }
+
+    #[test]
     fn search_sort_and_appearance() {
         let mut rt = runtime();
         type_in(&mut rt, "search", "THREAD-2");

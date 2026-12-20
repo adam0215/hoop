@@ -60,6 +60,7 @@ fn canvas(host: &Recorder) -> Result<Runtime<Desktop>, &'static str> {
         .ok_or("commit")?;
     let mut desktop = Desktop::new(library, Box::new(host.clone()));
     desktop.act(Action::Open(ProjectId(1)));
+    assert!(matches!(host.0.take().as_slice(), [Change::Tabs(_)]));
     let mut runtime = Runtime::new(
         desktop,
         |s, cx| s.view(cx).into(),
@@ -468,7 +469,7 @@ fn titlebar_reserves_the_traffic_lights_and_shares_their_center() -> Result<(), 
     rt.settle_all();
     rt.frame(0.016);
     let (x, y) = rt.find("slot-1").ok_or("tab slot")?;
-    assert!(x - 70. >= 76.);
+    assert_eq!(x - 70., 76. + 8.);
     assert_eq!(y, hoop_design::tabs::HEIGHT / 2.);
     assert_eq!(rt.find("tab-1").map(|(_, y)| y), Some(y));
     assert_eq!(rt.find("add-tab").map(|(_, y)| y), Some(y));

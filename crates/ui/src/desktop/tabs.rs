@@ -9,6 +9,18 @@ use hoop_design::{
 };
 
 impl Desktop {
+    pub(super) fn save_tabs(&mut self) {
+        if let Some(session) = self.library.tabs.take_session() {
+            self.host.save(hoop_core::library::Change::Tabs(session));
+        }
+    }
+
+    pub(super) fn apply_tab(&mut self, command: Command<'_>) -> Result<(), &'static str> {
+        self.library.tabs.apply(command)?;
+        self.save_tabs();
+        Ok(())
+    }
+
     pub(super) fn has_draft(&self) -> bool {
         self.composing()
             || ((self.route == Route::New
@@ -24,11 +36,8 @@ impl Desktop {
     }
 
     pub(super) fn replace_active(&mut self, project: Option<ProjectId>) {
-        let tabs = &mut self.library.tabs;
-        if tabs
-            .apply(Command::Replace(tabs.active().id, project))
-            .is_ok()
-        {
+        let active = self.library.tabs.active().id;
+        if self.apply_tab(Command::Replace(active, project)).is_ok() {
             self.activate_tab();
             self.trim_tabs();
         }
@@ -140,14 +149,14 @@ impl Controls for Desktop {
                     .get(to)
                     .is_some_and(|t| t.id != id)
                 {
-                    let _ = self.library.tabs.apply(Command::Move(id, to));
+                    let _ = self.apply_tab(Command::Move(id, to));
                 }
                 return;
             }
         };
         self.overflow = false;
         self.library.tabs.draft = self.has_draft();
-        let result = self.library.tabs.apply(command);
+        let result = self.apply_tab(command);
         self.library.tabs.draft = false;
         if result.is_ok() {
             self.sync_tabs(before)

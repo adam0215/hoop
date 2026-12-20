@@ -605,6 +605,7 @@ pub(super) fn run(
         | Change::Register(_)
         | Change::FrameCreated(..)
         | Change::Appearance(_)
+        | Change::Tabs(_)
         | Change::Camera(..) => ok,
     };
     save(change);

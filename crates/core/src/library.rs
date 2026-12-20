@@ -112,7 +112,7 @@ impl Entry {
 
 #[derive(Default)]
 pub struct Library {
-    /// Window-local navigation, excluded from persistent changes.
+    /// Navigation for the local workspace.
     pub tabs: crate::tabs::Tabs,
     /// Retain the high-water mark after deletion. Stale tool calls must never
     /// be able to delete a new comment by reusing an old ID.
@@ -131,6 +131,7 @@ pub enum Destination {
 
 #[derive(Debug)]
 pub enum Change {
+    Tabs(crate::tabs::Session),
     Comment(Comment),
     Solve(u64, bool),
     DeleteComment(u64),
