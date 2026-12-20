@@ -3,16 +3,17 @@
 //! in order and never holds a library lock while waiting for the UI.
 mod annotate;
 mod tools;
+mod transport;
 
 use hoop_core::library::{Change, Destination, Details, Library, Revision};
 use hoop_runtime::Renderer;
 use serde_json::{Value, json};
 use std::{
-    io::{self, Read},
+    io,
+    net::TcpListener,
     sync::mpsc::{Sender, channel},
     time::{Duration, Instant},
 };
-use tiny_http::{Header, Method, Response, Server};
 
 const LIMIT: usize = 2 * 1024 * 1024;
 const WAIT: Duration = Duration::from_secs(10);
@@ -86,7 +87,7 @@ impl Request {
 }
 
 pub fn start(send: impl Fn(Request) + Send + Sync + 'static) -> io::Result<()> {
-    let server = Server::http(ADDRESS).map_err(io::Error::other)?;
+    let server = TcpListener::bind(ADDRESS)?;
     let auth = match std::env::var("HOOP_MCP_TOKEN") {
         Ok(v) if !v.trim().is_empty() => Some(format!("Bearer {v}")),
         Err(std::env::VarError::NotPresent) => None,
@@ -96,72 +97,22 @@ pub fn start(send: impl Fn(Request) + Send + Sync + 'static) -> io::Result<()> {
         .name("Hoop MCP".into())
         .spawn(move || {
             let renderer = Renderer::default();
-            for req in server.incoming_requests() {
-                if let Err(e) = http(req, auth.as_deref(), &send, &renderer) {
+            for socket in server.incoming() {
+                let result = socket.and_then(|socket| {
+                    transport::serve(
+                        socket,
+                        auth.as_deref(),
+                        transport::IO_TIMEOUT,
+                        &send,
+                        &renderer,
+                    )
+                });
+                if let Err(e) = result {
                     eprintln!("Hoop MCP: {e}");
                 }
             }
         })?;
     Ok(())
-}
-
-fn http(
-    mut req: tiny_http::Request,
-    auth: Option<&str>,
-    send: &impl Fn(Request),
-    renderer: &Renderer,
-) -> io::Result<()> {
-    let header = |name| {
-        req.headers()
-            .iter()
-            .find(|h| h.field.equiv(name))
-            .map(|h| h.value.as_str())
-    };
-    // Codex is a native client. Reject browser requests and DNS rebinding.
-    let reject = if header("Host") != Some(ADDRESS) || header("Origin").is_some() {
-        403
-    } else if auth.is_some() && header("Authorization") != auth {
-        401
-    } else if req.url() != "/mcp" {
-        404
-    } else if req.method() != &Method::Post {
-        405
-    } else if !header("Content-Type").is_some_and(|s| {
-        s.split(';')
-            .next()
-            .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("application/json"))
-    }) {
-        415
-    } else if header("MCP-Protocol-Version").is_some_and(|s| !supported(s)) {
-        400
-    } else if req.body_length().is_some_and(|len| len > LIMIT) {
-        413
-    } else {
-        0
-    };
-    if reject != 0 {
-        return req.respond(Response::empty(reject));
-    }
-    let mut body = Vec::new();
-    req.as_reader()
-        .take(LIMIT as u64 + 1)
-        .read_to_end(&mut body)?;
-    if body.len() > LIMIT {
-        return req.respond(Response::empty(413));
-    }
-    let result = match serde_json::from_slice(&body) {
-        Ok(value) => rpc(value, send, renderer),
-        Err(_) => Some(error(Value::Null, -32700, "Parse error")),
-    };
-    match result {
-        None => req.respond(Response::empty(202)),
-        Some(value) => req.respond(
-            Response::from_string(value.to_string()).with_header(
-                Header::from_bytes("Content-Type", "application/json")
-                    .map_err(|_| io::Error::other("invalid header"))?,
-            ),
-        ),
-    }
 }
 
 fn supported(version: &str) -> bool {

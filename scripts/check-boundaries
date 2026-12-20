@@ -14,7 +14,7 @@ allowed = {
     "hoop-domain": {"hoop-canvas"},
     "hoop-core": {"hoop-domain", "hoop-canvas"},
     "hoop-mcp": {"hoop-core"},
-    "hoop-server": {"hoop-core", "hoop-mcp", "hoop-runtime", "tiny_http", "serde_json", "base64", "png"},
+    "hoop-server": {"hoop-core", "hoop-mcp", "hoop-runtime", "http", "httparse", "serde_json", "base64", "png"},
     "hoop-ui": {"hoop-core", "hoop-design"},
     "hoop-canvas": set(),
     "hoop-design": {"rune", "rune-kit", "hoop-canvas", "hoop-domain"},
