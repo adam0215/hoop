@@ -35,7 +35,7 @@ fn review_from_creation_to_resolution() -> Result<(), String> {
     invoke("register_user", json!({"name":"Ari Lee"}))?;
     let created = invoke("create_project", json!({"name":"Paper"}))?;
     assert_eq!(created["structuredContent"]["project"], 1);
-    let source = r#"return '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="90"><rect width="100" height="90" fill="red"/></svg>'"#;
+    let source = r#"export default function App(){return <div className="h-screen bg-red-500" />}"#;
     let commit = invoke(
         "commit_frames",
         json!({

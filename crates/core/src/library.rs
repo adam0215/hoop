@@ -95,7 +95,7 @@ pub struct Metadata {
     pub created: i64,
     pub updated: i64,
     pub iteration: u64,
-    pub content: String,
+    pub content: Arc<str>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -320,6 +320,7 @@ impl Library {
             .project
             .execute(Command::Move(id, origin))
             .ok()?;
+        self.entry_mut(id.project)?.generation += 1;
         Some(Change::Move(id, origin))
     }
 
@@ -327,6 +328,7 @@ impl Library {
         let entry = self.entry_mut(id.project)?;
         entry.project.frame(id)?;
         entry.metadata.entry(id).or_default().favorite = favorite;
+        entry.generation += 1;
         Some(Change::Favorite(id, favorite))
     }
 
@@ -447,7 +449,7 @@ impl Library {
                             meta: Metadata {
                                 created,
                                 updated: created,
-                                content,
+                                content: content.into(),
                                 iteration: 1,
                                 ..Metadata::default()
                             },
@@ -489,7 +491,7 @@ impl Library {
                         rev.name = name.trim().into();
                     }
                     if let Some(content) = content {
-                        rev.meta.content = content;
+                        rev.meta.content = content.into();
                     }
                     if let Some(bounds) = bounds {
                         rev.frame.bounds = bounds;
@@ -557,6 +559,9 @@ impl Library {
                 bounds: rev.frame.bounds,
             }));
             entry.activity.latest = Some(id);
+            if entry.activity.follow && entry.activity.working.is_none() {
+                entry.activity.focus = Some(id);
+            }
             if let Some((sx, sy)) = rev.anchor_scale {
                 for comment in entry.comments.iter_mut().filter(|c| c.frame == id) {
                     comment.point.x *= sx;

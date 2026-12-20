@@ -122,7 +122,7 @@ impl Blobs {
             name: text("name")?.into(),
             meta: Metadata {
                 iteration,
-                content: self.get(text("source")?)?.to_string(),
+                content: self.get(text("source")?)?,
                 dependencies: self.files(text("deps")?)?,
                 pinned: v["pinned"] == true,
                 breakpoints: serde_json::from_value(v["points"].clone())
