@@ -50,6 +50,7 @@ impl Desktop {
         self.playback.iteration = entry.meta(id).map_or(0, |m| m.iteration);
         self.playback.opening = true;
         self.playback.next = 0.;
+        self.clear_history_hover();
         self.interrupt_gesture();
         self.gestures.info = None;
         self.tips.clear();
@@ -137,6 +138,8 @@ impl Desktop {
             && let Some(e) = self.library.entry_mut(id)
         {
             e.activity.hidden = !e.activity.hidden;
+            self.interrupt_gesture();
+            self.clear_history_hover();
             self.tips.clear();
             self.close_threads();
             self.overflow = false;

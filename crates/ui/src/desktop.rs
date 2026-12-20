@@ -78,6 +78,7 @@ pub struct Desktop {
     motion: Motion,
     sidebar: sidebar::Sidebar,
     playback: live::Playback,
+    opened_at: i64,
     gestures: gestures::Gestures,
     feedback: feedback::Feedback,
     size: Cell<(f32, f32)>,
@@ -94,6 +95,7 @@ impl Desktop {
             Self::active_view(&library)
         };
         Self {
+            opened_at: host.now(),
             library,
             host,
             save_failed: false,
@@ -326,6 +328,7 @@ impl Desktop {
                             entry.project.selected(),
                             self.available(size),
                         );
+                        let now = self.host.now();
                         for (frame, rect) in visible {
                             let playing = self.playing() == Some(frame);
                             let tile = Tile {
@@ -334,7 +337,8 @@ impl Desktop {
                                 rect,
                                 selected: entry.project.selected() == Some(frame),
                                 preview: if playing && self.playback.image.is_some() {
-                                    self.playback.image.as_ref()
+                                    self.history_preview(entry, frame)
+                                        .or(self.playback.image.as_ref())
                                 } else if candidates.as_ref().is_none_or(|ids| ids.contains(&frame))
                                 {
                                     self.preview(entry, frame, count)
@@ -346,7 +350,15 @@ impl Desktop {
                                 tile,
                                 frame,
                                 chrome,
-                                entry.meta(frame).is_some_and(|m| m.favorite),
+                                hoop_design::gestures::FrameControls {
+                                    playing,
+                                    fresh: entry.meta(frame).is_some_and(|m| {
+                                        m.iteration == 1
+                                            && m.created > self.opened_at
+                                            && m.created >= now - 1
+                                    }),
+                                    ..self.gestures.controls(entry, frame)
+                                },
                                 self.gestures.space,
                                 size,
                             );

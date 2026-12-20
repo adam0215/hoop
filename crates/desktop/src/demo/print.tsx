@@ -17,7 +17,7 @@ function Artwork() {
           edition==='tide' ? 'translate('+(t*55-27)+'%,'+ (Math.sin(t*5)*17)+'%) rotate('+(t*75-38)+'deg)' :
           'scale('+(1-t*.87)+') rotate('+(t*38-19)+'deg)'
         return <div key={i} className="absolute" style={{
-          width:edition==='fold'? '56%':'48%', height:'69%',
+          width:edition==='fold'? '56%':edition==='orbit'?'26%':'48%', height:'69%',
           border: (edition==='fold'? 5:2)+'px solid '+(t>.7?print.ink:print.accent),
           borderRadius:edition==='fold'? '25%':edition==='tide'?'40% 60% 65% 35%':'50%',
           transform}} />

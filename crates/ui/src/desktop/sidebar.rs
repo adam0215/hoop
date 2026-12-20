@@ -38,6 +38,7 @@ impl Desktop {
             && let Some(entry) = self.library.entry_mut(id.project)
             && entry.project.execute(Command::Select(id)).is_ok()
         {
+            self.stop_playback();
             self.clear_history_hover();
             self.sidebar.panels.insert(id.project, Panel::History);
         }

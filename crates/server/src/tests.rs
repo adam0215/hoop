@@ -319,7 +319,7 @@ fn recovery_reads_unsaved_designs_but_blocks_changes_and_navigation() -> Result<
         ("delete_comment", json!({"comment":1})),
         (
             "commit_frames",
-            json!({"project":1,"edits":[frame],"message":"Edit"}),
+            json!({"project":1,"edits":input["edits"],"message":"Edit"}),
         ),
     ] {
         assert!(matches!(recover(name,args), Err(e) if e.starts_with("Saving stopped")));

@@ -532,7 +532,25 @@ fn main() {
                     Key::Down => Input::Key("ArrowDown"),
                     Key::Home => Input::Key("Home"),
                     Key::End => Input::Key("End"),
-                    _ => return false,
+                    Key::PageUp => Input::Key("PageUp"),
+                    Key::PageDown => Input::Key("PageDown"),
+                    Key::Insert
+                    | Key::PrintScreen
+                    | Key::CapsLock
+                    | Key::NumLock
+                    | Key::ScrollLock
+                    | Key::ModeChange
+                    | Key::GroupNext
+                    | Key::Pause
+                    | Key::Tab
+                    | Key::Command(_)
+                    | Key::Function(_)
+                    | Key::ContextMenu
+                    | Key::Modifier { .. }
+                    | Key::Media(_)
+                    | Key::BrowserBack
+                    | Key::BrowserForward
+                    | _ => return false,
                 };
                 s.web_input(input);
                 tx.request_poll();

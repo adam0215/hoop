@@ -132,9 +132,9 @@ async function render({files,entry,width,height,target,session,event,changesOnly
     if(type==='key')await page.keyboard.press(key)
     if(type==='text')await page.keyboard.insertText(text)
   }
-  if(event?.type==='scroll') await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r()))))
+  if(event?.type==='scroll'||(Array.isArray(event)&&event.some(e=>e.type==='scroll'))) await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r()))))
   const result=await client.send('Page.captureScreenshot',{format:'png',optimizeForSpeed:true,fromSurface:true,
-    clip:{x:0,y:0,width,height,scale:target[0]/width}})
+    clip:target[0]===width ? undefined : {x:0,y:0,width,height,scale:target[0]/width}})
   if(!session){views.delete(id);await view.context.close()}
   if (changesOnly) {
     if (view.previous === result.data) return null
