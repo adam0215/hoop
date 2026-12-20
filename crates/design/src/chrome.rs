@@ -159,7 +159,8 @@ impl Chrome {
             self.button::<S>("back", "Back to projects", Symbol::Back, Action::Back)
         };
         let mut bar = row()
-            .absolute(24., 20.)
+            .key("page-header")
+            .absolute(24., 12. + crate::tabs::HEIGHT)
             .w(width - 48.)
             .center_y()
             .child(start)
@@ -279,13 +280,14 @@ impl Chrome {
     ) -> Page {
         let width = (w - 56.).clamp(240., 500.);
         let left = (w - width) * 0.5;
-        let y = (h * 0.19).clamp(76., 200.);
+        let y = (h * 0.19).clamp(92., 200.);
         let mut root = el()
             .w_full()
             .h_full()
             .fill(self.bg)
             .child(self.header::<S>(w, true));
         let heading = row()
+            .key("projects-heading")
             .absolute(left, y)
             .w(width)
             .h(60.)
@@ -293,6 +295,7 @@ impl Chrome {
             .child(text("Projects").font(typeface::DISPLAY).color(self.fg));
         root = root.child(heading);
         let mut search = row()
+            .key("projects-filter")
             .absolute(left, y + 90.)
             .w(width)
             .px(12.)
@@ -495,7 +498,17 @@ impl Chrome {
                 .h_full()
                 .fill(self.bg)
                 .center()
-                .child(el().max_h(h).scroll(ScrollSpec::default()).child(form)),
+                .child(
+                    el().max_h((h - crate::tabs::HEIGHT * 2.).max(1.))
+                        .scroll(ScrollSpec::default())
+                        .child(form),
+                )
+                .child(
+                    el().absolute(0., 0.)
+                        .w_full()
+                        .h(crate::tabs::HEIGHT)
+                        .window_drag(),
+                ),
         )
     }
 
@@ -548,6 +561,7 @@ impl Chrome {
                 .child(self.header::<S>(w, false))
                 .child(
                     col()
+                        .key("detail-content")
                         .absolute((w - width) * 0.5, (h * 0.21).clamp(72., 200.))
                         .w(width)
                         .gap(34.)

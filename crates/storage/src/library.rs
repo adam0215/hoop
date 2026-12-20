@@ -4,8 +4,9 @@ use hoop_core::library::{
     Appearance, Change, Comment, Details, Entry, LOCAL_USER, Library, Log, Metadata, Provider,
     Revision, User, UserId,
 };
+use hoop_core::tabs::{Session, Tab, Tabs};
 use hoop_core::{Bounds, Camera, CanvasPoint, Command, FrameId, Project, ProjectId, ThreadId};
-use rusqlite::{Error, Result, params};
+use rusqlite::{Error, OptionalExtension, Result, params};
 use std::collections::BTreeMap;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
@@ -130,13 +131,34 @@ impl Store {
     }
 
     fn migrate(&self) -> Result<()> {
-        const VERSION: u32 = 1;
-        match self.schema_version()? {
+        const VERSION: u32 = 2;
+        let version = self.schema_version()?;
+        match version {
             VERSION => return Ok(()),
-            0 => {}
+            0 | 1 => {}
             _ => return Err(Error::InvalidQuery),
         }
         let tx = self.connection.unchecked_transaction()?;
+        if version == 0 {
+            Self::migrate_library(&tx)?;
+        }
+        // The original project-tabs branch wrote these tables before
+        // user_version was introduced. Keep any existing session intact.
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS open_tabs(
+                position INTEGER PRIMARY KEY, id INTEGER NOT NULL UNIQUE,
+                project INTEGER REFERENCES projects(id) ON DELETE SET NULL
+            );
+            CREATE TABLE IF NOT EXISTS tab_session(
+                singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+                active INTEGER NOT NULL, last_id INTEGER NOT NULL
+            );",
+        )?;
+        tx.pragma_update(None, "user_version", VERSION)?;
+        tx.commit()
+    }
+
+    fn migrate_library(tx: &rusqlite::Transaction<'_>) -> Result<()> {
         tx.execute_batch("CREATE TABLE IF NOT EXISTS preferences(singleton INTEGER PRIMARY KEY CHECK(singleton=1), appearance TEXT NOT NULL);
         INSERT OR IGNORE INTO preferences VALUES(1,'system');
         CREATE TABLE IF NOT EXISTS projects(id INTEGER PRIMARY KEY,thread_id INTEGER NOT NULL,name TEXT NOT NULL, provider TEXT NOT NULL, external_thread TEXT NOT NULL,created INTEGER NOT NULL,x REAL NOT NULL DEFAULT 0,y REAL NOT NULL DEFAULT 0,zoom REAL NOT NULL DEFAULT 1);
@@ -187,8 +209,7 @@ impl Store {
             CREATE TRIGGER IF NOT EXISTS increment_comments AFTER INSERT ON comments
                 BEGIN UPDATE comment_counter SET last_id=MAX(last_id,new.id); END;",
         )?;
-        tx.pragma_update(None, "user_version", VERSION)?;
-        tx.commit()
+        Ok(())
     }
 
     fn index(&self) -> Result<Library> {
@@ -261,6 +282,7 @@ impl Store {
             })?
             .collect::<Result<Vec<_>>>()?;
         Ok(Library {
+            tabs: self.load_tabs()?,
             last_comment,
             users,
             projects,
@@ -363,9 +385,71 @@ impl Store {
         })
     }
 
+    fn load_tabs(&self) -> Result<Tabs> {
+        // Already inside load_staged’s snapshot.
+        let db = &self.connection;
+        let state = db
+            .query_row(
+                "SELECT active,last_id FROM tab_session WHERE singleton=1",
+                [],
+                |row| Ok((read_id(row, 0)?, read_id(row, 1)?)),
+            )
+            .optional()?;
+        let Some((active, last)) = state else {
+            return Ok(Tabs::default());
+        };
+        let slots = db
+            .prepare(
+                "SELECT t.id,p.id FROM open_tabs t
+                      LEFT JOIN projects p ON t.project=p.id ORDER BY t.position",
+            )?
+            .query_map([], |row| {
+                let project = row
+                    .get::<_, Option<i64>>(1)?
+                    .map(|value| {
+                        u64::try_from(value)
+                            .map(ProjectId)
+                            .map_err(|_| Error::IntegralValueOutOfRange(1, value))
+                    })
+                    .transpose()?;
+                Ok(Tab {
+                    id: read_id(row, 0)?,
+                    project,
+                })
+            })?
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Tabs::restore(Session {
+            slots,
+            active,
+            last,
+        }))
+    }
+
+    fn save_tabs(&self, session: Session) -> Result<()> {
+        let tx = self.connection.unchecked_transaction()?;
+        tx.execute("DELETE FROM open_tabs", [])?;
+        {
+            let mut insert =
+                tx.prepare("INSERT INTO open_tabs(position,id,project) VALUES(?,?,?)")?;
+            for (position, tab) in session.slots.iter().enumerate() {
+                insert.execute(params![
+                    sql_id(position as u64)?,
+                    sql_id(tab.id)?,
+                    tab.project.map(|p| sql_id(p.0)).transpose()?
+                ])?;
+            }
+        }
+        tx.execute(
+            "INSERT OR REPLACE INTO tab_session(singleton,active,last_id) VALUES(1,?,?)",
+            params![sql_id(session.active)?, sql_id(session.last)?],
+        )?;
+        tx.commit()
+    }
+
     pub fn save(&self, change: Change) -> Result<()> {
         let db = &self.connection;
         let count = match change {
+            Change::Tabs(session) => return self.save_tabs(session),
             Change::Comment(c) => {
                 let tx = db.unchecked_transaction()?;
                 let id = sql_id(c.id)?;
@@ -451,13 +535,15 @@ impl Store {
     pub fn writer(&self, rx: &Receiver<Change>) -> Result<()> {
         let mut next = None;
         while let Some(mut change) = next.take().or_else(|| rx.recv().ok()) {
-            if let Change::Camera(id, _) = change {
+            if matches!(change, Change::Camera(..) | Change::Tabs(_)) {
                 let until = Instant::now() + Duration::from_millis(80);
                 while let Some(remaining) = until.checked_duration_since(Instant::now()) {
                     let Ok(event) = rx.recv_timeout(remaining) else {
                         break;
                     };
-                    if matches!(event,Change::Camera(key,_) if key==id) {
+                    if matches!((&change,&event),(Change::Camera(id,_),Change::Camera(key,_)) if key==id)
+                        || matches!((&change, &event), (Change::Tabs(_), Change::Tabs(_)))
+                    {
                         change = event;
                     } else {
                         next = Some(event);
@@ -563,6 +649,65 @@ mod tests {
             day.map(|d| day_label(d, 2026, Locale::en_US)),
             Some("19 MAY 2025".into())
         );
+    }
+
+    #[test]
+    fn fast_start_upgrade_creates_tabs_without_changing_projects() -> Result<()> {
+        let store = Store::open(":memory:")?;
+        let mut library = store.load()?;
+        store.save(library.add(local_project("Archive".into()), ThreadId(3)))?;
+        store.connection.execute_batch(
+            "DROP TABLE open_tabs; DROP TABLE tab_session; PRAGMA user_version=1;",
+        )?;
+        let upgraded = store.load()?;
+        assert_eq!(store.schema_version()?, 2);
+        assert_eq!(upgraded.projects[0].details.name, "Archive");
+        assert_eq!(upgraded.tabs.active().project, None);
+        store.connection.execute_batch("PRAGMA query_only=ON;")?;
+        store.load()?;
+        Ok(())
+    }
+
+    #[test]
+    fn tab_snapshot_is_atomic_and_missing_projects_become_blank_tabs() -> Result<()> {
+        let store = Store::open(":memory:")?;
+        let mut library = store.load()?;
+        store.save(library.add(local_project("Ink".into()), ThreadId(1)))?;
+        let save = |project| {
+            store.save(Change::Tabs(Session {
+                slots: vec![
+                    Tab {
+                        id: 3,
+                        project: None,
+                    },
+                    Tab {
+                        id: 7,
+                        project: Some(ProjectId(project)),
+                    },
+                ],
+                active: 7,
+                last: 8,
+            }))
+        };
+        save(1)?;
+        // Upgrade the unversioned project-tabs layout as well.
+        store.connection.pragma_update(None, "user_version", 0)?;
+        assert_eq!(store.load()?.tabs.active().id, 7);
+        assert!(save(99).is_err());
+        assert_eq!(store.load()?.tabs.active().project, Some(ProjectId(1)));
+        store
+            .connection
+            .execute("DELETE FROM projects WHERE id=1", [])?;
+        let tabs = store.load()?.tabs;
+        assert_eq!(tabs.slots().len(), 2);
+        assert_eq!(
+            tabs.active(),
+            Tab {
+                id: 7,
+                project: None
+            }
+        );
+        Ok(())
     }
 
     #[test]

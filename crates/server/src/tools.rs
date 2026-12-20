@@ -1,4 +1,5 @@
 use super::{Output, annotate::FrameImage};
+use hoop_core::tabs::Command as TabCommand;
 use hoop_core::{
     Bounds, Camera, CanvasPoint, Frame, FrameId, ProjectId, ThreadId,
     library::{Appearance, Change, Destination, Details, Edit, Entry, LOCAL_USER, Library},
@@ -41,15 +42,51 @@ pub(super) fn list() -> Vec<Value> {
     );
     add(
         "create_project",
-        "Create a project in a new local thread or supply an existing thread ID.",
-        json!({"name":text,"thread":id}),
+        "Create a project. Omit tab options to leave the window unchanged. open_in_new_tab true opens a new tab, false replaces the active one. replace_tab targets a specific tab ID.",
+        json!({"name":text,"thread":id,"open_in_new_tab":flag,"replace_tab":id}),
         &["name"],
     );
     add(
         "open_project",
-        "Open a project in the running Hoop window, including an empty project. Preserve its camera. Returns the project ID and name after navigation succeeds.",
-        project.clone(),
+        "Show a project, preferring an existing tab. open_in_new_tab true forces a new tab, false replaces the active one. replace_tab targets a tab ID.",
+        json!({"project":id,"open_in_new_tab":flag,"replace_tab":id}),
         &["project"],
+    );
+    add(
+        "list_tabs",
+        "List tabs in order with stable IDs, active state and project names.",
+        json!({}),
+        &[],
+    );
+    add(
+        "open_tab",
+        "Open a new Projects tab or a project in a new tab.",
+        project.clone(),
+        &[],
+    );
+    add(
+        "select_tab",
+        "Activate an existing tab by ID.",
+        json!({"tab":id}),
+        &["tab"],
+    );
+    add(
+        "close_tab",
+        "Close a tab without deleting its project.",
+        json!({"tab":id}),
+        &["tab"],
+    );
+    add(
+        "move_tab",
+        "Move a tab to a zero-based position.",
+        json!({"tab":id,"position":id}),
+        &["tab", "position"],
+    );
+    add(
+        "reorder_tabs",
+        "Set the order using all open tab IDs exactly once.",
+        json!({"tabs":{"type":"array","items":id,"uniqueItems":true}}),
+        &["tabs"],
     );
     add(
         "set_appearance",
@@ -286,6 +323,7 @@ pub(super) fn recover(params: &Value, lib: &Library) -> Result<Output, String> {
     let v = &params["arguments"];
     let mut out = match string(params, "name")? {
         "list_projects" => Output::from(projects(lib)),
+        "list_tabs" => Output::from(tabs(lib)),
         tool @ ("list_frames"
         | "list_changes"
         | "list_comments"
@@ -374,6 +412,51 @@ pub(super) fn stage(v: &Value, lib: &Library) -> Result<Vec<hoop_core::library::
         .ok_or_else(|| "Invalid frame batch or project".into())
 }
 
+fn open_target(lib: &Library, v: &Value) -> Result<Option<u64>, String> {
+    if !lib.users.contains_key(&LOCAL_USER) {
+        return Err("Register a local user first".into());
+    }
+    let new = v
+        .get("open_in_new_tab")
+        .map(|_| flag(v, "open_in_new_tab"))
+        .transpose()?;
+    let replace = v
+        .get("replace_tab")
+        .map(|_| int(v, "replace_tab"))
+        .transpose()?;
+    if new == Some(true) && replace.is_some() {
+        return Err("Cannot both create and replace a tab".into());
+    }
+    let target = replace.or_else(|| (new == Some(false)).then(|| lib.tabs.active().id));
+    lib.tabs.check_open(target)?;
+    Ok(target)
+}
+
+fn open_command(target: Option<u64>, project: Option<ProjectId>) -> TabCommand<'static> {
+    match target {
+        Some(id) => TabCommand::Replace(id, project),
+        None => TabCommand::New(project),
+    }
+}
+
+fn tabs(lib: &Library) -> Value {
+    let active = lib.tabs.active().id;
+    let tabs: Vec<_> = lib
+        .tabs
+        .slots()
+        .iter()
+        .map(|t| {
+            let name = t
+                .project
+                .and_then(|p| lib.entry(p))
+                .map_or("Projects", |e| e.details.name.as_str());
+            json!({"tab":t.id,"project":t.project.map(|p|p.0),"name":name,"active":t.id==active,
+            "hibernated":t.project.is_some_and(|p|!lib.tabs.warm(p))})
+        })
+        .collect();
+    json!({"active_tab":active,"tabs":tabs})
+}
+
 pub(super) fn run(
     params: Value,
     lib: &mut Library,
@@ -394,6 +477,49 @@ pub(super) fn run(
         })
     };
     let ok = json!({"ok":true});
+    let explicit = v.get("open_in_new_tab").is_some() || v.get("replace_tab").is_some();
+    let mut created_target = None;
+    if matches!(
+        tool,
+        "list_tabs" | "open_tab" | "select_tab" | "close_tab" | "move_tab" | "reorder_tabs"
+    ) {
+        if !lib.users.contains_key(&LOCAL_USER) {
+            return Err("Register a local user first".into());
+        }
+        let tab = || int(v, "tab");
+        let ids;
+        let command = match tool {
+            "open_tab" => {
+                let p = v.get("project").map(|_| project()).transpose()?;
+                TabCommand::New(p)
+            }
+            "select_tab" => TabCommand::Select(tab()?),
+            "close_tab" => TabCommand::Close(tab()?),
+            "move_tab" => TabCommand::Move(
+                tab()?,
+                usize::try_from(int(v, "position")?).map_err(|_| "Invalid position")?,
+            ),
+            "reorder_tabs" => {
+                ids = v["tabs"]
+                    .as_array()
+                    .ok_or("Expected tabs")?
+                    .iter()
+                    .map(|i| i.as_u64().ok_or("Expected tab ID"))
+                    .collect::<Result<Vec<_>, _>>()?;
+                TabCommand::Order(&ids)
+            }
+            _ => return Ok(tabs(lib).into()),
+        };
+        hoop_mcp::tab(lib, command)?;
+        return Ok(tabs(lib).into());
+    }
+    if tool == "open_project" && explicit {
+        let p = project()?;
+        let target = open_target(lib, v)?;
+        let name = lib.entry(p).ok_or("Unknown project")?.details.name.clone();
+        let tab = hoop_mcp::tab(lib, open_command(target, Some(p)))?;
+        return Ok(json!({"project":p.0,"name":name,"tab":tab.id,"opened":true}).into());
+    }
     let change = match tool {
         "list_projects" => return Ok(projects(lib).into()),
         "register_user" => hoop_mcp::register_user(lib, string(v, "name")?),
@@ -420,6 +546,10 @@ pub(super) fn run(
                         .ok_or("Thread overflow")?,
                 )
             };
+            // Validate before allocating an ID or writing anything.
+            if explicit {
+                created_target = Some(open_target(lib, v)?);
+            }
             Some(hoop_mcp::create_project(lib, details(name.into()), thread))
         }
         "set_appearance" => {
@@ -471,7 +601,12 @@ pub(super) fn run(
     let change = change.ok_or("Rejected change: check IDs, geometry, edits and local profile")?;
     let result = match &change {
         Change::Create(id, t, _) | Change::Link(id, t, _, _) => {
-            json!({"project":id.0,"thread":t.0})
+            if let Some(target) = created_target {
+                let tab = hoop_mcp::tab(lib, open_command(target, Some(*id)))?;
+                json!({"project":id.0,"thread":t.0,"opened":true,"tab":tab.id})
+            } else {
+                json!({"project":id.0,"thread":t.0})
+            }
         }
         Change::Comment(c) => json!({"comment":c.id}),
         Change::Commit(rows) => {
@@ -493,6 +628,7 @@ pub(super) fn run(
         | Change::Register(_)
         | Change::FrameCreated(..)
         | Change::Appearance(_)
+        | Change::Tabs(_)
         | Change::Camera(..) => ok,
     };
     save(change);

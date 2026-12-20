@@ -35,14 +35,10 @@ impl SaveStatus {
     }
 }
 
-struct Restore {
-    canvases: Receiver<Result<Canvases, String>>,
-}
-
 #[derive(Default)]
 struct Local {
     status: Arc<SaveStatus>,
-    restore: Option<Restore>,
+    restore: Option<Receiver<Result<Canvases, String>>>,
     connecting: Option<Receiver<bridge::Bridge>>,
     bridge: Option<bridge::Bridge>,
     simulated: bool,
@@ -68,7 +64,7 @@ impl Host for Local {
     fn poll(&mut self) -> Option<hoop_ui::desktop::Update> {
         // No MCP command may observe an incomplete library.
         if let Some(restore) = &self.restore {
-            let result = match restore.canvases.try_recv() {
+            let result = match restore.try_recv() {
                 Err(TryRecvError::Empty) => return None,
                 Err(TryRecvError::Disconnected) => Err("Storage worker stopped".into()),
                 Ok(data) => data,
@@ -81,7 +77,9 @@ impl Host for Local {
             return Some(Box::new(move |s| match result {
                 Ok(data) => {
                     data.install(&mut s.library);
-                    s.finish_restore()
+                    // Navigation and cameras belong to the index. Repaint the
+                    // current tab without replaying a stale open over user input.
+                    matches!(s.route(), hoop_ui::desktop::Route::Canvas(_))
                 }
                 Err(error) => {
                     eprintln!("Hoop: cannot load canvases: {error}");
@@ -219,13 +217,12 @@ fn launch(
     move || {
         let mut library = start.recv()??;
         let restore = if staged && !library.projects.is_empty() {
-            Some(Restore { canvases })
+            Some(canvases)
         } else {
             canvases.recv()??.install(&mut library);
             None
         };
-        let pending = restore.is_some();
-        let mut desktop = Desktop::new(
+        Ok(Desktop::new(
             library,
             Box::new(Local {
                 status,
@@ -236,11 +233,7 @@ fn launch(
                 bridge: None,
                 connecting: None,
             }),
-        );
-        if pending {
-            desktop.begin_restore();
-        }
-        Ok(desktop)
+        ))
     }
 }
 
@@ -406,6 +399,15 @@ fn main() {
         ("light", |s| s.library.appearance = Appearance::Light),
         ("settings", |s| s.act(Action::Settings)),
         ("canvas", |s| s.act(Action::Open(ProjectId(1)))),
+        ("tabs", |s| {
+            use hoop_design::tabs::{Action as TabAction, Controls as TabControls};
+            s.act(Action::Open(ProjectId(1)));
+            for i in 2..=5 {
+                s.tab_action(TabAction::Add);
+                s.act(Action::Open(ProjectId(i)));
+                s.tab_action(TabAction::Select(1));
+            }
+        }),
         ("comments", |s| {
             s.act(Action::Open(ProjectId(1)));
             s.act(Action::Comments);
@@ -421,6 +423,7 @@ fn main() {
                 std::process::exit(1)
             }),
         })
+        .titlebar(rune::Titlebar::new(hoop_design::tabs::HEIGHT))
         .on_focus(|s, focused, _| {
             if !focused {
                 s.space(false);
@@ -514,7 +517,7 @@ mod tests {
         let camera = rt.state.library.entry(id).ok_or("entry")?.camera;
         assert_eq!(
             camera.to_screen(CanvasPoint { x: 220., y: 380. }),
-            ScreenPoint { x: 450., y: 384. }
+            ScreenPoint { x: 450., y: 402. }
         );
         Ok(())
     }
@@ -609,23 +612,6 @@ mod tests {
     }
 
     #[test]
-    fn restore_respects_the_latest_navigation() {
-        let mut s = sample(false);
-        s.begin_restore();
-        s.act(Action::Open(ProjectId(1)));
-        assert_eq!(s.route(), Route::Home);
-        s.act(Action::Open(ProjectId(2)));
-        s.finish_restore();
-        assert_eq!(s.route(), Route::Canvas(ProjectId(2)));
-        s.act(Action::Back);
-        s.begin_restore();
-        s.act(Action::Open(ProjectId(1)));
-        s.act(Action::Settings);
-        s.finish_restore();
-        assert_eq!(s.route(), Route::Settings);
-    }
-
-    #[test]
     fn first_launch_survives_restart() -> Result<(), Box<dyn std::error::Error>> {
         let path = env::temp_dir().join(format!(
             "hoop-desktop-{}-{}.sqlite",
@@ -677,7 +663,7 @@ mod tests {
         let file = path.clone();
         let mut staged = launch(move || Ok(file), false, true)()?;
         staged.act(Action::Open(id));
-        assert_eq!(staged.route(), Route::Home);
+        assert_eq!(staged.route(), Route::Canvas(id));
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while !staged.poll() {
             assert!(std::time::Instant::now() < deadline);
@@ -685,6 +671,53 @@ mod tests {
         }
         assert_eq!(staged.route(), Route::Canvas(id));
         drop(staged);
+        fs::remove_file(path)?;
+        Ok(())
+    }
+
+    #[test]
+    fn tabs_survive_restart_including_agent_reordering() -> Result<(), Box<dyn std::error::Error>> {
+        use hoop_core::tabs::Command;
+        use hoop_design::tabs::{Action as TabAction, Controls as TabControls};
+        let path = env::temp_dir().join(format!(
+            "hoop-tabs-{}-{}.sqlite",
+            std::process::id(),
+            chrono_now()
+        ));
+        let mut desktop = open(path.clone(), false)?;
+        desktop.name().text = "Alma".into();
+        desktop.act(Action::Register);
+        for name in ["Paper", "Ink"] {
+            desktop.act(Action::New);
+            desktop.name().text = name.into();
+            desktop.act(Action::Create);
+            desktop.tab_action(TabAction::Add);
+        }
+        desktop.tab_action(TabAction::Add);
+        desktop.tab_action(TabAction::Close(4));
+        desktop.tab_action(TabAction::Select(2));
+        desktop.navigate(Gesture::Pan(22., -18.), (900., 720.));
+        desktop.agent_update(|lib, _| lib.tabs.apply(Command::Order(&[3, 2, 1])))?;
+        let expected = desktop.library.tabs.slots().to_vec();
+        drop(desktop);
+
+        let mut restored = open(path.clone(), false)?;
+        assert_eq!(restored.library.tabs.slots(), expected);
+        assert_eq!(restored.library.tabs.active().id, 2);
+        assert_eq!(restored.route(), Route::Canvas(ProjectId(2)));
+        assert!(restored.library.tabs.warm(ProjectId(2)));
+        assert!(!restored.library.tabs.warm(ProjectId(1)));
+        assert_eq!(
+            restored.library.entry(ProjectId(2)).map(|e| e.camera),
+            Some(Camera::default().pan(22., -18.))
+        );
+        restored.tab_action(TabAction::Add);
+        assert_eq!(restored.library.tabs.active().id, 5);
+        drop(restored);
+        let home = open(path.clone(), false)?;
+        assert_eq!(home.route(), Route::Home);
+        assert_eq!(home.library.tabs.active().id, 5);
+        drop(home);
         fs::remove_file(path)?;
         Ok(())
     }

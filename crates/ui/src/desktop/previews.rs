@@ -75,6 +75,20 @@ impl Desktop {
             .and_then(|e| e.meta(id))
             .is_some_and(|m| m.iteration == request.iteration)
         {
+            // Speculative loads must never evict a foreground image. Leave
+            // this as a miss so selection can retry at foreground priority.
+            if let Some(image) = &preview
+                && self
+                    .library
+                    .tabs
+                    .active()
+                    .project
+                    .is_some_and(|active| active != id.project)
+                && (self.previews.bytes + image.byte_len() > BYTE_LIMIT
+                    || self.previews.entries.len() >= Previews::MAX_ENTRIES)
+            {
+                return;
+            }
             let loaded = preview.is_some_and(|p| self.previews.insert(id, p, BYTE_LIMIT));
             self.versions.insert(id, (request, loaded));
         }

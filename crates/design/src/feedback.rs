@@ -61,6 +61,7 @@ pub trait Compose: 'static {
     fn hover_pin(&mut self, id: u64, inside: bool);
 }
 
+const HEADER: f32 = crate::tabs::HEIGHT + 74.;
 const EDGE: f32 = 10.;
 const INSET: f32 = 12.;
 
@@ -69,7 +70,7 @@ fn place(r: ScreenRect, (w, h): (f32, f32), (pw, ph): (f32, f32), gap: f32) -> (
     let (right, bottom) = (x + r.width as f32 + gap, y + r.height as f32 + gap);
     let (left, top) = (x - gap - pw, y - gap - ph);
     let xmax = (w - pw - EDGE).max(EDGE);
-    let ymin = if h - ph > 86. { 74. } else { EDGE };
+    let ymin = HEADER.min(h - ph - EDGE).max(crate::tabs::HEIGHT + EDGE);
     let ymax = (h - ph - EDGE).max(ymin);
     let (px, py) = if right <= xmax {
         (right, y)
@@ -123,7 +124,7 @@ impl Chrome {
         let height = height
             .ceil()
             .max(ty::BODY.line_height * 2.)
-            .min((size.1 - 2. * (EDGE + INSET)).max(1.));
+            .min((size.1 - crate::tabs::HEIGHT - 2. * (EDGE + INSET)).max(1.));
         let h = height + 2. * INSET;
         let (x, y) = place(rect, size, (width, h), 10.);
         let input = text_input(edit, ty::BODY)
@@ -233,7 +234,7 @@ impl Chrome {
             const BODY_GAP: f32 = 6.;
             let header = 2. * INSET + ACTION_HEIGHT + BODY_GAP;
             let below = (open.size.1 - y - EDGE) / scale;
-            let top = (y - 74.) / scale;
+            let top = (y - HEADER) / scale;
             let above = below < header + body.ceil() && top > below;
             let h = (header + body.ceil())
                 .min(below.max(top))
@@ -323,6 +324,7 @@ mod tests {
                 10.,
             )
         };
+        assert_eq!(place_at(100., 2., 580.).1, HEADER);
         assert_eq!(place_at(500., 430., 580.), (228., 426.));
         assert_eq!(place_at(120., 130., 420.), (120., 160.));
         assert_eq!(place_at(120., 450., 420.), (120., 376.));

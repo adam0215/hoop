@@ -71,3 +71,20 @@ pub fn set_camera(library: &mut Library, id: ProjectId, camera: Camera) -> Optio
 pub fn register_user(library: &mut Library, name: &str) -> Option<Change> {
     library.register(name)
 }
+
+/// Resolve external project IDs before sending a tab command to the window.
+pub fn tab(
+    library: &mut Library,
+    command: hoop_core::tabs::Command<'_>,
+) -> Result<hoop_core::tabs::Tab, &'static str> {
+    use hoop_core::tabs::Command::{New, Replace};
+    if !library.users.contains_key(&hoop_core::library::LOCAL_USER) {
+        return Err("Register a local user first");
+    }
+    if let New(Some(id)) | Replace(_, Some(id)) = command
+        && library.entry(id).is_none()
+    {
+        return Err("Unknown project");
+    }
+    library.tabs.apply(command)
+}

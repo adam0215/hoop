@@ -132,8 +132,11 @@ impl Bridge {
         }
         if let Ok((request, preview)) = self.ready.try_recv() {
             self.pending.get_mut().remove(&request.id);
+            // A tab can hibernate or close while the worker is decoding.
             return Some(Box::new(move |s| {
-                s.preview_ready(request, preview);
+                if s.library.tabs.warm(request.id.project) {
+                    s.preview_ready(request, preview)
+                }
                 true
             }));
         }

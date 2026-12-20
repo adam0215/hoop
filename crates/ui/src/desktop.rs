@@ -8,12 +8,13 @@ pub use gestures::Arrow;
 mod previews;
 pub use previews::PreviewRequest;
 mod sidebar;
+mod tabs;
 pub mod threads;
 /// Return true only if this update changes the visible tree.
 pub type Update = Box<dyn FnOnce(&mut Desktop) -> bool>;
 use alloc::{boxed::Box, collections::BTreeMap, format, string::String};
 use hoop_core::library::{Change, Destination, Details, LOCAL_USER, Library, Sort};
-use hoop_core::{Camera, ProjectId, ThreadId};
+use hoop_core::{Camera, ProjectId, ThreadId, tabs::Command as TabCommand};
 use hoop_design::{
     Cx, Theme, Tile,
     board::{Board, Gesture, Motion, Navigation, PAD, Panel},
@@ -49,19 +50,8 @@ pub enum Route {
     Canvas(ProjectId),
 }
 
-#[derive(Default)]
-enum Restore {
-    #[default]
-    Ready,
-    Pending {
-        last: ProjectId,
-        open: Option<ProjectId>,
-    },
-    Failed,
-}
-
 pub struct Desktop {
-    restore: Restore,
+    restore_failed: bool,
     pub library: Library,
     host: Box<dyn Host>,
     save_failed: bool,
@@ -72,6 +62,8 @@ pub struct Desktop {
     name: TextEdit,
     sort: Sort,
     menu: bool,
+    overflow: bool,
+    hovered_tab: Option<u64>,
     base: Camera,
     motion: Motion,
     sidebar: sidebar::Sidebar,
@@ -85,10 +77,17 @@ pub struct Desktop {
 
 impl Desktop {
     pub fn new(library: Library, host: Box<dyn Host>) -> Self {
-        let route = if library.users.contains_key(&LOCAL_USER) {
-            Route::Home
+        let (route, base) = if !library.users.contains_key(&LOCAL_USER) {
+            (Route::Welcome, Camera::default())
+        } else if let Some(entry) = library
+            .tabs
+            .active()
+            .project
+            .and_then(|id| library.entry(id))
+        {
+            (Route::Canvas(entry.project.id()), entry.camera)
         } else {
-            Route::Welcome
+            (Route::Home, Camera::default())
         };
         Self {
             library,
@@ -101,7 +100,9 @@ impl Desktop {
             name: TextEdit::new(""),
             sort: Sort::Newest,
             menu: false,
-            base: Camera::default(),
+            overflow: false,
+            hovered_tab: None,
+            base,
             motion: Motion::default(),
             sidebar: Default::default(),
             gestures: Default::default(),
@@ -110,29 +111,12 @@ impl Desktop {
             versions: Default::default(),
             previews: Previews::default(),
             themes: Default::default(),
-            restore: Restore::Ready,
+            restore_failed: false,
         }
-    }
-
-    pub fn begin_restore(&mut self) {
-        if let Some(entry) = self.library.projects.last() {
-            self.restore = Restore::Pending {
-                last: entry.project.id(),
-                open: None,
-            };
-        }
-    }
-
-    pub fn finish_restore(&mut self) -> bool {
-        if let Restore::Pending { open: Some(id), .. } = core::mem::take(&mut self.restore) {
-            self.act(Action::Open(id));
-            return true;
-        }
-        false
     }
 
     pub fn restore_failed(&mut self) {
-        self.restore = Restore::Failed;
+        self.restore_failed = true;
     }
 
     pub fn connected(&mut self) -> bool {
@@ -145,6 +129,9 @@ impl Desktop {
 
     pub fn start(&mut self, wake: Waker) {
         self.host.start(wake);
+        if matches!(self.route, Route::Canvas(_)) {
+            self.watch_thread();
+        }
     }
 
     pub fn poll(&mut self) -> bool {
@@ -164,7 +151,15 @@ impl Desktop {
             Route::Canvas(id) => self.library.entry(id).map(|e| e.camera),
             Route::Home | Route::New | Route::Settings | Route::Welcome => None,
         };
+        let before = self.library.tabs.active();
+        let count = self.library.tabs.slots().len();
+        self.library.tabs.draft = self.has_draft();
         let result = apply(&mut self.library, self.host.as_mut());
+        self.library.tabs.draft = false;
+        self.save_tabs();
+        if before != self.library.tabs.active() || count != self.library.tabs.slots().len() {
+            self.sync_tabs(before);
+        }
         self.gestures.reconcile(&self.library);
         if self.route == Route::Welcome && self.library.users.contains_key(&LOCAL_USER) {
             self.route = Route::Home;
@@ -193,12 +188,23 @@ impl Desktop {
             return Err("Unknown frame");
         }
         if self.route != Route::Canvas(project) {
-            let creating = self.route == Route::New
-                || (self.route == Route::Settings && self.return_to == Route::New);
-            if self.composing() || (creating && !self.name.text.is_empty()) {
+            if self.has_draft() {
                 return Err("Finish the current draft in Hoop before switching projects");
             }
-            self.act(Action::Open(project));
+            if let Some(tab) = self
+                .library
+                .tabs
+                .slots()
+                .iter()
+                .find(|t| t.project == Some(project))
+                .copied()
+            {
+                self.apply_tab(TabCommand::Select(tab.id))?;
+                self.activate_tab();
+                self.trim_tabs();
+            } else {
+                self.act(Action::Open(project));
+            }
             if self.route != Route::Canvas(project) {
                 return Err("Hoop could not open this project");
             }
@@ -218,16 +224,50 @@ impl Desktop {
         self.size.set(size);
         let dark = self.library.appearance.dark(cx.system_dark());
         let chrome = Chrome::new(dark);
-        if matches!(self.restore, Restore::Failed) {
+        if self.restore_failed {
             return chrome.restore_error();
         }
         chrome.tooltips(cx);
         let page = self.page(chrome, size, dark);
+        let page = self.with_tabs(cx, chrome, size, page);
         if self.save_failed {
             chrome.save_warning(page, size)
         } else {
             page
         }
+    }
+
+    fn with_tabs(&self, cx: &Cx<Self>, chrome: Chrome, size: (f32, f32), page: Page) -> Page {
+        if self.route == Route::Welcome {
+            return page;
+        }
+        let tabs = &self.library.tabs;
+        let mut insets = cx.chrome_insets();
+        // Headless Rune reports simulated traffic lights separately from
+        // native caption insets. Respect right-hand controls in RTL windows.
+        if insets.leading == 0. && insets.trailing == 0. {
+            insets.leading = cx.titlebar_inset();
+        }
+        let layout = hoop_design::tabs::Layout::new(size.0, tabs.slots().len(), insets);
+        tabs.capacity(layout.capacity());
+        chrome.tabs::<Self>(
+            page,
+            size,
+            layout,
+            self.overflow,
+            (0..tabs.slots().len()).map(|i| {
+                let t = tabs.displayed(i);
+                hoop_design::tabs::Item {
+                    id: t.id,
+                    active: t.id == tabs.active().id,
+                    hovered: self.hovered_tab == Some(t.id),
+                    name: t
+                        .project
+                        .and_then(|id| self.library.entry(id))
+                        .map_or("Projects", |e| e.details.name.as_str()),
+                }
+            }),
+        )
     }
 
     fn page(&self, chrome: Chrome, size: (f32, f32), dark: bool) -> Page {
@@ -347,26 +387,12 @@ impl ProjectList for Desktop {
 
 impl Controls for Desktop {
     fn search(&mut self) -> &mut TextEdit {
-        if let Restore::Pending { open, .. } = &mut self.restore {
-            *open = None;
-        }
         &mut self.search
     }
     fn name(&mut self) -> &mut TextEdit {
         &mut self.name
     }
     fn act(&mut self, action: Action) {
-        if let Restore::Pending { last, open } = &mut self.restore {
-            if let Action::Open(id) = action
-                && id <= *last
-            {
-                *open = Some(id);
-                return;
-            }
-            if !matches!(action, Action::Lookup(_)) {
-                *open = None;
-            }
-        }
         if self.route == Route::Welcome {
             if matches!(action, Action::Register)
                 && let Some(change) = self.library.register(&self.name.text)
@@ -377,7 +403,7 @@ impl Controls for Desktop {
             }
             return;
         }
-        if matches!(action, Action::Open(_) | Action::Back | Action::Settings) {
+        if matches!(action, Action::Back | Action::Settings) {
             let settings_round_trip = matches!(action, Action::Settings)
                 || (self.route == Route::Settings && matches!(action, Action::Back));
             if !settings_round_trip || !self.composing() {
@@ -389,11 +415,10 @@ impl Controls for Desktop {
         self.menu = false;
         match action {
             Action::Open(id) => {
-                if let Some(e) = self.library.entry(id) {
-                    self.route = Route::Canvas(id);
-                    self.base = e.camera;
-                    self.motion.reset();
+                if self.library.entry(id).is_some() {
+                    self.replace_active(Some(id));
                 }
+                return;
             }
             Action::Back => {
                 self.route = if self.route == Route::Settings {
@@ -405,7 +430,8 @@ impl Controls for Desktop {
                     }
                     self.return_to
                 } else {
-                    Route::Home
+                    self.replace_active(None);
+                    return;
                 };
             }
             Action::Settings => {
@@ -449,7 +475,7 @@ impl Controls for Desktop {
             }
             Action::Comments => self.toggle_panel(Panel::Comments),
         }
-        if matches!(action, Action::Open(_) | Action::Back | Action::Settings) {
+        if matches!(action, Action::Back | Action::Settings) {
             self.watch_thread();
         }
     }

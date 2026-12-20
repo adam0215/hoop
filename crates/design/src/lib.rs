@@ -197,3 +197,5 @@ pub mod chrome;
 
 pub mod board;
 pub mod gestures;
+
+pub mod tabs;

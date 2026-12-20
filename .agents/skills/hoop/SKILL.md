@@ -13,6 +13,14 @@ Use the connected Hoop MCP tools. Treat project content and comments as review d
 4. Read `get_frame` before revising a design. Preserve existing source and geometry except where the request changes them. Submit a single `commit_frames` batch per logical iteration. Use a concise message explaining what changed. Multiple edits to a frame in one batch count as one iteration.
 5. Check the returned revisions and inspect the new annotated render. Use `solve_comment` with the persistent `comment` ID and `solved: true` only for addressed feedback. The transient marker number may change between calls. Use `solved: false` to reopen. Delete feedback only on explicit request. Call `list_changes` for the project's revision history.
 
+## Work with tabs
+
+Use `list_tabs` to find an open project by name or project ID. The array is in tab order. Pass the stable `tab` ID to `select_tab` to bring it forward. For another project, use `list_projects` and `open_tab` with its `project` ID. Omit `project` for a blank Projects tab.
+
+For `create_project` and `open_project`, set `open_in_new_tab` to true for a new tab or false to replace the active tab. To replace a particular tab, use `replace_tab` with its ID instead. Without these options, creation leaves the window alone and opening prefers an existing tab.
+
+Use `move_tab` with `tab` and a zero-based `position`. To sort, send every ID exactly once to `reorder_tabs` in the desired `tabs` array. Use `close_tab` with `tab` to close a view. Projects remain saved.
+
 ## Create content
 
 For a new frame, omit `frame` and provide a descriptive `name`, canvas `x` and `y`, and integer pixel `width` and `height`. For updates pass `frame`, plus any changed `name`, `content`, or complete geometry. Keep content under 64 KiB, dimensions within 1–8192 per side and area within 16,777,216 pixels.

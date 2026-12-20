@@ -173,12 +173,13 @@ impl Flight {
     pub fn new(from: Camera, bounds: Bounds, size: (f32, f32)) -> Self {
         let (origin, w, h) = bounds.geometry();
         let (width, height) = (f64::from(size.0), f64::from(size.1));
+        let tabs = f64::from(hoop_design::tabs::HEIGHT);
         let scale = ((width - 96.) / w)
-            .min((height - 176.) / h)
+            .min((height - tabs - 176.) / h)
             .clamp(0.0625, 16.);
         let center = ScreenPoint {
             x: width / 2.,
-            y: height / 2. + 24.,
+            y: (height + tabs) / 2. + 24.,
         };
         let target = CanvasPoint {
             x: origin.x + w / 2.,

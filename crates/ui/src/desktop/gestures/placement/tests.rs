@@ -134,7 +134,7 @@ fn flight_centers_target_with_header_clearance() -> Result<(), InvalidGeometry> 
     assert_eq!(camera.scale(), 2.);
     assert_eq!(
         camera.to_screen(CanvasPoint { x: 1100., y: -150. }),
-        ScreenPoint { x: 448., y: 374. }
+        ScreenPoint { x: 448., y: 392. }
     );
     Ok(())
 }
