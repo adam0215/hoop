@@ -256,11 +256,11 @@ impl Chrome {
                     .tip_if_cut::<S>(item.frame_name, typeface::CAPTION)
                     .on_press(focus),
             )
-            .child(time)
             .child(
                 self.review_actions::<S>(id, solved, false)
                     .group_opacity(0., 1.),
-            );
+            )
+            .child(time);
 
         let limit = (width - 2. * BUBBLE_X).max(1.);
         let (natural, height) = rune::text::measure(item.body, &[], typeface::BODY, Some(limit));

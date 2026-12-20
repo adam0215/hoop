@@ -115,6 +115,18 @@ fn bubble_disclosure_and_header_actions_are_independent() -> Result<(), &'static
     );
     rt.poll = Some(|s, now, tx| s.tips.tick(now, tx));
     rt.frame(0.);
+    let elements = rt.elements();
+    let list = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("comment-list"))
+        .ok_or("missing comment list")?;
+    let time = elements
+        .iter()
+        .find(|e| e.text.as_deref() == Some("15:27"))
+        .ok_or("missing comment time")?;
+    let right = |[x, _, width, _]: [f32; 4]| x + width;
+    assert!((right(time.rect) - right(list.rect)).abs() < 1.);
+
     let (x, y) = rt.find("comment-12").ok_or("missing bubble")?;
     rt.pointer_move(x, y);
     rt.frame(0.016);
