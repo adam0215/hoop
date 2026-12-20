@@ -63,7 +63,7 @@ pub fn dispatch_with_save(
 }
 
 pub use hoop_core::library::{Appearance, Change, Details, Library, Sort};
-use hoop_core::{Camera, ProjectId};
+use hoop_core::{Camera, ProjectId, TabId};
 
 pub fn create_project(library: &mut Library, details: Details) -> Change {
     library.add(details)
@@ -76,13 +76,38 @@ pub fn register_user(library: &mut Library, name: &str) -> Option<Change> {
     library.register(name)
 }
 
+/// Validate navigation before allocating a project or saving any changes.
+pub fn open_target(
+    lib: &Library,
+    new: Option<bool>,
+    replace: Option<TabId>,
+) -> Result<Option<TabId>, &'static str> {
+    require_profile(lib)?;
+    if new == Some(true) && replace.is_some() {
+        return Err("Cannot both create and replace a tab");
+    }
+    let target = if new == Some(false) {
+        replace.or(lib.tabs.active_slot())
+    } else {
+        replace
+    };
+    lib.tabs.check_open(target)?;
+    Ok(target)
+}
+
+fn require_profile(library: &Library) -> Result<(), &'static str> {
+    library
+        .users
+        .contains_key(&hoop_core::library::LOCAL_USER)
+        .then_some(())
+        .ok_or("Register a local user first")
+}
+
 /// Resolve external project IDs before sending a tab command to the window.
 pub fn tab(
     library: &mut Library,
     command: hoop_core::tabs::Command<'_>,
 ) -> Result<hoop_core::tabs::Tab, &'static str> {
-    if !library.users.contains_key(&hoop_core::library::LOCAL_USER) {
-        return Err("Register a local user first");
-    }
+    require_profile(library)?;
     library.apply_tab(command)
 }
