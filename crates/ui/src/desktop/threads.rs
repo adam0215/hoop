@@ -21,10 +21,20 @@ pub struct Thread {
     pub unavailable: Option<&'static str>,
 }
 
+pub enum SendError {
+    Failed(String),
+    Unconfirmed,
+}
+
+enum Delivery {
+    Notice(i64, String),
+    Unconfirmed,
+}
+
 pub enum Response {
     Recent(u64, Result<Vec<Thread>, String>),
     Read(String, Result<Thread, String>),
-    Sent(ProjectId, String, Result<(), String>),
+    Sent(ProjectId, String, Result<(), SendError>),
 }
 
 #[derive(Default)]
@@ -43,7 +53,7 @@ pub(super) struct Connections {
     expanded: bool,
     notice: String,
     pending: BTreeMap<ProjectId, String>,
-    delivery: BTreeMap<ProjectId, (i64, String)>,
+    delivery: BTreeMap<ProjectId, Delivery>,
 }
 
 impl Connections {
@@ -85,16 +95,22 @@ impl Desktop {
         let linked = e.details.provider == Provider::Codex;
         let cache = c.cache.get(&e.details.external_thread);
         let pending = c.pending.contains_key(&id);
-        let delivery = c
-            .delivery
-            .get(&id)
-            .filter(|(at, _)| self.host.now() - at < 6);
-        let status = if pending {
+        let delivery = c.delivery.get(&id);
+        let unconfirmed = matches!(delivery, Some(Delivery::Unconfirmed));
+        let notice = match delivery {
+            Some(Delivery::Notice(at, message)) if self.host.now() - at < 6 => {
+                Some(message.as_str())
+            }
+            _ => None,
+        };
+        let status = if unconfirmed {
+            "Delivery unknown. Check the thread in Codex before retrying."
+        } else if pending {
             "Sending…"
         } else if c.menu.is_some() && !c.notice.is_empty() {
             &c.notice
-        } else if let Some((_, status)) = delivery {
-            status
+        } else if let Some(message) = notice {
+            message
         } else if !linked {
             ""
         } else {
@@ -110,10 +126,12 @@ impl Desktop {
                 "Link a Codex thread"
             },
             status,
+            unconfirmed,
             action: (linked
                 && cache.is_some_and(|t| t.available)
                 && !pending
-                && delivery.is_none())
+                && !unconfirmed
+                && notice.is_none())
             .then_some("Ask Codex to review"),
             menu: c.visible(),
             more: c.has_more(),
@@ -215,10 +233,27 @@ impl Desktop {
                 } else {
                     (Provider::Local, "")
                 };
+                if e.details.provider == provider && e.details.external_thread == key {
+                    self.close_threads();
+                    return;
+                }
                 if let Some(change) = self.library.link(id, provider, key) {
                     self.host.save(change);
                     self.connections.delivery.remove(&id);
                     self.watch_thread();
+                }
+            }
+            Action::DismissDelivery(project, generation) => {
+                if project == id
+                    && generation == self.connections.generation
+                    && self.connections.menu.is_some()
+                    && matches!(
+                        self.connections.delivery.get(&id),
+                        Some(Delivery::Unconfirmed)
+                    )
+                {
+                    self.connections.delivery.remove(&id);
+                    self.close_threads();
                 }
             }
             Action::Ask(project, generation)
@@ -233,7 +268,7 @@ impl Desktop {
                 } else {
                     self.connections
                         .delivery
-                        .insert(id, (self.host.now(), "Queue full".into()));
+                        .insert(id, Delivery::Notice(self.host.now(), "Queue full".into()));
                 }
             }
             Action::Register
@@ -316,11 +351,12 @@ impl Desktop {
                     return;
                 }
                 c.pending.remove(&id);
-                let message = match result {
-                    Ok(()) => "Request sent".into(),
-                    Err(error) => error,
+                let delivery = match result {
+                    Ok(()) => Delivery::Notice(self.host.now(), "Request sent".into()),
+                    Err(SendError::Failed(error)) => Delivery::Notice(self.host.now(), error),
+                    Err(SendError::Unconfirmed) => Delivery::Unconfirmed,
                 };
-                c.delivery.insert(id, (self.host.now(), message));
+                c.delivery.insert(id, delivery);
             }
         }
     }

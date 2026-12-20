@@ -31,7 +31,7 @@ Check `/mcp` in Codex and ask it to list Hoop projects. See [Codex MCP configura
 
 With the Codex CLI available on PATH, select the chain icon beside a project title and choose one of the ten most recent threads. The menu shows five threads first. Choose **View more** to see up to five more. Hover over the chain icon to see its cached title. Use the same menu to disconnect or switch threads. Linking and sending require a local user action. MCP can inspect the project association.
 
-**Ask Codex to review** appears for a verified idle thread when Hoop’s MCP listener is running. It submits a fixed request naming the project number. The agent still needs Hoop configured in Codex to read the comments and their annotated frames. A receipt means the turn was accepted. Check Codex before retrying an uncertain delivery. Keep Hoop open during the review. See the [local integration](crates/integrations/README.md) for transport requirements and limitations.
+**Ask Codex to review** appears for a verified idle thread when Hoop’s MCP listener is running. It submits a fixed request naming the project number. The agent still needs Hoop configured in Codex to read the comments and their annotated frames. A receipt means the turn was accepted. If delivery is uncertain, Hoop keeps a warning on the project for this session. Check Codex and acknowledge the warning in the thread menu before sending another request. Keep Hoop open during the review. See the [local integration](crates/integrations/README.md) for transport requirements and limitations.
 
 ## Simulate a review
 
