@@ -1,3 +1,5 @@
+mod accessibility;
+
 use hoop_core::{
     Bounds, CanvasPoint,
     library::{Change, Edit},
