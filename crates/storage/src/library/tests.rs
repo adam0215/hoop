@@ -377,3 +377,110 @@ fn reopen_keeps_distinct_cameras_and_theme() -> Result<()> {
     assert!(std::fs::remove_file(file).is_ok());
     Ok(())
 }
+
+#[test]
+fn incomplete_reflow_rolls_back_geometry_breakpoints_and_annotations() -> Result<()> {
+    use hoop_core::Frame;
+
+    let store = Store::open(":memory:")?;
+    store.load()?;
+    store.connection.execute_batch(
+        "INSERT INTO projects(id,name,created) VALUES(1,'First',1),(2,'Second',1);
+         INSERT INTO frames(project,number,x,y,width,height)
+             VALUES(1,0,0,0,100,80),(1,1,120,0,100,80),(2,1,120,0,100,80);
+         INSERT INTO comments(id,project,frame,x,y,body) VALUES(1,1,0,5,7,'Note');",
+    )?;
+    let before = store.load()?;
+    let entry = &before.projects[0];
+    let id = FrameId {
+        project: ProjectId(1),
+        number: 0,
+    };
+    let resized = Frame {
+        id,
+        bounds: Bounds::new(CanvasPoint { x: 0., y: 0. }, 200., 80.)
+            .map_err(|_| Error::InvalidQuery)?,
+    };
+    let neighbor = |project, number| Frame {
+        id: FrameId {
+            project: ProjectId(project),
+            number,
+        },
+        ..resized
+    };
+
+    for updates in [
+        vec![resized, neighbor(2, 1)],
+        vec![resized, neighbor(1, 9)],
+        vec![neighbor(1, 1)],
+        vec![resized, resized],
+    ] {
+        assert!(
+            store
+                .save(Change::Layout(id, vec![100, 200], updates))
+                .is_err()
+        );
+    }
+    let after = store.load()?;
+    let restored = &after.projects[0];
+    assert_eq!(restored.project.scene().0, entry.project.scene().0);
+    assert_eq!(restored.metadata, entry.metadata);
+    assert_eq!(restored.comments, entry.comments);
+    Ok(())
+}
+
+#[test]
+fn missing_deletion_cannot_consume_frame_numbers() -> Result<()> {
+    let store = Store::open(":memory:")?;
+    let mut library = store.load()?;
+    store.save(library.add(local_project("Design".into())))?;
+    let missing = FrameId {
+        project: ProjectId(1),
+        number: 100,
+    };
+    assert!(store.save(Change::DeleteFrame(missing)).is_err());
+    assert_eq!(store.load()?.projects[0].project.next_number(), 0);
+    Ok(())
+}
+
+#[test]
+fn inconsistent_revision_cannot_replace_the_published_frame() -> Result<()> {
+    use hoop_core::library::Edit;
+
+    let store = Store::open(":memory:")?;
+    let mut library = store.load()?;
+    store.save(library.add(local_project("Design".into())))?;
+    let project = ProjectId(1);
+    let bounds =
+        Bounds::new(CanvasPoint { x: 0., y: 0. }, 100., 80.).map_err(|_| Error::InvalidQuery)?;
+    let make = Edit::Create {
+        name: "Original".into(),
+        bounds,
+        content: String::new(),
+    };
+    store.save(
+        library
+            .commit(project, vec![make], "initial", 1)
+            .ok_or(Error::InvalidQuery)?,
+    )?;
+
+    let id = FrameId { project, number: 0 };
+    let rename = Edit::Update {
+        id,
+        name: Some("New".into()),
+        bounds: None,
+        content: None,
+    };
+    let Some(Change::Commit(mut revisions)) = library.commit(project, vec![rename], "rename", 2)
+    else {
+        return Err(Error::InvalidQuery);
+    };
+    revisions[0].log.iteration = hoop_core::Iteration(1);
+    assert!(store.save(Change::Commit(revisions)).is_err());
+
+    let saved = store.load()?;
+    assert_eq!(saved.projects[0].project.frame_name(id), Some("Original"));
+    assert_eq!(saved.projects[0].log.len(), 1);
+    assert_eq!(saved.projects[0].last_commit, hoop_core::CommitId(1));
+    Ok(())
+}

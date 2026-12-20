@@ -14,8 +14,12 @@ pub struct Store {
 impl Store {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
-        let blobs = blobs::Blobs::new(path);
         let connection = Connection::open(path)?;
+        // SQLite understands temporary databases and memory URIs. Their design
+        // sources must have the same lifetime as the database.
+        // Preserve the original blob path for existing disk-backed stores,
+        // including paths SQLite cannot report as UTF-8.
+        let blobs = blobs::Blobs::new((connection.path() != Some("")).then_some(path));
         // Each desktop keeps its own snapshot and allocates IDs from it. Take the
         // lock before loading, and keep it between transactions until close.
         connection.busy_timeout(Duration::ZERO)?;
