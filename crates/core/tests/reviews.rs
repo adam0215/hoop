@@ -89,12 +89,23 @@ fn commit_numbers_survive_deletion_and_ignore_unpublished_batches() -> Result<()
         bounds: Bounds::new(CanvasPoint { x: 0., y: 0. }, 100., 80.).map_err(|_| "bounds")?,
         content: "a".into(),
     };
-    let rows = library
-        .stage(project, vec![make.clone(), make.clone()], "both", 1)
-        .ok_or("stage")?;
+    let stage = |lib: &Library| {
+        lib.stage(project, vec![make.clone(), make.clone()], "both", 1)
+            .ok_or("stage")
+    };
+    let rows = stage(&library)?;
     let first = rows[0].frame.id;
     let second = rows[1].frame.id;
     assert!(rows.iter().all(|rev| rev.log.commit == CommitId(1)));
+    let mut broken = stage(&library)?;
+    broken[1].log.frame = first;
+    assert!(library.publish(project, broken, None).is_none());
+    let mut skipped = stage(&library)?;
+    skipped[1].meta.iteration = Iteration(2);
+    skipped[1].log.iteration = Iteration(2);
+    assert!(library.publish(project, skipped, None).is_none());
+    assert_eq!(library.projects[0].generation, 0);
+    assert_eq!(library.projects[0].project.next_number(), 0);
     assert_eq!(library.projects[0].last_commit, CommitId(0));
     library
         .publish(project, rows, Some(Default::default()))
@@ -106,9 +117,15 @@ fn commit_numbers_survive_deletion_and_ignore_unpublished_batches() -> Result<()
         bounds: None,
         content: None,
     };
-    let stale = library
-        .stage(project, vec![rename.clone()], "preview", 2)
-        .ok_or("preview")?;
+    let preview = || {
+        library
+            .stage(project, vec![rename.clone()], "preview", 2)
+            .ok_or("preview")
+    };
+    let stale = preview()?;
+    let mut repeated = preview()?;
+    repeated.extend(preview()?);
+    assert!(library.publish(project, repeated, None).is_none());
     library
         .commit(project, vec![rename], "publish", 3)
         .ok_or("commit")?;

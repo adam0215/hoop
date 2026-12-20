@@ -44,6 +44,9 @@ impl Store {
         files: Option<Files>,
         revisions: Vec<Revision>,
     ) -> Result<()> {
+        if !Revision::valid_batch(project, &revisions) {
+            return Err(Error::InvalidQuery);
+        }
         let tx = self.connection.unchecked_transaction()?;
         let root = files
             .map(|mut files| {
@@ -67,13 +70,6 @@ impl Store {
             return Err(Error::QueryReturnedNoRows);
         }
         for rev in revisions {
-            if rev.frame.id.project != project
-                || Some(rev.log.commit) != batch
-                || rev.log.frame != rev.frame.id
-                || rev.log.iteration != rev.meta.iteration
-            {
-                return Err(Error::InvalidQuery);
-            }
             write_revision(&tx, rev, &self.blobs)?;
         }
         self.blobs.commit(tx)
