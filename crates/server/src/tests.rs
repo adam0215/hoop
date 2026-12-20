@@ -212,3 +212,41 @@ fn opening_an_empty_project_requires_desktop_confirmation() -> Result<(), String
     assert_eq!(visits.get(), 2);
     Ok(())
 }
+
+#[test]
+fn recovery_reads_unsaved_designs_but_blocks_changes_and_navigation() -> Result<(), String> {
+    let mut library = Library::default();
+    library.add(details("Recovery".into()), hoop_core::ThreadId(0));
+    let frame = json!({"x":0,"y":0,"width":200,"height":120,"content":"return original()"});
+    tools::run(
+        json!({"name":"commit_frames","arguments":{"project":1,"message":"Unsaved","edits":[frame]}}),
+        &mut library,
+        drop,
+        details,
+    )?;
+    let renderer = Renderer::default();
+    let recover = |name: &str, args: Value| {
+        call(
+            json!({"name":name,"arguments":args}),
+            &|r| {
+                r.recover(&library).finish(|_| Err("Unexpected navigation"));
+            },
+            &renderer,
+        )
+    };
+    let args = json!({"project":1,"frame":0});
+    let result = recover("get_frame", args.clone())?;
+    assert_eq!(result["structuredContent"]["content"], "return original()");
+    assert_eq!(result["structuredContent"]["saving_failed"], true);
+    for (name, args) in [
+        ("focus_frame", args),
+        ("delete_comment", json!({"comment":1})),
+        (
+            "commit_frames",
+            json!({"project":1,"edits":[frame],"message":"Edit"}),
+        ),
+    ] {
+        assert!(matches!(recover(name,args), Err(e) if e.starts_with("Saving stopped")));
+    }
+    Ok(())
+}

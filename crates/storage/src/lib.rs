@@ -16,13 +16,16 @@ impl Store {
         connection.pragma_update(None, "locking_mode", "EXCLUSIVE")?;
         connection
             .execute_batch("BEGIN EXCLUSIVE; COMMIT;")
-            .map_err(|error| match error {
-                Error::SqliteFailure(code, _) if matches!(code.code, ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) =>
-                    Error::SqliteFailure(code, Some(format!(
+            .map_err(|mut error| {
+                if let Error::SqliteFailure(code, message) = &mut error
+                    && matches!(code.code, ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
+                {
+                    *message = Some(format!(
                         "{} is already in use. Close the other app using this database and reopen Hoop.",
                         path.display()
-                    ))),
-                other => other,
+                    ));
+                }
+                error
             })?;
         connection.pragma_update(None, "foreign_keys", true)?;
         Ok(Self { connection })
