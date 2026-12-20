@@ -1,54 +1,26 @@
 //! Drive the history rail through Rune, including the pixels painted on the canvas.
 use hoop_core::{
     Bounds, CanvasPoint, FrameId, FramePoint, Iteration, ProjectId,
-    library::{Change, Details, Edit, Entry, Library},
+    library::{Change, Edit, Library},
 };
 use hoop_design::{
     Preview,
     chrome::{Action, Controls},
 };
-use hoop_ui::desktop::{Desktop, Host, PreviewRequest, Update};
+use hoop_ui::desktop::{Desktop, Host, PreviewRequest};
 use rune::{Env, Runtime};
-use std::{cell::RefCell, rc::Rc};
+mod support;
+use support::Recorder;
 
 const FRAME: FrameId = FrameId {
     project: ProjectId(1),
     number: 0,
 };
 
-#[derive(Default, Clone)]
-struct Recorder {
-    requests: Rc<RefCell<Vec<PreviewRequest>>>,
-    saved: Rc<RefCell<Vec<Change>>>,
-}
-
-impl Host for Recorder {
-    fn start(&mut self, _: rune::Waker) {}
-    fn poll(&mut self) -> Option<Update> {
-        None
-    }
-    fn request(&self, _: &Entry, request: PreviewRequest) {
-        self.requests.borrow_mut().push(request);
-    }
-    fn now(&self) -> i64 {
-        10
-    }
-    fn date(&self, _: i64) -> String {
-        "Today".into()
-    }
-    fn time(&self, _: i64) -> String {
-        "15:00".into()
-    }
-    fn save(&mut self, change: Change) {
-        self.saved.borrow_mut().push(change);
-    }
-    fn local_details(&self, name: String) -> Details {
-        Details {
-            name,
-            thread: None,
-            created: 1,
-            date: self.date(1),
-        }
+fn recorder() -> Recorder {
+    Recorder {
+        clock: 10,
+        ..Recorder::default()
     }
 }
 
@@ -138,7 +110,7 @@ fn pixel(rt: &mut Runtime<Desktop>, key: &str) -> Result<[u8; 3], String> {
 
 #[test]
 fn lower_resolution_pixels_stay_visible_during_an_upgrade() -> Result<(), String> {
-    let host = Recorder::default();
+    let host = recorder();
     let mut rt = canvas(&host)?;
     let small = PreviewRequest {
         id: FRAME,
@@ -172,7 +144,7 @@ fn lower_resolution_pixels_stay_visible_during_an_upgrade() -> Result<(), String
 
 #[test]
 fn failed_refresh_keeps_the_installed_image_without_a_retry_loop() -> Result<(), String> {
-    let host = Recorder::default();
+    let host = recorder();
     let mut rt = canvas(&host)?;
     let small = PreviewRequest {
         id: FRAME,
@@ -198,7 +170,7 @@ fn failed_refresh_keeps_the_installed_image_without_a_retry_loop() -> Result<(),
 
 #[test]
 fn hover_swaps_only_one_frame_and_leave_restores_cached_current() -> Result<(), String> {
-    let host = Recorder::default();
+    let host = recorder();
     let mut rt = canvas(&host)?;
     rt.click("frame-1-0-title");
     rt.click("history");
@@ -258,7 +230,7 @@ fn hover_swaps_only_one_frame_and_leave_restores_cached_current() -> Result<(), 
 
 #[test]
 fn legacy_rows_are_unavailable_and_actions_save_the_chosen_snapshot() -> Result<(), String> {
-    let host = Recorder::default();
+    let host = recorder();
     let mut rt = canvas(&host)?;
     rt.update(|s, _| s.library.projects[0].log[0].snapshot = None);
     rt.click("history");
@@ -313,7 +285,7 @@ fn legacy_rows_are_unavailable_and_actions_save_the_chosen_snapshot() -> Result<
 #[test]
 fn preload_is_bounded_and_follows_the_hovered_iteration() -> Result<(), String> {
     use hoop_design::board::SidebarControls;
-    let host = Recorder::default();
+    let host = recorder();
     let mut rt = canvas(&host)?;
     let origin = CanvasPoint { x: 80., y: 150. };
     let large = Bounds::new(origin, 4096., 2048.).map_err(|_| "bounds")?;
@@ -361,7 +333,7 @@ fn preload_is_bounded_and_follows_the_hovered_iteration() -> Result<(), String> 
 #[test]
 fn explicit_review_destinations_and_ui_buttons_share_the_same_panel() -> Result<(), &'static str> {
     use hoop_core::library::{Destination, ReviewPanel};
-    let mut rt = canvas(&Recorder::default())?;
+    let mut rt = canvas(&recorder())?;
     for (panel, key) in [
         (ReviewPanel::Comments, "comments"),
         (ReviewPanel::History, "history"),

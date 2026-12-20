@@ -191,11 +191,13 @@ fn agent_selection_panels_and_search_use_desktop_state() -> Result<(), String> {
 
 #[test]
 fn desktop_and_agent_changes_survive_the_same_writer() -> Result<(), Box<dyn std::error::Error>> {
-    let path = std::env::temp_dir().join(format!(
-        "hoop-parity-{}-{}.sqlite",
+    let dir = std::env::temp_dir().join(format!(
+        "hoop-parity-{}-{}",
         std::process::id(),
         crate::chrono_now()
     ));
+    std::fs::create_dir(&dir)?;
+    let path = dir.join("library.sqlite");
     let open = || {
         let db = path.clone();
         crate::local::launch(move || Ok(db), false, false)()
@@ -245,6 +247,6 @@ fn desktop_and_agent_changes_survive_the_same_writer() -> Result<(), Box<dyn std
         "light"
     );
     drop(reopened);
-    std::fs::remove_file(path)?;
+    std::fs::remove_dir_all(dir)?;
     Ok(())
 }

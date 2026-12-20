@@ -22,7 +22,7 @@ fn keyboard_steps_are_exact_at_any_zoom_and_saved_without_committing() -> Result
             (Arrow::Left,true,93.,148.),(Arrow::Up,false,93.,147.),
         ] {
             assert!(s.nudge(dir,shift,0.).is_some());
-            assert!(matches!(host.0.borrow().last(),Some(Change::Move(frame,p)) if *frame==id && p.x==x && p.y==y));
+            assert!(matches!(host.saved.borrow().last(),Some(Change::Move(frame,p)) if *frame==id && p.x==x && p.y==y));
         }
     });
     let entry = rt.state.library.entry(id.project).ok_or("missing")?;
@@ -31,7 +31,7 @@ fn keyboard_steps_are_exact_at_any_zoom_and_saved_without_committing() -> Result
         entry.project.frame(id).ok_or("frame")?.bounds.geometry().0,
         CanvasPoint { x: 93., y: 147. }
     );
-    assert_eq!(host.0.borrow().len(), 4);
+    assert_eq!(host.saved.borrow().len(), 4);
     Ok(())
 }
 

@@ -6,6 +6,23 @@ use crate::{
 };
 use alloc::{collections::BTreeMap, sync::Arc, vec::Vec};
 
+impl Revision {
+    /// Stage returns one row per frame in ascending ID order. Validate the
+    /// whole batch before changing either the live project or the saved one.
+    pub fn valid_batch(project: ProjectId, rows: &[Self]) -> bool {
+        let Some(first) = rows.first() else {
+            return true; // A file-only change consumes no commit ID.
+        };
+        rows.is_sorted_by(|a, b| a.frame.id < b.frame.id)
+            && rows.iter().all(|row| {
+                row.frame.id.project == project
+                    && row.log.commit == first.log.commit
+                    && row.log.frame == row.frame.id
+                    && row.log.iteration == row.meta.iteration
+            })
+    }
+}
+
 impl Library {
     /// Stage only affected frames. Repeated edits to the same frame are folded
     /// into a single revision. No edit reaches the live scene until the whole
@@ -130,9 +147,18 @@ impl Library {
     ) -> Option<Change> {
         let entry = self.entry_mut(project)?;
         let mut next = entry.project.next_number();
-        let next_commit = entry.last_commit.checked_next();
+        if !Revision::valid_batch(project, &revisions)
+            || revisions
+                .first()
+                .is_some_and(|first| Some(first.log.commit) != entry.last_commit.checked_next())
+        {
+            return None;
+        }
         for rev in &revisions {
-            if rev.frame.id.project != project || Some(rev.log.commit) != next_commit {
+            let previous = entry
+                .meta(rev.frame.id)
+                .map_or(Iteration::default(), |m| m.iteration);
+            if previous.checked_next()? != rev.meta.iteration {
                 return None;
             }
             if entry.project.frame(rev.frame.id).is_none() {

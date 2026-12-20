@@ -65,7 +65,10 @@ fn draft_follows_agent_resizes_and_survives_settings() -> Result<(), &'static st
         assert_eq!(c.iteration, Iteration(1));
         assert_eq!(c.point, FramePoint { x: 80., y: 120. });
         assert_eq!(c.area, area.then_some((20., 30.)));
-        assert!(matches!(host.0.borrow().last(), Some(Change::Comment(_))));
+        assert!(matches!(
+            host.saved.borrow().last(),
+            Some(Change::Comment(_))
+        ));
     }
     Ok(())
 }
@@ -171,6 +174,6 @@ fn settings_aborts_preview_and_keeps_attached_comments_with_the_frame() -> Resul
     rt.frame(0.016);
     assert_eq!(rt.find("frame-1-0"), Some((200., 290.)));
     assert_eq!(rt.find("pin-1"), Some(pin));
-    assert!(host.0.borrow().is_empty());
+    assert!(host.saved.borrow().is_empty());
     Ok(())
 }
